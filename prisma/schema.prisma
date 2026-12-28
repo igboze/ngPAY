@@ -1,0 +1,181 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id               String   @id @default(cuid())
+  privyId          String   @unique
+  email            String?
+  phone            String?
+  solanaAddress    String?
+  ngpayHandle      String?  @unique
+  telegramId       String?  @unique
+  telegramUsername String?
+  telegramLinkCode String?  @unique
+  referralSource   String?  // e.g. "multichain_bot" | "direct" | "blink"
+  pajSessionToken  String?  // AES-256-GCM encrypted PAJ bearer token
+  pajIdentifier    String?  // email or phone verified with PAJ
+  ngpayTier        String   @default("standard") // "standard" | "holder" | "pro"
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  cards            CardRecord[]
+  paymentLinks     PaymentLink[]
+  bridgeIntents    BridgeIntent[]
+  pajOrders        PajRampOrder[]
+  tradeReceipts    TradeReceipt[]
+  savedBanks       SavedBankAccount[]
+}
+
+model CardRecord {
+  id                String   @id @default(cuid())
+  vibedCardId       String   @unique
+  userId            String
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type              String   @default("online") // "online" | "standard"
+  label             String
+  categoryTag       String   @default("personal") // "personal" | "ai_dev" | "ads" | "shopping" | "group"
+  status            String   @default("active")
+  last4             String?
+  frozen            Boolean  @default(false)
+  activationPending Boolean  @default(false)
+  livemode          Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model PaymentLink {
+  id             String   @id @default(cuid())
+  slug           String   @unique
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mode           String   // "pay_for_me" | "invoice" | "group_pool"
+  title          String
+  description    String?
+  targetUsd      Float
+  fundedUsd      Float    @default(0)
+  contributions  Int      @default(0)
+  cardId         String?  // optional Vibed card_id to top up
+  cardType       String?  // "online" | "standard" if issuing a new card
+  vibedPaymentId String?
+  payAddress     String?
+  payAmount      Float?
+  checkoutUrl    String?
+  solanaPayUrl   String?
+  splitWalletPct Int      @default(0)
+  splitCardPct   Int      @default(100)
+  splitNgnPct    Int      @default(0)
+  status         String   @default("active") // "active" | "completed" | "expired"
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model BridgeIntent {
+  id                 String   @id @default(cuid())
+  userId             String?
+  user               User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  paymentLinkId      String?
+  vibedPaymentId     String?
+  originChain        String
+  originAsset        String
+  originSymbol       String
+  originAmount       String
+  depositAddress     String
+  destinationAddress String
+  exactOutUsdc       Float
+  status             String   @default("PENDING_DEPOSIT")
+  txHash             String?
+  isSimulated        Boolean  @default(false)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([userId])
+  @@index([depositAddress])
+}
+
+model PajRampOrder {
+  id               String   @id @default(cuid())
+  userId           String
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  direction        String   // "onramp" | "offramp"
+  purpose          String   // "wallet" | "card_topup" | "trade_with_naira" | "profit_cashout"
+  ngnAmount        Float
+  usdcAmount       Float
+  rate             Float
+  pajOrderId       String?  @unique
+  depositAccount   String?
+  depositBank      String?
+  depositName      String?
+  solDepositAddr   String?
+  bankId           String?
+  bankName         String?
+  accountNumber    String?
+  accountName      String?
+  pendingTradeMint String?
+  pendingTradeSym  String?
+  targetCardId     String?
+  status           String   @default("INIT") // INIT | PROCESSING | COMPLETED | FAILED
+  isSimulated      Boolean  @default(false)
+  rawResponse      Json?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model TradeReceipt {
+  id              String   @id @default(cuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mint            String
+  symbol          String
+  tokenName       String?
+  side            String   // "buy" | "sell"
+  usdAmount       Float
+  ngnEquivalent   Float?
+  txSignature     String   @unique
+  paidWithNaira   Boolean  @default(false)
+  sweptToCardId   String?
+  cashedOutToNgn  Boolean  @default(false)
+  pnlPercent      Float?
+  createdAt       DateTime @default(now())
+
+  @@index([userId])
+}
+
+model SavedBankAccount {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bankId        String
+  bankCode      String
+  bankName      String
+  accountNumber String
+  accountName   String
+  createdAt     DateTime @default(now())
+
+  @@unique([userId, bankCode, accountNumber])
+}
+
+model VibedWebhookEvent {
+  id          String   @id @default(cuid())
+  eventId     String   @unique
+  eventType   String
+  livemode    Boolean  @default(false)
+  cardId      String?
+  clientRef   String?
+  payload     Json
+  processedAt DateTime @default(now())
+
+  @@index([cardId])
+  @@index([clientRef])
+}

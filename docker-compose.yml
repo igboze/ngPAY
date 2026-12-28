@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ngpay-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ngpay
+      POSTGRES_PASSWORD: ngpay_dev_password
+      POSTGRES_DB: ngpay
+    ports:
+      - "5433:5432"
+    volumes:
+      - ngpay_pgdata:/var/lib/postgresql/data
+
+volumes:
+  ngpay_pgdata:
