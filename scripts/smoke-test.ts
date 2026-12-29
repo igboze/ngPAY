@@ -1,53 +1,56 @@
 import assert from "node:assert/strict";
-import crypto from "node:crypto";
-import { decryptSecret, encryptSecret, verifyHmacSha256Hex } from "../src/lib/crypto";
-import { getVibedPricing } from "../src/lib/vibed";
-import { getCuratedOriginTokens } from "../src/lib/near-intents";
-import { getPajLiveRates } from "../src/lib/paj";
+import {
+  decodeMuxedContractAddress,
+  encodeMuxedContractAddress,
+  isValidMuxedContractAddress,
+} from "../src/lib/muxed";
+import { getRpcServer, readReflectorPrice } from "../src/lib/soroban-client";
+import { discoverSep24Anchor } from "../src/lib/sep24";
+import { getStellarCrossChainTokens } from "../src/lib/near-intents-stellar";
+import { STELLAR_CONFIG } from "../src/lib/stellar-config";
 
 async function run() {
-  console.log("1. Testing AES-256-GCM secret encryption...");
-  const secret = "paj_session_test_token_123456";
-  const enc = encryptSecret(secret);
-  assert.notEqual(enc, secret);
-  assert.equal(decryptSecret(enc), secret);
-  console.log("   OK");
+  console.log("1. Testing CAP-84 W... Muxed Contract StrKey encode/decode...");
+  const sampleContract =
+    STELLAR_CONFIG.contracts.router || STELLAR_CONFIG.assets.xlmSac;
+  const wAddr = encodeMuxedContractAddress(sampleContract, 1001n);
+  assert.ok(wAddr.startsWith("W"), `Expected W... address, got ${wAddr}`);
+  assert.equal(isValidMuxedContractAddress(wAddr), true);
+  const decoded = decodeMuxedContractAddress(wAddr);
+  assert.equal(decoded.contractId, sampleContract);
+  assert.equal(decoded.muxedId, "1001");
+  console.log(`   OK (${wAddr.slice(0, 12)}... -> ${decoded.contractId.slice(0, 8)}... #${decoded.muxedId})`);
 
-  console.log("2. Testing Vibed HMAC-SHA256 webhook verification...");
-  const body = JSON.stringify({ id: "evt_1", type: "card.otp", data: { code: "482913" } });
-  const whSecret = "whsec_test_secret";
-  const validSig = crypto.createHmac("sha256", whSecret).update(body).digest("hex");
-  assert.equal(verifyHmacSha256Hex(body, validSig, whSecret), true);
-  assert.equal(verifyHmacSha256Hex(body, "00".repeat(32), whSecret), false);
-  assert.equal(verifyHmacSha256Hex(body + " ", validSig, whSecret), false);
-  console.log("   OK");
+  console.log("2. Testing live Stellar Testnet Protocol 30 Soroban RPC...");
+  const rpc = getRpcServer();
+  const latest = await rpc.getLatestLedger();
+  assert.ok(latest.sequence > 0);
+  console.log(`   OK (Ledger #${latest.sequence}, Protocol v${latest.protocolVersion})`);
 
-  console.log("3. Testing live Vibed GET /api/v1/pricing...");
-  const pricing = await getVibedPricing();
-  assert.equal(pricing.currency, "USD");
-  assert.ok(pricing.card_issue_usd > 0);
-  assert.ok(pricing.online_card.card_issue_usd > 0);
+  console.log("3. Testing live Reflector SEP-40 Oracles on Stellar Testnet...");
+  const [xlm, ngn] = await Promise.all([
+    readReflectorPrice(STELLAR_CONFIG.oracles.reflectorCex, "XLM"),
+    readReflectorPrice(STELLAR_CONFIG.oracles.reflectorFx, "NGN"),
+  ]);
   console.log(
-    `   OK (Standard: $${pricing.card_issue_usd}, Online: $${pricing.online_card.card_issue_usd})`
+    `   OK (XLM: $${xlm?.price?.toFixed(4) ?? "n/a"}, NGN feed: ${ngn?.price ?? "fallback"})`
   );
 
-  console.log("4. Testing live NEAR Intents 1Click /v0/tokens...");
-  const { solanaUsdcAsset, origins } = await getCuratedOriginTokens();
-  assert.ok(solanaUsdcAsset?.assetId, "Expected Solana USDC assetId");
-  assert.ok(origins.length > 0, "Expected curated cross-chain origin tokens");
+  console.log("4. Testing live SEP-1 / SEP-24 Anchor discovery (testanchor.stellar.org)...");
+  const anchor = await discoverSep24Anchor("testanchor.stellar.org");
+  assert.equal(anchor.live, true);
   console.log(
-    `   OK (Solana USDC: ${solanaUsdcAsset.assetId}, Origins: ${origins.length} tokens across Tron/BSC/Base/Arb/ETH/etc.)`
+    `   OK (SEP-24 server: ${anchor.transferServerSep24}, assets: ${Object.keys(anchor.depositAssets).join(", ")})`
   );
 
-  console.log("5. Testing live PAJ Cash Production rates...");
-  const pajRates = await getPajLiveRates();
-  assert.ok(pajRates.onRampRate > 500);
-  assert.ok(pajRates.offRampRate > 500);
+  console.log("5. Testing live NEAR Intents 1Click Stellar cross-chain routes...");
+  const { stellarDestinations, origins } = await getStellarCrossChainTokens();
+  assert.ok(origins.length > 0);
   console.log(
-    `   OK (${pajRates.source}: Buy ₦${pajRates.onRampRate}/$, Sell ₦${pajRates.offRampRate}/$)`
+    `   OK (${origins.length} origin tokens -> ${stellarDestinations.map((s) => s.symbol).join(", ")} on Stellar)`
   );
 
-  console.log("\nAll ngPAY smoke tests PASSED!");
+  console.log("\nAll ngPAY Orbit (Stellar) smoke tests PASSED!");
 }
 
 run().catch((err) => {

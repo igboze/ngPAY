@@ -1,73 +1,35 @@
 import { NextResponse } from "next/server";
-import { checkDbHealth, prisma } from "@/lib/db";
-import { isPrivyConfigured } from "@/lib/auth";
-import {
-  isVibedConfigured,
-  isVibedLiveMode,
-  isVibedSandboxMode,
-} from "@/lib/vibed";
-import { isTerminalConfigured } from "@/lib/terminal";
-import { isTelegramConfigured } from "@/lib/telegram";
-import { getNgpayMint } from "@/lib/solana";
+import { getRpcServer } from "@/lib/soroban-client";
+import { STELLAR_CONFIG } from "@/lib/stellar-config";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const db = await checkDbHealth();
+  let latestLedger: { sequence: number; protocolVersion: number } | null = null;
+  let rpcOk = false;
 
-  let metrics = {
-    usersCount: 0,
-    cardsCount: 0,
-    bridgeCount: 0,
-    tradesCount: 0,
-    pajOrdersCount: 0,
-    linksCount: 0,
-  };
-
-  if (db.ok) {
-    try {
-      const [usersCount, cardsCount, bridgeCount, tradesCount, pajOrdersCount, linksCount] =
-        await Promise.all([
-          prisma.user.count(),
-          prisma.cardRecord.count(),
-          prisma.bridgeIntent.count(),
-          prisma.tradeReceipt.count(),
-          prisma.pajRampOrder.count(),
-          prisma.paymentLink.count(),
-        ]);
-      metrics = {
-        usersCount,
-        cardsCount,
-        bridgeCount,
-        tradesCount,
-        pajOrdersCount,
-        linksCount,
-      };
-    } catch {
-      // Tables may not be pushed yet
-    }
+  try {
+    const server = getRpcServer();
+    const res = await server.getLatestLedger();
+    latestLedger = {
+      sequence: res.sequence,
+      protocolVersion: Number(res.protocolVersion),
+    };
+    rpcOk = true;
+  } catch {
+    rpcOk = false;
   }
 
-  return NextResponse.json(
-    {
-      status: db.ok ? "ok" : "degraded",
-      service: "ngPAY",
-      timestamp: new Date().toISOString(),
-      database: db,
-      integrations: {
-        privyConfigured: isPrivyConfigured(),
-        vibedConfigured: isVibedConfigured(),
-        vibedLiveMode: isVibedLiveMode(),
-        vibedSandboxMode: isVibedSandboxMode(),
-        terminalConfigured: isTerminalConfigured(),
-        pajConfigured: Boolean((process.env.PAJ_API_KEY || "").trim()),
-        pajEnv: (process.env.PAJ_ENV || "production").trim(),
-        nearIntentsJwtConfigured: Boolean((process.env.NEAR_INTENTS_JWT || "").trim()),
-        telegramConfigured: isTelegramConfigured(),
-        ngpayMintConfigured: Boolean(getNgpayMint()),
-      },
-      metrics,
-    },
-    { status: db.ok ? 200 : 200 }
-  );
+  return NextResponse.json({
+    status: rpcOk ? "ok" : "degraded",
+    service: "ngPAY Orbit (Stellar Protocol 30)",
+    network: STELLAR_CONFIG.network,
+    rpcUrl: STELLAR_CONFIG.rpcUrl,
+    latestLedger,
+    contracts: STELLAR_CONFIG.contracts,
+    oracles: STELLAR_CONFIG.oracles,
+    cctp: STELLAR_CONFIG.cctp,
+    sep24AnchorDomain: STELLAR_CONFIG.sep24AnchorDomain,
+    timestamp: new Date().toISOString(),
+  });
 }

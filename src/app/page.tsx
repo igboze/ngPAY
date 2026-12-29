@@ -3,535 +3,337 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
-  CreditCard,
-  ArrowLeftRight,
-  TrendingUp,
-  Send,
-  Sparkles,
-  Globe,
+  Link2,
   ShieldCheck,
-  Coins,
-  ArrowRight,
-  Copy,
-  Check,
-  Bot,
+  Globe,
+  Sparkles,
   ExternalLink,
-  Zap,
+  ArrowRight,
+  Cpu,
+  Activity,
+  Lock,
+  Layers,
 } from "lucide-react";
-import { useNgpayAuth } from "@/components/Providers";
-import { formatNgn, formatUsd, shortenAddress } from "@/lib/format";
+import { formatNgn, formatUsd, fromStroops, shortenStellar } from "@/lib/format";
+import { stellarExpertContractUrl, stellarExpertTxUrl } from "@/lib/stellar-config";
 
-interface MeData {
-  user: {
-    id: string;
-    email: string | null;
-    solanaAddress: string | null;
-    ngpayHandle: string | null;
-    telegramId: string | null;
-    telegramUsername: string | null;
-    ngpayTier: string;
-    hasPajSession: boolean;
+interface HealthResponse {
+  status: string;
+  network: string;
+  latestLedger: { sequence: number; protocolVersion: number } | null;
+  contracts: {
+    router: string;
+    oracleGuard: string;
+    policyVault: string;
   };
-  balances: {
-    sol: number;
-    usdc: number;
-    ngpay: number;
-    needsStarterGas: boolean;
-    tier: string;
-  };
-  stats: {
-    cardsCount: number;
-    linksCount: number;
-    tradesCount: number;
-    pajOrdersCount: number;
-  };
-  telegramDeepLink: string | null;
 }
 
-interface HealthData {
-  status: string;
-  database: { ok: boolean; error?: string };
-  integrations: {
-    privyConfigured: boolean;
-    vibedConfigured: boolean;
-    vibedLiveMode: boolean;
-    terminalConfigured: boolean;
-    pajConfigured: boolean;
-    pajEnv: string;
-    nearIntentsJwtConfigured: boolean;
-    telegramConfigured: boolean;
-    ngpayMintConfigured: boolean;
+interface OracleResponse {
+  fx: {
+    ngnPerUsd: number;
+    source: string;
+    oracleContract: string;
   };
-  metrics: {
-    usersCount: number;
-    cardsCount: number;
-    bridgeCount: number;
-    tradesCount: number;
-    pajOrdersCount: number;
-    linksCount: number;
+  crypto: {
+    xlmUsd: number | null;
+    btcUsd: number | null;
+    ethUsd: number | null;
   };
+}
+
+interface RouterResponse {
+  deployed: boolean;
+  stats: {
+    total_links: string;
+    total_deposits: string;
+    total_volume: string;
+  };
+  events: Array<{
+    id: string;
+    ledger: number;
+    txHash: string;
+    topics: unknown[];
+    ledgerClosedAt: string;
+  }>;
 }
 
 export default function HomePage() {
-  const { authenticated, login, apiFetch } = useNgpayAuth();
-  const [me, setMe] = useState<MeData | null>(null);
-  const [health, setHealth] = useState<HealthData | null>(null);
-  const [ngnRate, setNgnRate] = useState<number>(1580);
-  const [copiedBotLink, setCopiedBotLink] = useState(false);
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [oracles, setOracles] = useState<OracleResponse | null>(null);
+  const [routerData, setRouterData] = useState<RouterResponse | null>(null);
 
   useEffect(() => {
     fetch("/api/health")
       .then((r) => r.json())
       .then(setHealth)
       .catch(() => {});
-
-    fetch("/api/pricing")
+    fetch("/api/oracles")
       .then((r) => r.json())
-      .then((d) => {
-        if (d?.ngn?.onRampRate) setNgnRate(d.ngn.onRampRate);
-      })
+      .then(setOracles)
+      .catch(() => {});
+    fetch("/api/router")
+      .then((r) => r.json())
+      .then(setRouterData)
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
-    if (!authenticated) return;
-    apiFetch("/api/me")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d?.user) setMe(d);
-      })
-      .catch(() => {});
-  }, [authenticated, apiFetch]);
-
-  const botUsername = (
-    process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || "ngPAY_bot"
-  ).replace(/^@/, "");
-  const funnelBotUrl = `https://t.me/${botUsername}?start=from_bot`;
-
-  const copyFunnelLink = () => {
-    navigator.clipboard.writeText(funnelBotUrl);
-    setCopiedBotLink(true);
-    setTimeout(() => setCopiedBotLink(false), 2000);
-  };
+  const ngnRate = oracles?.fx?.ngnPerUsd ?? 1565;
+  const xlmUsd = oracles?.crypto?.xlmUsd ?? 0.35;
 
   return (
     <div className="space-y-8">
-      {/* Hero Section */}
+      {/* Hero */}
       <section className="relative overflow-hidden rounded-3xl glass-panel p-6 sm:p-10">
         <div
           className="pointer-events-none absolute -top-24 -right-24 w-96 h-96 rounded-full opacity-25 blur-3xl"
           style={{
             background:
-              "radial-gradient(circle, rgba(16,185,129,0.7) 0%, rgba(245,158,11,0.25) 60%, transparent 100%)",
+              "radial-gradient(circle, rgba(16,185,129,0.75) 0%, rgba(245,158,11,0.25) 60%, transparent 100%)",
           }}
         />
         <div className="relative grid lg:grid-cols-12 gap-8 items-center">
           <div className="lg:col-span-7 space-y-5">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
               <Sparkles className="w-3.5 h-3.5" />
-              Africa → Global Dollar OS on Solana · Powered by Vibed + PAJ + NEAR Intents
+              Stellar Hacks: Full Orbit · Protocol 30 &quot;Bell&quot; Native
             </div>
 
             <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-[1.1]">
-              Bridge, Trade with{" "}
-              <span className="text-emerald-400">Naira (₦)</span> & Spend
-              Globally on Instant{" "}
-              <span className="text-amber-400">Virtual Cards</span>.
+              One Contract.{" "}
+              <span className="text-emerald-400">Millions of African</span>{" "}
+              Dollar Links on{" "}
+              <span className="text-amber-400">Stellar</span>.
             </h1>
 
             <p className="text-zinc-300 text-sm sm:text-base max-w-2xl leading-relaxed">
-              Move USDT/USDC from <strong>Tron, BSC, Base, Arbitrum, ETH or TON</strong>{" "}
-              onto Solana via <strong>NEAR Intents</strong>, deposit or cash out{" "}
-              <strong>Naira (₦)</strong> instantly via <strong>PAJ Cash</strong>,
-              trade Solana tokens &amp; <strong>Tokenized US Stocks</strong> with Naira,
-              and spend anywhere with Apple Pay, Google Pay, or $10.05 online
-              virtual cards.
+              <strong>ngPAY Orbit</strong> turns Stellar Protocol 30&apos;s newest
+              2026 upgrades into an Africa-to-Global financial OS: deterministic{" "}
+              <strong>CAP-84 <code>W...</code> Muxed Contract</strong>{" "}
+              auto-split invoices &amp; diaspora links, a{" "}
+              <strong>Dual-Oracle Naira FX Circuit Breaker</strong> (Reflector
+              SEP-40),{" "}
+              <strong>Delegated Family/Team Allowance Vaults</strong> with{" "}
+              <strong>CAP-87 Post-Quantum ML-DSA-65</strong> emergency locks,
+              plus <strong>Circle CCTP (Domain 27)</strong>,{" "}
+              <strong>NEAR Intents</strong> &amp; <strong>SEP-24 Anchors</strong>.
             </p>
 
             <div className="flex flex-wrap gap-3 pt-1">
               <Link
-                href="/cards"
+                href="/links"
                 className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm transition"
               >
-                <CreditCard className="w-4 h-4" />
-                Issue Virtual Card
+                <Link2 className="w-4 h-4" />
+                Try W... Muxed Auto-Split
               </Link>
               <Link
-                href="/trade"
+                href="/vault"
                 className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white font-semibold text-sm transition"
               >
-                <TrendingUp className="w-4 h-4 text-emerald-400" />
-                Trade w/ Naira (₦)
+                <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                Delegated Vault &amp; ML-DSA-65
               </Link>
               <Link
-                href="/fund"
+                href="/rails"
                 className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-zinc-200 font-semibold text-sm transition"
               >
-                <ArrowLeftRight className="w-4 h-4 text-amber-400" />
-                Bridge &amp; Pay-for-Me Links
+                <Globe className="w-4 h-4 text-amber-400" />
+                Oracles · CCTP · SEP-24
               </Link>
             </div>
           </div>
 
-          {/* Account Balance & Virtual Card Snapshot */}
+          {/* Live Telemetry Card */}
           <div className="lg:col-span-5">
-            <div className="virtual-card-surface rounded-2xl p-6 space-y-5">
+            <div className="orbit-card rounded-2xl p-6 space-y-5">
               <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-xs uppercase tracking-wider text-emerald-300/80 font-semibold">
-                    Solana Wallet · {me?.user?.ngpayTier?.toUpperCase() || "STANDARD"} TIER
+                  <div className="text-xs uppercase tracking-wider text-emerald-300 font-bold">
+                    Live Reflector SEP-40 FX Feed
                   </div>
                   <div className="text-3xl font-extrabold font-mono mt-1">
-                    {formatUsd(me?.balances?.usdc ?? 0)}
-                  </div>
-                  <div className="text-xs text-zinc-400 font-mono">
-                    ≈ {formatNgn((me?.balances?.usdc ?? 0) * ngnRate)} · 1 USD ≈{" "}
                     {formatNgn(ngnRate)}
+                    <span className="text-sm text-zinc-400 font-normal"> / $1 USD</span>
+                  </div>
+                  <div className="text-xs text-zinc-400 font-mono mt-0.5">
+                    XLM: {formatUsd(xlmUsd, 4)} · Source:{" "}
+                    {oracles?.fx?.source || "reflector"}
                   </div>
                 </div>
-                <div className="text-right">
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-xs font-mono">
-                    <Coins className="w-3.5 h-3.5" />
-                    $NGPAY
-                  </span>
-                  <div className="text-xs text-zinc-400 font-mono mt-1.5">
-                    {me?.balances?.sol ?? 0} SOL
-                  </div>
-                </div>
-              </div>
-
-              {me?.balances?.needsStarterGas && authenticated && (
-                <div className="text-xs rounded-xl bg-amber-500/10 border border-amber-500/25 px-3 py-2 text-amber-200 flex items-center gap-2">
-                  <Zap className="w-4 h-4 shrink-0 text-amber-400" />
-                  <span>
-                    Low SOL gas ({me.balances.sol} SOL). Keep ~0.005 SOL for
-                    Solana Terminal swaps — PAJ first Naira on-ramp supports
-                    starter gas drip.
-                  </span>
-                </div>
-              )}
-
-              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-white/10 text-center">
-                <div className="rounded-xl bg-black/30 p-2.5">
-                  <div className="text-lg font-bold font-mono text-white">
-                    {me?.stats?.cardsCount ?? 0}
-                  </div>
-                  <div className="text-[11px] text-zinc-400">Virtual Cards</div>
-                </div>
-                <div className="rounded-xl bg-black/30 p-2.5">
-                  <div className="text-lg font-bold font-mono text-emerald-400">
-                    {me?.stats?.linksCount ?? 0}
-                  </div>
-                  <div className="text-[11px] text-zinc-400">ngPAY Links</div>
-                </div>
-                <div className="rounded-xl bg-black/30 p-2.5">
-                  <div className="text-lg font-bold font-mono text-amber-300">
-                    {me?.stats?.tradesCount ?? 0}
-                  </div>
-                  <div className="text-[11px] text-zinc-400">Solana Trades</div>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 text-xs">
-                {authenticated ? (
-                  <>
-                    <span className="font-mono text-zinc-400 truncate">
-                      {me?.user?.solanaAddress
-                        ? shortenAddress(me.user.solanaAddress, 6)
-                        : "Privy Solana Wallet"}
-                    </span>
-                    {me?.telegramDeepLink && (
-                      <a
-                        href={me.telegramDeepLink}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 text-sky-400 hover:text-sky-300 font-semibold shrink-0"
-                      >
-                        <Send className="w-3.5 h-3.5" />
-                        {me.user.telegramId ? "Telegram Linked ✓" : "Link Telegram 3DS"}
-                      </a>
-                    )}
-                  </>
-                ) : (
-                  <button
-                    onClick={login}
-                    className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm cursor-pointer"
-                  >
-                    Sign In with Privy (Email or Solana Wallet)
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Live Hackathon Traction Telemetry */}
-      <section className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        {[
-          {
-            label: "Users Onboarded to Solana",
-            value: health?.metrics?.usersCount ?? 0,
-            sub: "Privy + 500-User Bot Funnel",
-            accent: "text-emerald-400",
-          },
-          {
-            label: "Virtual Cards Issued",
-            value: health?.metrics?.cardsCount ?? 0,
-            sub: "Online ($10.05) & Apple/GPay ($20.10)",
-            accent: "text-white",
-          },
-          {
-            label: "NEAR Intents Bridges",
-            value: health?.metrics?.bridgeCount ?? 0,
-            sub: "Tron · BSC · Base · Arb · ETH → SOL",
-            accent: "text-amber-400",
-          },
-          {
-            label: "NGN Ramps & Solana Trades",
-            value:
-              (health?.metrics?.pajOrdersCount ?? 0) +
-              (health?.metrics?.tradesCount ?? 0),
-            sub: "PAJ Cash Direct + Vibed Terminal",
-            accent: "text-sky-400",
-          },
-        ].map((stat) => (
-          <div key={stat.label} className="glass-panel rounded-2xl p-4 sm:p-5">
-            <div className="text-xs text-zinc-400 font-medium">{stat.label}</div>
-            <div className={`text-2xl sm:text-3xl font-extrabold font-mono mt-1 ${stat.accent}`}>
-              {stat.value}
-            </div>
-            <div className="text-[11px] text-zinc-500 mt-1">{stat.sub}</div>
-          </div>
-        ))}
-      </section>
-
-      {/* 4 Unified Core Rails */}
-      <section className="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Link
-          href="/cards"
-          className="glass-panel rounded-2xl p-5 hover:border-emerald-500/40 transition group flex flex-col justify-between gap-4"
-        >
-          <div className="space-y-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center">
-              <CreditCard className="w-5 h-5" />
-            </div>
-            <h2 className="font-bold text-base">Virtual Cards Hub</h2>
-            <p className="text-xs text-zinc-400 leading-relaxed">
-              Instant $10.05 Online virtual cards (ChatGPT, Cursor, AWS, Meta
-              Ads — no phone, no wait) or $20.10 Apple Pay / Google Pay virtual
-              cards with live 3DS OTP &amp; 1-tap Freeze.
-            </p>
-          </div>
-          <span className="text-xs font-semibold text-emerald-400 inline-flex items-center gap-1 group-hover:gap-2 transition-all">
-            Open Virtual Cards <ArrowRight className="w-3.5 h-3.5" />
-          </span>
-        </Link>
-
-        <Link
-          href="/fund?tab=bridge"
-          className="glass-panel rounded-2xl p-5 hover:border-amber-500/40 transition group flex flex-col justify-between gap-4"
-        >
-          <div className="space-y-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center">
-              <Globe className="w-5 h-5" />
-            </div>
-            <h2 className="font-bold text-base">Any-Chain Bridge (NEAR Intents)</h2>
-            <p className="text-xs text-zinc-400 leading-relaxed">
-              Deposit USDT/USDC from Tron, BSC, Base, Arbitrum, ETH, TON, or
-              Binance/Bybit directly into exact Solana USDC to fund virtual
-              cards — zero manual bridging, zero SOL gas.
-            </p>
-          </div>
-          <span className="text-xs font-semibold text-amber-400 inline-flex items-center gap-1 group-hover:gap-2 transition-all">
-            Bridge to Solana <ArrowRight className="w-3.5 h-3.5" />
-          </span>
-        </Link>
-
-        <Link
-          href="/fund?tab=naira"
-          className="glass-panel rounded-2xl p-5 hover:border-emerald-500/40 transition group flex flex-col justify-between gap-4"
-        >
-          <div className="space-y-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-300 flex items-center justify-center font-bold text-lg">
-              ₦
-            </div>
-            <h2 className="font-bold text-base">NGN Ramp &amp; Pay-for-Me Links</h2>
-            <p className="text-xs text-zinc-400 leading-relaxed">
-              Direct production PAJ Cash Nigerian bank on/off-ramp (NIBSS NIP)
-              plus shareable Pay-for-Me, Diaspora, Freelancer Invoice &amp;
-              Solana Blink links.
-            </p>
-          </div>
-          <span className="text-xs font-semibold text-emerald-300 inline-flex items-center gap-1 group-hover:gap-2 transition-all">
-            Open Naira &amp; Links <ArrowRight className="w-3.5 h-3.5" />
-          </span>
-        </Link>
-
-        <Link
-          href="/trade"
-          className="glass-panel rounded-2xl p-5 hover:border-sky-500/40 transition group flex flex-col justify-between gap-4"
-        >
-          <div className="space-y-3">
-            <div className="w-10 h-10 rounded-xl bg-sky-500/15 text-sky-400 flex items-center justify-center">
-              <TrendingUp className="w-5 h-5" />
-            </div>
-            <h2 className="font-bold text-base">Trade w/ Naira &amp; US Stocks</h2>
-            <p className="text-xs text-zinc-400 leading-relaxed">
-              Vibed Terminal API for Solana tokens, $NGPAY, &amp; Tokenized US
-              Stocks. Buy directly with ₦ Naira and sweep profits to your
-              virtual card or Nigerian bank in 1 click.
-            </p>
-          </div>
-          <span className="text-xs font-semibold text-sky-400 inline-flex items-center gap-1 group-hover:gap-2 transition-all">
-            Launch Terminal <ArrowRight className="w-3.5 h-3.5" />
-          </span>
-        </Link>
-      </section>
-
-      {/* Multi-Chain Bot Onboarding Funnel + Live Integration Readiness */}
-      <section className="grid lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 glass-panel rounded-2xl p-6 space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-sky-500/15 text-sky-400 flex items-center justify-center">
-                <Bot className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="font-bold text-base">
-                  Multi-Chain Trading Bot → Solana Onboarding Bridge
-                </h3>
-                <p className="text-xs text-zinc-400">
-                  Drop this deep-link inside your 500-user multi-chain trading bot
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <p className="text-xs text-zinc-300 leading-relaxed">
-            Traders on Tron, BSC, Base, Arbitrum, or Ethereum tap one button in
-            your existing bot to bridge profits into Solana USDC via{" "}
-            <strong>NEAR Intents</strong>, spend globally with an{" "}
-            <strong>ngPAY Virtual Card</strong>, or cash out directly to a
-            Nigerian bank via <strong>PAJ Cash</strong>.
-          </p>
-
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 bg-black/40 border border-white/10 rounded-xl p-3">
-            <code className="text-xs font-mono text-emerald-300 flex-1 truncate">
-              {funnelBotUrl}
-            </code>
-            <button
-              onClick={copyFunnelLink}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-xs font-semibold cursor-pointer"
-            >
-              {copiedBotLink ? (
-                <>
-                  <Check className="w-3.5 h-3.5" /> Copied
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5" /> Copy Bot Funnel Link
-                </>
-              )}
-            </button>
-          </div>
-
-          <div className="flex flex-wrap gap-3 text-xs pt-1">
-            <a
-              href="https://vibed.cards/launchpad"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-amber-300 hover:text-amber-200 font-medium"
-            >
-              Launch $NGPAY on Vibed Launchpad <ExternalLink className="w-3 h-3" />
-            </a>
-            <a
-              href="https://vibed.cards/developers"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-zinc-400 hover:text-white font-medium"
-            >
-              Vibed Partner Panel <ExternalLink className="w-3 h-3" />
-            </a>
-          </div>
-        </div>
-
-        {/* Live System & Key Readiness */}
-        <div className="lg:col-span-5 glass-panel rounded-2xl p-6 space-y-3">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-5 h-5 text-emerald-400" />
-            <h3 className="font-bold text-base">Live Stack Status</h3>
-          </div>
-          <div className="space-y-2 text-xs">
-            {[
-              {
-                name: "PostgreSQL (Prisma)",
-                ok: health?.database?.ok,
-                label: health?.database?.ok ? "Connected" : "Run docker compose up -d",
-              },
-              {
-                name: "Privy Auth & Solana Wallets",
-                ok: health?.integrations?.privyConfigured,
-                label: health?.integrations?.privyConfigured
-                  ? "Live"
-                  : "Local Preview (add PRIVY keys)",
-              },
-              {
-                name: "Vibed Cards API",
-                ok: health?.integrations?.vibedConfigured,
-                label: health?.integrations?.vibedLiveMode
-                  ? "Live Mode"
-                  : health?.integrations?.vibedConfigured
-                    ? "Sandbox (vbd_test_)"
-                    : "Preview (add VIBED_API_KEY)",
-              },
-              {
-                name: "Vibed Terminal API",
-                ok: health?.integrations?.terminalConfigured,
-                label: health?.integrations?.terminalConfigured
-                  ? "Live (pk_term_)"
-                  : "Preview (add pk_term_)",
-              },
-              {
-                name: "PAJ Cash NGN Ramp",
-                ok: health?.integrations?.pajConfigured,
-                label: health?.integrations?.pajConfigured
-                  ? `Direct ${health.integrations.pajEnv.toUpperCase()}`
-                  : "Add PAJ_API_KEY (Production)",
-              },
-              {
-                name: "NEAR Intents 1Click",
-                ok: true,
-                label: health?.integrations?.nearIntentsJwtConfigured
-                  ? "Partner JWT (0.01%)"
-                  : "Live Open API",
-              },
-              {
-                name: "@ngPAY_bot Telegram",
-                ok: health?.integrations?.telegramConfigured,
-                label: health?.integrations?.telegramConfigured
-                  ? "Webhook Ready"
-                  : "Add TELEGRAM_BOT_TOKEN",
-              },
-            ].map((row) => (
-              <div
-                key={row.name}
-                className="flex items-center justify-between py-1.5 border-b border-white/[0.05] last:border-0"
-              >
-                <span className="text-zinc-300">{row.name}</span>
-                <span
-                  className={`font-mono px-2 py-0.5 rounded-md ${
-                    row.ok
-                      ? "bg-emerald-500/15 text-emerald-300"
-                      : "bg-amber-500/10 text-amber-300"
-                  }`}
-                >
-                  {row.label}
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-xs font-mono">
+                  P{health?.latestLedger?.protocolVersion ?? 30} BELL
                 </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 pt-3 border-t border-white/10 text-center">
+                <div className="rounded-xl bg-black/35 p-2.5">
+                  <div className="text-lg font-bold font-mono text-white">
+                    {routerData?.stats?.total_links ?? "0"}
+                  </div>
+                  <div className="text-[11px] text-zinc-400">W... Links</div>
+                </div>
+                <div className="rounded-xl bg-black/35 p-2.5">
+                  <div className="text-lg font-bold font-mono text-emerald-400">
+                    {routerData?.stats?.total_deposits ?? "0"}
+                  </div>
+                  <div className="text-[11px] text-zinc-400">Auto-Splits</div>
+                </div>
+                <div className="rounded-xl bg-black/35 p-2.5">
+                  <div className="text-lg font-bold font-mono text-amber-300">
+                    {fromStroops(routerData?.stats?.total_volume ?? "0").toFixed(1)}
+                  </div>
+                  <div className="text-[11px] text-zinc-400">XLM Routed</div>
+                </div>
+              </div>
+
+              <div className="text-xs text-zinc-400 flex items-center justify-between">
+                <span>All state &amp; proofs verifiable on Stellar Testnet</span>
+                <a
+                  href="https://lab.stellar.org"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-emerald-400 hover:underline inline-flex items-center gap-1"
+                >
+                  Stellar Lab <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 3 Core Soroban v30 Contracts */}
+      <section className="space-y-3">
+        <h2 className="font-bold text-lg flex items-center gap-2">
+          <Cpu className="w-5 h-5 text-emerald-400" />
+          Deployed Protocol 30 &quot;Bell&quot; Soroban Contracts (SDK 30.0.0)
+        </h2>
+        <div className="grid md:grid-cols-3 gap-4">
+          {[
+            {
+              title: "ngpay_router",
+              badge: "CAP-84 W... Muxed",
+              desc: "One contract mints millions of W... muxed payment & freelancer invoice links with atomic Wallet / Yield / Spend splits.",
+              id: health?.contracts?.router,
+              href: "/links",
+              icon: Layers,
+            },
+            {
+              title: "ngpay_oracle_guard",
+              badge: "SEP-40 Dual-Oracle",
+              desc: "Reads Reflector FX/CEX + secondary oracle, takes the median, and enforces staleness & max-deviation circuit breakers.",
+              id: health?.contracts?.oracleGuard,
+              href: "/rails",
+              icon: Activity,
+            },
+            {
+              title: "ngpay_policy_vault",
+              badge: "P27 Limits + CAP-87 ML-DSA",
+              desc: "Delegated rolling-window family/team allowances with merchant allowlists, 1-tap freeze & FIPS 204 ML-DSA-65 emergency lock.",
+              id: health?.contracts?.policyVault,
+              href: "/vault",
+              icon: Lock,
+            },
+          ].map((c) => {
+            const Icon = c.icon;
+            return (
+              <div
+                key={c.title}
+                className="glass-panel rounded-2xl p-5 flex flex-col justify-between gap-4"
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-sm text-white flex items-center gap-1.5">
+                      <Icon className="w-4 h-4 text-emerald-400" />
+                      {c.title}
+                    </span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
+                      {c.badge}
+                    </span>
+                  </div>
+                  <p className="text-xs text-zinc-400 leading-relaxed">
+                    {c.desc}
+                  </p>
+                  <div className="font-mono text-[11px] bg-black/40 border border-white/10 rounded-lg px-2.5 py-2 text-zinc-300 truncate">
+                    {c.id || "Pending Testnet deploy"}
+                  </div>
+                </div>
+                <div className="flex items-center justify-between text-xs pt-1">
+                  <Link
+                    href={c.href}
+                    className="text-emerald-400 font-semibold inline-flex items-center gap-1 hover:gap-1.5 transition-all"
+                  >
+                    Open Interactive UI <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                  {c.id && (
+                    <a
+                      href={stellarExpertContractUrl(c.id)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-zinc-400 hover:text-white inline-flex items-center gap-1"
+                    >
+                      Explorer <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Live On-Chain Events from RPC getEvents */}
+      <section className="glass-panel rounded-2xl p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="font-bold text-base flex items-center gap-2">
+            <Activity className="w-4 h-4 text-emerald-400" />
+            Live Soroban RPC Event Stream (`ngpay_router`)
+          </h2>
+          <Link href="/links" className="text-xs text-emerald-400 hover:underline">
+            Trigger Live Testnet Split →
+          </Link>
+        </div>
+
+        {routerData?.events && routerData.events.length > 0 ? (
+          <div className="divide-y divide-white/[0.06]">
+            {routerData.events.slice(0, 8).map((ev) => (
+              <div
+                key={ev.id}
+                className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono"
+              >
+                <div className="flex items-center gap-2">
+                  <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
+                    {String(ev.topics?.[0] || "ContractEvent")}
+                  </span>
+                  <span className="text-zinc-400">Ledger #{ev.ledger}</span>
+                  {ev.topics?.[1] !== undefined && (
+                    <span className="text-white">
+                      Link #{String(ev.topics[1])}
+                    </span>
+                  )}
+                </div>
+                <a
+                  href={stellarExpertTxUrl(ev.txHash)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-sky-400 hover:underline inline-flex items-center gap-1"
+                >
+                  {shortenStellar(ev.txHash, 6)}
+                  <ExternalLink className="w-3 h-3" />
+                </a>
               </div>
             ))}
           </div>
-        </div>
+        ) : (
+          <p className="text-xs text-zinc-500">
+            No recent events in the last 10,000 ledgers yet — open{" "}
+            <Link href="/links" className="text-emerald-400 underline">
+              W... Muxed Links
+            </Link>{" "}
+            and click <strong>Run 1-Click Live Testnet Split</strong> to emit a
+            verifiable CAP-84 event on Stellar Testnet.
+          </p>
+        )}
       </section>
     </div>
   );

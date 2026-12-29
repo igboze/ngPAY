@@ -1,8 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
-import { Providers } from "@/components/Providers";
-import { AppShell } from "@/components/AppShell";
+import { WalletProvider } from "@/components/WalletProvider";
+import { OrbitShell } from "@/components/OrbitShell";
 
 const jakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
@@ -17,14 +17,14 @@ const jetbrains = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "ngPAY — Africa-to-Global Virtual Cards, Naira Ramp & Solana Trading",
+  title: "ngPAY Orbit — Africa-to-Global Programmable Dollar OS on Stellar",
   description:
-    "Bridge from Tron/BSC/Base/ETH via NEAR Intents, deposit or cash out Naira (₦) via PAJ Cash, trade Solana tokens & Tokenized US Stocks with Naira, and spend globally on instant virtual cards powered by Vibed.",
+    "Built on Stellar Protocol 30 'Bell': CAP-84 W... Muxed Contract Payment & Auto-Split Router, Dual-Oracle NGN/USD Circuit Breaker (Reflector), Delegated Spending Vaults + CAP-87 Post-Quantum ML-DSA-65 Guardian, Circle CCTP & SEP-24 Anchors.",
   icons: { icon: "/icon.svg" },
 };
 
 export const viewport: Viewport = {
-  themeColor: "#050807",
+  themeColor: "#050908",
   width: "device-width",
   initialScale: 1,
 };
@@ -36,10 +36,10 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className={`dark ${jakarta.variable} ${jetbrains.variable}`}>
-      <body className="min-h-screen bg-[#050807] text-[#F3F7F5] antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
-        <Providers>
-          <AppShell>{children}</AppShell>
-        </Providers>
+      <body className="min-h-screen bg-[#050908] text-[#F3F7F5] antialiased selection:bg-emerald-500/30">
+        <WalletProvider>
+          <OrbitShell>{children}</OrbitShell>
+        </WalletProvider>
       </body>
     </html>
   );
