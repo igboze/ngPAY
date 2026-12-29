@@ -1,0 +1,182 @@
+/**
+ * Shared x402 resource handler (Stellar Testnet prototype).
+ *
+ * Flow (x402 v2, exact scheme on Stellar):
+ *  1. No PAYMENT-SIGNATURE header -> HTTP 402 + PAYMENT-REQUIRED header.
+ *  2. With header -> verify + settle via Built on Stellar facilitator
+ *     (or labelled mock verifier when no facilitator key is configured),
+ *     replay-check the proof, then deliver the resource with a receipt.
+ *
+ * Honest status: facilitator settlement is a SEP-41 transfer to the link's
+ * W... muxed address. The router's auto-split executes in deposit_muxed;
+ * until the router also splits on plain SAC transfers (or settlement targets
+ * a deposit_muxed invocation), the split in the receipt is the link's
+ * configured allocation of the settled amount, labelled as such.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import {
+  buildPaymentRequirements,
+  checkSpendGuardrails,
+  claimProofId,
+  decodeHeader,
+  encodeHeader,
+  facilitatorVerifyAndSettle,
+  humanError,
+  loadAgentPaymentConfig,
+  proofIdFor,
+  recordSpendUsd,
+  splitAtomic,
+  verifyMockPayment,
+} from "./agent-payments";
+import { getOracleSnapshot, getRouterLinkById } from "./orbit-service";
+import { STELLAR_CONFIG, stellarExpertTxUrl } from "./stellar-config";
+
+export async function handleX402Resource(
+  req: NextRequest,
+  opts: { linkId?: string; resourceName: string }
+): Promise<NextResponse> {
+  const cfg = loadAgentPaymentConfig();
+  const resource = req.nextUrl.pathname;
+  try {
+    // Resolve payTo: the Orbit Link's W... muxed address when a link is
+    // named, otherwise the router contract itself.
+    let payTo: string = STELLAR_CONFIG.contracts.router;
+    let splitBps = { wallet: 6000, savings: 2500, spend: 1500 };
+    if (opts.linkId) {
+      const data = await getRouterLinkById(opts.linkId);
+      payTo = data.muxedAddress;
+      const link = data.link as Record<string, unknown>;
+      const w = Number(link.split_wallet_bps);
+      const y = Number(link.split_yield_bps);
+      const s = Number(link.split_spend_bps);
+      if (w + y + s === 10_000) splitBps = { wallet: w, savings: y, spend: s };
+    }
+
+    const challenge = buildPaymentRequirements(cfg, {
+      payTo,
+      linkId: opts.linkId,
+      resource,
+    });
+    const requirements = challenge.accepts[0];
+
+    const signature =
+      req.headers.get("payment-signature") || req.headers.get("x-payment");
+    if (!signature) {
+      return NextResponse.json(
+        {
+          ...challenge,
+          mode: cfg.mode,
+          notice:
+            cfg.mode === "mock"
+              ? "MOCK MODE (testnet prototype): no facilitator key configured, payments are simulated and no funds move."
+              : "Testnet only. No real funds move.",
+          priceUsd: cfg.priceUsd,
+        },
+        {
+          status: 402,
+          headers: { "PAYMENT-REQUIRED": encodeHeader(challenge) },
+        }
+      );
+    }
+
+    // Guardrails before any settlement attempt.
+    checkSpendGuardrails(cfg, {
+      amountUsd: cfg.priceUsd,
+      linkId: opts.linkId,
+      recipient: payTo,
+      humanConfirmed: req.headers.get("x-human-confirmed") === "true",
+    });
+
+    let payload: unknown;
+    try {
+      payload = decodeHeader(signature);
+    } catch {
+      return NextResponse.json(
+        { error: "PAYMENT-SIGNATURE header is not valid base64 JSON.", code: "bad_payment_header" },
+        { status: 400 }
+      );
+    }
+
+    // Replay protection: one proof unlocks one delivery.
+    const proofId = proofIdFor(payload);
+    if (!claimProofId(proofId)) {
+      return NextResponse.json(
+        {
+          error: "This payment proof has already been used. Pay again for another delivery.",
+          code: "replay_rejected",
+        },
+        { status: 409 }
+      );
+    }
+
+    let txHash: string | null = null;
+    let payer: string | null = null;
+    if (cfg.mode === "mock") {
+      payer = verifyMockPayment(payload, requirements).payer;
+      txHash = null; // never fabricate an on-chain hash
+    } else {
+      const settled = await facilitatorVerifyAndSettle(cfg, payload, requirements);
+      if (!settled.success) {
+        return NextResponse.json(
+          { error: settled.errorReason || "Payment could not be settled.", code: "settlement_failed" },
+          { status: 402, headers: { "PAYMENT-REQUIRED": encodeHeader(challenge) } }
+        );
+      }
+      txHash = settled.transaction || null;
+      payer = settled.payer || null;
+    }
+    recordSpendUsd(cfg.priceUsd);
+
+    const totalAtomic = BigInt(requirements.amount);
+    const split = splitAtomic(totalAtomic, splitBps);
+    const toUsd = (a: bigint) => Number(a) / 10 ** cfg.assetDecimals;
+    let ngnPerUsd: number | null = null;
+    try {
+      ngnPerUsd = (await getOracleSnapshot()).fx.ngnPerUsd;
+    } catch {
+      ngnPerUsd = null;
+    }
+
+    const receipt = {
+      mode: cfg.mode,
+      network: "stellar:testnet",
+      linkId: opts.linkId || null,
+      payTo,
+      payer,
+      amountUsd: cfg.priceUsd,
+      amountNgn: ngnPerUsd ? Math.round(cfg.priceUsd * ngnPerUsd) : null,
+      amountAtomic: requirements.amount,
+      asset: requirements.asset,
+      split: {
+        walletUsd: toUsd(split.wallet),
+        savingsUsd: toUsd(split.savings),
+        spendUsd: toUsd(split.spend),
+        bps: splitBps,
+        note:
+          cfg.mode === "mock"
+            ? "Simulated allocation (mock mode). No funds moved."
+            : "Link allocation of the settled amount; router split executes via deposit_muxed (see docs/x402-mcp.md).",
+      },
+      txHash,
+      explorerUrl: txHash ? stellarExpertTxUrl(txHash) : null,
+      proofId,
+    };
+
+    return NextResponse.json(
+      {
+        resource: opts.resourceName,
+        data: {
+          message:
+            "Paid resource delivered. ngPAY Orbit — money that routes itself. One link. Every destination. (Stellar Testnet prototype; Web + Telegram parity.)",
+          deliveredAt: new Date().toISOString(),
+        },
+        receipt,
+      },
+      { headers: { "PAYMENT-RESPONSE": encodeHeader(receipt) } }
+    );
+  } catch (err) {
+    const { error, code } = humanError(err);
+    const status = code === "mainnet_refused" ? 503 : 400;
+    return NextResponse.json({ error, code }, { status });
+  }
+}

@@ -62,3 +62,10 @@ npm run dev
 - **Tokens:** Orbit Black `#050908`, Console `#0B1210`, Signal Emerald `#10B981`, Mint `#34D399`, Solar Amber `#F59E0B`, Paper `#F3F7F5`. Type: Plus Jakarta Sans for humans, JetBrains Mono for anything verifiable (addresses, amounts, rates, ledger numbers). Do not introduce other fonts or accent colours.
 - **Claims honesty:** label every capability **live on Stellar Testnet** vs. **mainnet adapter** (anchors, CCTP execution, NEAR swaps). Never advertise adapter-stage features as usable today, and keep Web ↔ Telegram parity in copy as well as code — never describe ngPAY Orbit as web-only or Telegram-only.
 - Before shipping a user-facing change, run the checklist in `BRAND.md` §8.
+
+## Agent Payments Surface (x402 + MCP, testnet prototype)
+
+- **Read [`docs/x402-mcp.md`](./docs/x402-mcp.md) before touching agent payments.** Endpoints: `/api/x402/resource`, `/api/x402/pay/[linkId]` (x402 v2 exact scheme, `stellar:testnet`), `/api/mcp` (JSON-RPC) and `npm run mcp` (stdio). Core logic: `src/lib/agent-payments.ts` (pure, tested), `src/lib/x402-handler.ts`, `src/lib/mcp-tools.ts` — tools MUST call `orbit-service` like every other surface.
+- **Guardrails are invariants, not options:** testnet-only enforcement (refuse mainnet config), per-call/daily caps, allowlists, human-confirmation threshold, replay protection. Never weaken them for a demo; never log or commit facilitator keys or secret keys.
+- **Claims honesty:** mock mode must stay labelled mock (no fabricated tx hashes); facilitator settlement vs router `deposit_muxed` split gap is documented in `docs/x402-mcp.md` — do not claim auto-split settlement until it is true on-chain.
+- Tests: `npm run test:agent` must pass for changes in this surface.
