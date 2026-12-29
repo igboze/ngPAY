@@ -91,7 +91,12 @@ export function assertTestnet(cfg: AgentPaymentConfig): void {
   }
 }
 
-/* ---------------- daily spend ledger (in-process, prototype) ------------ */
+import { getAgentStore, type AgentStore } from "./agent-store";
+
+/* ---------------- daily spend ledger ------------------------------------ */
+/* Durable via AGENT_STORE KV when bound (src/lib/agent-store.ts); the sync
+ * in-process functions below remain for unit tests / pure logic. Handlers
+ * MUST use the async store-backed variants. */
 const dailySpend = new Map<string, number>(); // yyyy-mm-dd -> USD spent
 export function spentTodayUsd(now = new Date()): number {
   return dailySpend.get(now.toISOString().slice(0, 10)) || 0;
@@ -158,6 +163,38 @@ export function checkSpendGuardrails(
       `Amount $${req.amountUsd.toFixed(2)} is above the $${cfg.confirmThresholdUsd.toFixed(2)} confirm threshold. Re-call with humanConfirmed=true only after a human approves this exact payment.`
     );
   }
+}
+
+/** Store-backed guardrails: daily cap reads the durable spend ledger. */
+export async function checkSpendGuardrailsAsync(
+  cfg: AgentPaymentConfig,
+  req: SpendRequest,
+  store: AgentStore = getAgentStore()
+): Promise<void> {
+  assertTestnet(cfg);
+  if (!Number.isFinite(req.amountUsd) || req.amountUsd <= 0) {
+    throw new GuardrailError("invalid_amount", "Amount must be a positive USD value.");
+  }
+  if (req.amountUsd > cfg.maxPerCallUsd) {
+    throw new GuardrailError("per_call_cap", `Amount $${req.amountUsd.toFixed(2)} exceeds the per-call agent cap of $${cfg.maxPerCallUsd.toFixed(2)}. A human must raise AGENT_MAX_PER_CALL_USD or pay manually.`);
+  }
+  const spent = await store.spentTodayUsd();
+  if (spent + req.amountUsd > cfg.maxDailyUsd) {
+    throw new GuardrailError("daily_cap", `Daily agent cap of $${cfg.maxDailyUsd.toFixed(2)} would be exceeded ($${spent.toFixed(2)} already spent today, testnet).`);
+  }
+  if (cfg.allowlistedLinkIds.length && req.linkId && !cfg.allowlistedLinkIds.includes(String(req.linkId))) {
+    throw new GuardrailError("link_not_allowlisted", `Orbit Link #${req.linkId} is not on the agent allowlist.`);
+  }
+  if (cfg.allowlistedRecipients.length && req.recipient && !cfg.allowlistedRecipients.includes(req.recipient)) {
+    throw new GuardrailError("recipient_not_allowlisted", "Recipient is not on the agent allowlist.");
+  }
+  if (req.amountUsd > cfg.confirmThresholdUsd && !req.humanConfirmed) {
+    throw new GuardrailError("human_confirmation_required", `Amount $${req.amountUsd.toFixed(2)} is above the $${cfg.confirmThresholdUsd.toFixed(2)} confirm threshold. Re-call with humanConfirmed=true only after a human approves this exact payment.`);
+  }
+}
+
+export async function recordSpendUsdAsync(amountUsd: number, store: AgentStore = getAgentStore()): Promise<void> {
+  await store.recordSpendUsd(amountUsd);
 }
 
 /**
@@ -296,6 +333,13 @@ export function claimProofId(proofId: string): boolean {
 }
 export function _resetReplayForTests(): void {
   usedProofIds.clear();
+}
+/** Durable replay claim via AGENT_STORE (KV) with in-process fallback. */
+export async function claimProofIdAsync(
+  proofId: string,
+  store: AgentStore = getAgentStore()
+): Promise<boolean> {
+  return store.claimProof(proofId);
 }
 
 /** Stable id for a payment payload: hash of its canonical JSON (FNV-1a + length; prototype). */

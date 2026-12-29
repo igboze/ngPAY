@@ -11,10 +11,10 @@
  */
 import {
   checkBudgetProposalGuardrails,
-  checkSpendGuardrails,
+  checkSpendGuardrailsAsync,
   humanError,
   loadAgentPaymentConfig,
-  recordSpendUsd,
+  recordSpendUsdAsync,
   validateQuoteFxInput,
 } from "./agent-payments";
 import {
@@ -145,7 +145,7 @@ export const MCP_TOOLS: McpTool[] = [
       const o = await getOracleSnapshot();
       const depositXlm = Math.min(500, Math.max(1, Number(args.depositXlm)));
       const amountUsd = depositXlm * (o.crypto.xlmUsd || 0);
-      checkSpendGuardrails(cfg, {
+      await checkSpendGuardrailsAsync(cfg, {
         amountUsd,
         humanConfirmed: args.humanConfirmed === true,
       });
@@ -158,7 +158,7 @@ export const MCP_TOOLS: McpTool[] = [
         splitYieldBps: bps.savings,
         splitSpendBps: bps.spend,
       });
-      recordSpendUsd(amountUsd);
+      await recordSpendUsdAsync(amountUsd);
       return serializeBigInts({
         network: "stellar:testnet",
         signer: "testnet demo signer (ephemeral, no real funds)",
@@ -184,7 +184,7 @@ export const MCP_TOOLS: McpTool[] = [
       const o = await getOracleSnapshot();
       const amountXlm = Math.min(500, Math.max(1, Number(args.amountXlm)));
       const amountUsd = amountXlm * (o.crypto.xlmUsd || 0);
-      checkSpendGuardrails(cfg, {
+      await checkSpendGuardrailsAsync(cfg, {
         amountUsd,
         linkId: String(args.linkId),
         humanConfirmed: args.humanConfirmed === true,
@@ -193,7 +193,7 @@ export const MCP_TOOLS: McpTool[] = [
         linkId: String(args.linkId),
         amountXlm,
       });
-      recordSpendUsd(amountUsd);
+      await recordSpendUsdAsync(amountUsd);
       return serializeBigInts({
         network: "stellar:testnet",
         signer: "testnet demo signer (ephemeral, no real funds)",

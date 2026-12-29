@@ -21,7 +21,21 @@ import {
   usdToAtomic,
   validateQuoteFxInput,
   verifyMockPayment,
+  checkSpendGuardrailsAsync,
+  claimProofIdAsync,
+  recordSpendUsdAsync,
 } from "../src/lib/agent-payments";
+import {
+  authorizeMcpRequest,
+  constantTimeEqual,
+  FixedWindowRateLimiter,
+  loadMcpAuthConfig,
+} from "../src/lib/agent-security";
+import {
+  createKvAgentStore,
+  createMemoryAgentStore,
+  type KvLike,
+} from "../src/lib/agent-store";
 
 let passed = 0;
 function ok(name: string, fn: () => void | Promise<void>) {
@@ -197,6 +211,93 @@ await ok("budget proposal ceiling separate from payment cap", () => {
   );
   // Payment cap unchanged.
   throwsCode(() => checkSpendGuardrails(cfg, { amountUsd: 100, humanConfirmed: true }), "per_call_cap");
+});
+
+
+await ok("MCP auth: write tools fail closed without MCP_API_KEY", () => {
+  const noKey = loadMcpAuthConfig({});
+  const d = authorizeMcpRequest(noKey, "Bearer anything", "pay_link");
+  assert.equal(d.allowed, false);
+  assert.equal(d.status, 503);
+  assert.equal(d.code, "mcp_auth_not_configured");
+  // Reads also closed by default without key/public-reads.
+  assert.equal(authorizeMcpRequest(noKey, null, "fx_guard_status").allowed, false);
+  assert.equal(authorizeMcpRequest(noKey, null).allowed, false);
+});
+
+await ok("MCP auth: bearer required, wrong key rejected, right key accepted", () => {
+  const cfgAuth = loadMcpAuthConfig({ MCP_API_KEY: "test-key-123" });
+  assert.equal(authorizeMcpRequest(cfgAuth, null, "pay_link").status, 401);
+  assert.equal(authorizeMcpRequest(cfgAuth, "Bearer wrong", "pay_link").status, 401);
+  assert.equal(authorizeMcpRequest(cfgAuth, "Bearer test-key-123", "pay_link").allowed, true);
+  assert.equal(authorizeMcpRequest(cfgAuth, "Bearer test-key-123", "fx_guard_status").allowed, true);
+  assert.equal(authorizeMcpRequest(cfgAuth, null, "fx_guard_status").allowed, false);
+  assert.ok(constantTimeEqual("abc", "abc"));
+  assert.ok(!constantTimeEqual("abc", "abd"));
+  assert.ok(!constantTimeEqual("abc", "abcd"));
+});
+
+await ok("MCP auth: public reads opt-in never opens writes", () => {
+  const pub = loadMcpAuthConfig({ MCP_PUBLIC_READS: "true" });
+  assert.equal(authorizeMcpRequest(pub, null, "fx_guard_status").allowed, true);
+  assert.equal(authorizeMcpRequest(pub, null).allowed, true);
+  assert.equal(authorizeMcpRequest(pub, null, "create_payment_link").allowed, false);
+  assert.equal(authorizeMcpRequest(pub, null, "set_budget").allowed, false);
+});
+
+await ok("rate limiter: 429 after limit with retry-after", () => {
+  const rl = new FixedWindowRateLimiter(3);
+  const now = 1_700_000_000_000;
+  assert.equal(rl.check("ip1", now).allowed, true);
+  assert.equal(rl.check("ip1", now).allowed, true);
+  assert.equal(rl.check("ip1", now).allowed, true);
+  const blocked = rl.check("ip1", now);
+  assert.equal(blocked.allowed, false);
+  assert.ok(blocked.retryAfterSeconds >= 1);
+  assert.equal(rl.check("ip2", now).allowed, true); // per-key isolation
+  assert.equal(rl.check("ip1", now + 61_000).allowed, true); // next window
+});
+
+function fakeKv(): KvLike & { data: Map<string, string> } {
+  const data = new Map<string, string>();
+  return {
+    data,
+    async get(k) { return data.get(k) ?? null; },
+    async put(k, v) { data.set(k, v); },
+  };
+}
+
+await ok("durable store (fake KV): replay claim once-only, spend accumulates, daily reset", async () => {
+  const store = createKvAgentStore(fakeKv());
+  assert.equal(store.kind, "kv");
+  assert.equal(await claimProofIdAsync("proof-abc", store), true);
+  assert.equal(await claimProofIdAsync("proof-abc", store), false);
+  assert.equal(await claimProofIdAsync("proof-def", store), true);
+  const day1 = new Date("2026-12-30T10:00:00Z");
+  const day2 = new Date("2026-12-31T10:00:00Z");
+  await recordSpendUsdAsync(2.5, store);
+  // recordSpend uses today; use store directly for date-scoped checks
+  await store.recordSpendUsd(3, day1);
+  await store.recordSpendUsd(1.5, day1);
+  assert.equal(await store.spentTodayUsd(day1), 4.5);
+  assert.equal(await store.spentTodayUsd(day2), 0);
+});
+
+await ok("async guardrails read durable spend ledger (daily cap)", async () => {
+  const store = createMemoryAgentStore();
+  await store.recordSpendUsd(24.5);
+  await assert.rejects(
+    () => checkSpendGuardrailsAsync(cfg, { amountUsd: 1, humanConfirmed: true }, store),
+    (e: unknown) => e instanceof GuardrailError && e.code === "daily_cap"
+  );
+  await checkSpendGuardrailsAsync(cfg, { amountUsd: 0.4, humanConfirmed: true }, store);
+});
+
+await ok("memory fallback store works (local dev path)", async () => {
+  const store = createMemoryAgentStore();
+  assert.equal(store.kind, "memory");
+  assert.equal(await store.claimProof("p1"), true);
+  assert.equal(await store.claimProof("p1"), false);
 });
 
 console.log(`\n${passed} agent-payment tests passed`);

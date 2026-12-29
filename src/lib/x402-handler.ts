@@ -20,20 +20,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   buildPaymentRequirements,
-  checkSpendGuardrails,
-  claimProofId,
+  checkSpendGuardrailsAsync,
+  claimProofIdAsync,
   decodeHeader,
   encodeHeader,
   facilitatorVerifyAndSettle,
   humanError,
   loadAgentPaymentConfig,
   proofIdFor,
-  recordSpendUsd,
+  recordSpendUsdAsync,
   splitAtomic,
   verifyMockPayment,
 } from "./agent-payments";
 import { getOracleSnapshot, getRouterLinkById } from "./orbit-service";
 import { STELLAR_CONFIG, stellarExpertTxUrl } from "./stellar-config";
+import { clientKey, loadRateLimitConfig, rateLimiterFor } from "./agent-security";
 
 export async function handleX402Resource(
   req: NextRequest,
@@ -41,6 +42,15 @@ export async function handleX402Resource(
 ): Promise<NextResponse> {
   const cfg = loadAgentPaymentConfig();
   const resource = req.nextUrl.pathname;
+  const rl = rateLimiterFor("x402", loadRateLimitConfig().x402PerMinute).check(
+    clientKey(req.headers)
+  );
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Rate limit exceeded. Slow down and retry.", code: "rate_limited" },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
+  }
   try {
     // payTo is always the router contract: facilitator settlement to a
     // link's W... muxed address fails event validation (see header). The
@@ -87,7 +97,7 @@ export async function handleX402Resource(
     }
 
     // Guardrails before any settlement attempt.
-    checkSpendGuardrails(cfg, {
+    await checkSpendGuardrailsAsync(cfg, {
       amountUsd: cfg.priceUsd,
       linkId: opts.linkId,
       recipient: linkAddress || payTo,
@@ -106,7 +116,7 @@ export async function handleX402Resource(
 
     // Replay protection: one proof unlocks one delivery.
     const proofId = proofIdFor(payload);
-    if (!claimProofId(proofId)) {
+    if (!(await claimProofIdAsync(proofId))) {
       return NextResponse.json(
         {
           error: "This payment proof has already been used. Pay again for another delivery.",
@@ -132,7 +142,7 @@ export async function handleX402Resource(
       txHash = settled.transaction || null;
       payer = settled.payer || null;
     }
-    recordSpendUsd(cfg.priceUsd);
+    await recordSpendUsdAsync(cfg.priceUsd);
 
     const totalAtomic = BigInt(requirements.amount);
     const split = splitAtomic(totalAtomic, splitBps);

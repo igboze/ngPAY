@@ -125,9 +125,33 @@ Claude Desktop / Cursor config snippet:
 ```
 
 HTTP: `POST /api/mcp` with JSON-RPC 2.0 (`initialize`, `tools/list`,
-`tools/call`); `GET /api/mcp` returns server info. Note: the HTTP endpoint
-is unauthenticated in this prototype — do not expose value-moving tools
-publicly without auth + rate limiting (owner decision).
+`tools/call`); `GET /api/mcp` returns server info.
+
+**HTTP auth (hardened):** send `Authorization: Bearer <MCP_API_KEY>`.
+Write tools (`create_payment_link`, `pay_link`, `set_budget`) **fail
+closed** — if `MCP_API_KEY` is unset on the server they refuse with
+`503 mcp_auth_not_configured`. Read tools and discovery also require auth
+by default; set `MCP_PUBLIC_READS=true` only if you deliberately want
+unauthenticated reads (writes stay closed without the key). Stdio
+(`npm run mcp`) is local-trust — same machine, same user — and does not
+use the key. Both `/api/mcp` and `/api/x402/*` are rate limited per
+IP/key (fixed window per Worker isolate; `429` + `Retry-After`).
+
+Setup (Windows PowerShell, in the repo folder):
+
+```powershell
+npx wrangler secret put MCP_API_KEY --name ngpay-orbit
+```
+
+Pick a long random value; paste it at the prompt, never commit it.
+Client example:
+
+```bash
+curl -X POST https://ngpay-orbit.igbozeigboze.workers.dev/api/mcp \
+  -H "Authorization: Bearer <MCP_API_KEY>" \
+  -H "content-type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
 
 Implementation note: the MCP JSON-RPC layer is hand-rolled (no new
 dependency) to keep the prototype auditable; migrating to the official
@@ -138,7 +162,11 @@ dependency) to keep the prototype auditable; migrating to the official
 | Env | Default | Meaning |
 |---|---|---|
 | `AGENT_MAX_PER_CALL_USD` | 5 | Hard per-call cap for agent payments |
-| `AGENT_MAX_DAILY_USD` | 25 | Daily cap (in-process ledger; resets on restart) |
+| `AGENT_MAX_DAILY_USD` | 25 | Daily cap (durable ledger in AGENT_STORE KV when bound) |
+| `MCP_API_KEY` | (unset = writes disabled) | Bearer key for MCP HTTP; server-only secret |
+| `MCP_PUBLIC_READS` | false | Allow unauthenticated MCP read tools |
+| `MCP_RATE_LIMIT_PER_MINUTE` | 60 | Per IP/key MCP HTTP limit (per isolate) |
+| `X402_RATE_LIMIT_PER_MINUTE` | 30 | Per IP x402 limit (per isolate) |
 | `AGENT_CONFIRM_THRESHOLD_USD` | 1 | Above this, `humanConfirmed` is required |
 | `AGENT_MAX_BUDGET_PROPOSAL_USD` | 10000 | Ceiling for `set_budget` proposals (proposal-only; separate from payment caps) |
 | `AGENT_ALLOWLIST_LINK_IDS` | (any) | Comma-separated link ids agents may pay |
@@ -165,8 +193,10 @@ npm run test:agent   # 402 challenge, caps, replay, split conservation,
 
 1. Facilitator registration/keys for mainnet; asset choice (USDC vs XLM).
 2. `deposit_muxed` settlement invocation for executed on-chain split (today: router settlement + link attribution).
-3. Durable spend ledger + replay store (current ones are in-process).
-4. MCP HTTP auth, rate limiting, hosting.
+3. ~~Durable spend ledger + replay store~~ — done via `AGENT_STORE` KV
+   binding (see below); Durable Object upgrade for strict atomicity.
+4. ~~MCP HTTP auth, rate limiting~~ — done (Bearer key, fail-closed
+   writes, per-IP/key limits); hosting/domain remains.
 5. Cap defaults and confirm thresholds for real money; compliance review.
 
 ## References
@@ -174,3 +204,30 @@ npm run test:agent   # 402 challenge, caps, replay, split conservation,
 - Built on Stellar x402 Facilitator: https://developers.stellar.org/docs/build/agentic-payments/x402/built-on-stellar
 - x402 exact scheme on Stellar: https://github.com/coinbase/x402/blob/HEAD/specs/schemes/exact/scheme_exact_stellar.md
 - MCP TypeScript SDK: https://ts.sdk.modelcontextprotocol.io/v2/get-started/first-server.html
+
+
+## Durable replay + spend store (AGENT_STORE KV)
+
+Replay claims and the daily spend ledger live in Cloudflare KV when the
+`AGENT_STORE` binding is present (declared in `cloudflare.config.ts`);
+otherwise the server falls back to an in-process store and logs a loud
+warning — that fallback resets on restart and is local-dev only.
+
+One-time setup (Windows PowerShell, in the repo folder):
+
+```powershell
+npx wrangler kv namespace create AGENT_STORE
+```
+
+Take the namespace id it prints and record it in your Cloudflare/wrangler
+configuration for the `AGENT_STORE` binding, then redeploy
+(`npm run deploy:vinext`). Keys: `replay:<proofId>` (7-day TTL, far beyond
+the 120s payment validity window) and `spend:<yyyy-mm-dd>` (daily USD
+ledger, 2-day TTL).
+
+Honest caveat: KV is eventually consistent, so a replay claim is
+atomic-enough, not strictly atomic — simultaneous requests in different
+regions could both observe "unclaimed" inside the propagation window.
+Facilitator settlement is the final arbiter (a proof cannot settle twice
+on-chain) and caps bound the blast radius. A Durable Object gives strict
+atomicity and is the documented upgrade before mainnet value.
