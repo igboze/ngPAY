@@ -8,7 +8,7 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import { Server as RpcServer, Api as RpcApi } from "@stellar/stellar-sdk/rpc";
-import { STELLAR_CONFIG } from "./stellar-config";
+import { STELLAR_CONFIG, stellarExpertTxUrl } from "./stellar-config";
 
 const SIM_SOURCE_PUBLIC =
   "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
@@ -25,7 +25,6 @@ export async function simulateRead<T = unknown>(
   const server = getRpcServer();
   const contract = new Contract(contractId);
 
-  // Use a lightweight dummy account object for read-only simulation
   const dummyAccount = {
     accountId: () => SIM_SOURCE_PUBLIC,
     sequenceNumber: () => "0",
@@ -52,7 +51,7 @@ export async function simulateRead<T = unknown>(
 
 /**
  * Fetches live price from Stellar Testnet Reflector SEP-40 Oracle contracts.
- * FX Oracle: `CCSSOHTBL3LEWUCBBEB5NJFC2OKFRC74OWEIJIZLRJBGAAU4VMU5NV4W` (NGN, EUR, GBP, etc.)
+ * FX Oracle: `CCSSOHTBL3LEWUCBBEB5NJFC2OKFRC74OWEIJIZLRJBGAAU4VMU5NV4W` (EUR, GBP, CHF, CAD, MXN, ARS, BRL, THB, XAU)
  * CEX Oracle: `CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63` (XLM, BTC, ETH, USDC)
  */
 export async function readReflectorPrice(
@@ -213,17 +212,17 @@ export async function fetchRecentContractEvents(
 }
 
 /**
- * Helper to execute a Soroban write transaction with a server/ephemeral Testnet keypair
- * (used for 1-click Testnet Judge Demos when the judge doesn't have Varial installed).
+ * Builds, simulates, and prepares an UNSIGNED Soroban transaction XDR for
+ * client-side wallet signing (Freighter, xBull, Albedo, Lobstr, or Testnet Demo Signer).
  */
-export async function invokeContractWithKeypair(params: {
-  keypair: Keypair;
+export async function prepareContractCallXdr(params: {
+  sourcePublicKey: string;
   contractId: string;
   method: string;
   args: xdr.ScVal[];
-}): Promise<{ hash: string; returnValue: unknown }> {
+}): Promise<{ xdr: string; networkPassphrase: string }> {
   const server = getRpcServer();
-  const account = await server.getAccount(params.keypair.publicKey());
+  const account = await server.getAccount(params.sourcePublicKey);
   const contract = new Contract(params.contractId);
 
   const builtTx = new TransactionBuilder(account, {
@@ -231,35 +230,85 @@ export async function invokeContractWithKeypair(params: {
     networkPassphrase: STELLAR_CONFIG.networkPassphrase,
   })
     .addOperation(contract.call(params.method, ...params.args))
-    .setTimeout(60)
+    .setTimeout(180)
     .build();
 
   const prepared = await server.prepareTransaction(builtTx);
-  prepared.sign(params.keypair);
+  return {
+    xdr: prepared.toXDR(),
+    networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+  };
+}
 
-  const sendRes = await server.sendTransaction(prepared);
+/**
+ * Submits a client-signed Soroban Transaction XDR to RPC and polls until confirmed.
+ */
+export async function submitSignedTransactionXdr(signedXdr: string): Promise<{
+  hash: string;
+  explorerUrl: string;
+  returnValue: unknown;
+}> {
+  const server = getRpcServer();
+  const tx = TransactionBuilder.fromXDR(
+    signedXdr,
+    STELLAR_CONFIG.networkPassphrase
+  );
+
+  const sendRes = await server.sendTransaction(tx);
   if (sendRes.status === "ERROR") {
     throw new Error(
       `Soroban tx rejected: ${JSON.stringify(sendRes.errorResult ?? sendRes)}`
     );
   }
 
-  // Poll until confirmed (usually 3-6 seconds on Protocol 30!)
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 24; i++) {
     await new Promise((r) => setTimeout(r, 1500));
     const status = await server.getTransaction(sendRes.hash);
     if (status.status === RpcApi.GetTransactionStatus.SUCCESS) {
       const retval = status.returnValue
         ? scValToNative(status.returnValue)
         : null;
-      return { hash: sendRes.hash, returnValue: retval };
+      return {
+        hash: sendRes.hash,
+        explorerUrl: stellarExpertTxUrl(sendRes.hash),
+        returnValue: retval,
+      };
     }
     if (status.status === RpcApi.GetTransactionStatus.FAILED) {
       throw new Error(`Soroban tx failed on-chain (hash: ${sendRes.hash})`);
     }
   }
 
-  return { hash: sendRes.hash, returnValue: null };
+  return {
+    hash: sendRes.hash,
+    explorerUrl: stellarExpertTxUrl(sendRes.hash),
+    returnValue: null,
+  };
+}
+
+/**
+ * Executes a Soroban write transaction using a Keypair (used for 1-click Judge Demos
+ * and server-side Telegram Bot actions).
+ */
+export async function invokeContractWithKeypair(params: {
+  keypair: Keypair;
+  contractId: string;
+  method: string;
+  args: xdr.ScVal[];
+}): Promise<{ hash: string; explorerUrl: string; returnValue: unknown }> {
+  const { xdr: unsignedXdr } = await prepareContractCallXdr({
+    sourcePublicKey: params.keypair.publicKey(),
+    contractId: params.contractId,
+    method: params.method,
+    args: params.args,
+  });
+
+  const tx = TransactionBuilder.fromXDR(
+    unsignedXdr,
+    STELLAR_CONFIG.networkPassphrase
+  );
+  tx.sign(params.keypair);
+  return submitSignedTransactionXdr(tx.toXDR());
 }
 
 export function addressScVal(addr: string): xdr.ScVal {
@@ -276,4 +325,23 @@ export function u64ScVal(val: bigint | number): xdr.ScVal {
 
 export function u32ScVal(val: number): xdr.ScVal {
   return nativeToScVal(val, { type: "u32" });
+}
+
+export function bytesScVal(bytes: Uint8Array | Buffer): xdr.ScVal {
+  return xdr.ScVal.scvBytes(Buffer.from(bytes));
+}
+
+/**
+ * Canonical Soroban ScVal encoding for `ngpay_router::LinkMode` integer enum:
+ * PayForMe = 0, FreelancerInvoice = 1, GroupPool = 2.
+ */
+export function linkModeScVal(
+  mode: "PayForMe" | "FreelancerInvoice" | "GroupPool"
+): xdr.ScVal {
+  const map: Record<"PayForMe" | "FreelancerInvoice" | "GroupPool", number> = {
+    PayForMe: 0,
+    FreelancerInvoice: 1,
+    GroupPool: 2,
+  };
+  return xdr.ScVal.scvU32(map[mode]);
 }

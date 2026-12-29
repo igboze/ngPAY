@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
+import Script from "next/script";
 import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
+import { TelegramProvider } from "@/components/TelegramProvider";
 import { WalletProvider } from "@/components/WalletProvider";
 import { OrbitShell } from "@/components/OrbitShell";
 
@@ -19,7 +21,7 @@ const jetbrains = JetBrains_Mono({
 export const metadata: Metadata = {
   title: "ngPAY Orbit — Africa-to-Global Programmable Dollar OS on Stellar",
   description:
-    "Built on Stellar Protocol 30 'Bell': CAP-84 W... Muxed Contract Payment & Auto-Split Router, Dual-Oracle NGN/USD Circuit Breaker (Reflector), Delegated Spending Vaults + CAP-87 Post-Quantum ML-DSA-65 Guardian, Circle CCTP & SEP-24 Anchors.",
+    "Built on Stellar Protocol 30 'Bell' (Web + Telegram Bot + Mini App): CAP-84 W... Muxed Contract Payment & Auto-Split Router, Dual-Oracle NGN/USD Circuit Breaker (Reflector), Delegated Spending Vaults + CAP-87 Post-Quantum ML-DSA-65 Guardian, Circle CCTP & SEP-24 Anchors.",
   icons: { icon: "/icon.svg" },
 };
 
@@ -37,9 +39,15 @@ export default function RootLayout({
   return (
     <html lang="en" className={`dark ${jakarta.variable} ${jetbrains.variable}`}>
       <body className="min-h-screen bg-[#050908] text-[#F3F7F5] antialiased selection:bg-emerald-500/30">
-        <WalletProvider>
-          <OrbitShell>{children}</OrbitShell>
-        </WalletProvider>
+        <Script
+          src="https://telegram.org/js/telegram-web-app.js"
+          strategy="beforeInteractive"
+        />
+        <TelegramProvider>
+          <WalletProvider>
+            <OrbitShell>{children}</OrbitShell>
+          </WalletProvider>
+        </TelegramProvider>
       </body>
     </html>
   );

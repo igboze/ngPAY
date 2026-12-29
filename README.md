@@ -1,8 +1,8 @@
 # ngPAY Orbit — Africa-to-Global Programmable Money OS on Stellar (Protocol 30 "Bell")
 
-**Built 100% natively on Stellar Soroban SDK `30.0.0` (Protocol 30 "Bell") for [Stellar Hacks: Full Orbit](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail).**
+**100% Native Stellar Protocol 30 ("Bell") · Full Web App + Telegram Bot & Mini App Parity · Built for [Stellar Hacks: Full Orbit](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail).**
 
-ngPAY Orbit turns Stellar into a unified, self-custodial dollar, Naira FX, yield, and programmable spend operating system for African freelancers, diaspora families, SMEs, and cross-border teams. Instead of juggling fragmented off-ramps, single-point-of-failure hot wallets, and opaque exchange rates, users share deterministic **Protocol 30 CAP-84 `W...` Muxed Contract payment links** that atomically route every incoming deposit across their wallet, yield vault, and spend sink — protected by a **SEP-40 Dual-Oracle FX Circuit Breaker** and a **Delegated Allowance Vault** with a **Protocol 30 CAP-87 Post-Quantum ML-DSA-65 Guardian**.
+ngPAY Orbit turns Stellar into a unified, self-custodial dollar, Naira FX, yield, and programmable spend operating system for African freelancers, diaspora families, SMEs, and cross-border teams — accessible identically from **Web** and directly inside **Telegram (Telegram Mini App + Bot commands)**.
 
 ---
 
@@ -10,18 +10,19 @@ ngPAY Orbit turns Stellar into a unified, self-custodial dollar, Naira FX, yield
 
 | Capability | Protocol Feature Used | On-Chain Contract |
 | --- | --- | --- |
-| **Deterministic Shareable Payment Links** | **CAP-84 `W...` Muxed Contract Addresses** (`MuxedAddress` + native `StrKey.encodeMuxedContract`) | `ngpay_router` |
+| **Deterministic Shareable Payment Links** | **CAP-84 `W...` Muxed Contract Addresses** (`MuxedAddress` + native `StrKey.encodeMuxedContract`) + `/pay/[id]` checkouts | `ngpay_router` |
 | **Atomic 3-Way Auto-Split Settlement** | 10,000-BPS exact fund conservation across Owner Wallet, Yield Vault, and Spend Sink in 1 Soroban tx | `ngpay_router` |
-| **Manipulation-Resistant FX & Crypto Quotes** | **SEP-40 Cross-Contract Reflector Oracle** reads + staleness & max-deviation circuit breaker | `ngpay_oracle_guard` |
-| **Family / Team / AI-Agent Spend Caps** | **Protocol 27 Delegated Rolling-Window Allowance** with merchant allowlists & 1-tap freeze | `ngpay_policy_vault` |
-| **Quantum-Safe Emergency Vault Lock** | **CAP-87 Native Post-Quantum `env.crypto().ml_dsa_65_verify`** (FIPS 204, 1,952-byte pubkey / 3,309-byte sig) | `ngpay_policy_vault` |
-| **Global Liquidity & Cash Rails** | **Circle CCTP v2 (Domain 27)**, **SEP-1 / SEP-24 Anchors**, and **NEAR Intents 1Click -> Stellar** | Web App (`/rails`) |
+| **Manipulation-Resistant Dual-Oracle FX Guard** | **SEP-40 Cross-Contract Reflector Oracle** reads + live secondary attestations + staleness & max-deviation circuit breaker | `ngpay_oracle_guard` |
+| **Family / Team / AI-Agent Spend Caps** | **Protocol 27 Delegated Rolling-Window Allowance** with merchant allowlists, top-ups, withdrawals & 1-tap freeze | `ngpay_policy_vault` |
+| **Genuine Quantum-Safe Emergency Lock** | **CAP-87 Native Post-Quantum `env.crypto().ml_dsa_65_verify`** verified live on Testnet with real NIST FIPS 204 **ML-DSA-65** (`@noble/post-quantum`, 1,952B pubkey / 3,309B sig) | `ngpay_policy_vault` |
+| **Live SEP-10 / SEP-24 Cash Rails & Bridges** | Real **SEP-10 auth -> SEP-24 interactive ramp** (`testanchor.stellar.org`), **Circle CCTP v2 (Domain 27)** + Iris Sandbox lookup, and **NEAR Intents 1Click -> Stellar** | Web (`/rails`) + Bot (`/sep24`, `/bridge`) |
+| **100% Web ↔ Telegram Parity** | Shared `src/lib/orbit-service.ts` core powers BOTH the Next.js Web/Mini App UI (`Telegram.WebApp` SDK) AND `/api/telegram/webhook` (12 slash commands + inline keyboards) | `/telegram` + `/api/telegram/*` |
 
 ---
 
 ## Quick Start (1-Command Local Setup — Zero Database Required)
 
-All core state lives on-chain on Stellar Testnet via Soroban RPC and Horizon, so reviewers and judges can run the full application locally with **no Postgres setup and no API keys**:
+All financial state lives directly on Stellar Soroban Testnet, so judges and contributors can run Web + Telegram Bot simulation locally with **no Postgres setup and no secrets**:
 
 ```bash
 git clone https://github.com/igboze/ngPAY.git
@@ -30,20 +31,20 @@ npm install
 npm run dev
 ```
 
-Open **http://localhost:3000** in your browser.
-- Click **"Create Testnet Demo Wallet"** in the top bar (auto-funds via Friendbot) or connect **Freighter / xBull / Albedo / Lobstr** via `@creit.tech/stellar-wallets-kit` v2.
-- All 3 deployed Stellar Testnet Contract IDs are pre-configured in [`src/lib/stellar-config.ts`](src/lib/stellar-config.ts) (overridable via `.env.local` using [`.env.example`](.env.example)).
+Open **http://localhost:3000** in your browser:
+- Click **"1-Click Signer"** (Testnet-only Friendbot-funded keypair that signs real Soroban transactions & SEP-10 challenges on Desktop Web, Mobile, and inside Telegram Mini App) OR **"Connect Wallet"** (Freighter, xBull, Albedo, Lobstr via `@creit.tech/stellar-wallets-kit` v2.8).
+- Visit **`/telegram`** to test the live Telegram Bot webhook engine directly in a split-view chat simulator or connect your `@BotFather` token in 1 click.
 
 ### Run Automated Verification Suites
 
 ```bash
-# 1. Soroban Rust unit tests (all 3 contracts, including CAP-84 W... split & CAP-87 ML-DSA-65 verification)
+# 1. Soroban Rust unit tests (all 3 contracts)
 cargo test
 
-# 2. TypeScript strict typecheck + live Stellar Testnet smoke tests
+# 2. TypeScript strict typecheck + 7-part live Stellar Testnet + ML-DSA-65 + SEP-24 + Telegram smoke suite
 npx tsc --noEmit && npm run test:smoke
 
-# 3. Build optimized Protocol 30 WASM contracts (requires rustup target add wasm32v1-none & stellar-cli >= 30.1.0)
+# 3. Build optimized Protocol 30 WASM binaries (requires wasm32v1-none target & stellar-cli >= 30.1.0)
 stellar contract build
 
 # 4. Production Next.js build
@@ -68,93 +69,59 @@ All 3 Soroban v30 contracts are deployed and verified on **Stellar Testnet (Prot
 
 | Proof Action | Details | Stellar Testnet Transaction |
 | --- | --- | --- |
-| **Deploy `ngpay_router`** | Protocol 30 CAP-84 muxed payment splitter | [`d1d3da50...7c591`](https://stellar.expert/explorer/testnet/tx/d1d3da5030240a8552ac6e72d2f286dedf787f24d51604d2171665b73d47c591) |
-| **Deploy `ngpay_oracle_guard`** | SEP-40 dual-oracle circuit breaker | [`6c8b485e...8fb69`](https://stellar.expert/explorer/testnet/tx/6c8b485e80ee1294cf77a4368a3700a2b0c62bdafcbb41f72da6808d5338fb69) |
-| **Deploy `ngpay_policy_vault`** | Rolling-window allowance + CAP-87 ML-DSA-65 | [`f67f098d...924bb`](https://stellar.expert/explorer/testnet/tx/f67f098d535aa31ff757b7f8fc6f819912dd5bbb22c4a2b8960207077cf924bb) |
-| **Oracle Guard Init + Feeds** | Configured live Reflector CEX (`XLM`) & FX (`EUR`) feeds | [`4419f73a...44a40`](https://stellar.expert/explorer/testnet/tx/4419f73aec5f58e723e923094845c4e92096e4eda240bd94d88bf92ec2644a40) · [`40bdd003...31a3d`](https://stellar.expert/explorer/testnet/tx/40bdd003bba97490778a3a92162dae1e0088ab91c8155d8cf0227e9cac531a3d) · [`fdd3e32c...2864f`](https://stellar.expert/explorer/testnet/tx/fdd3e32cedea4e167b0418fa29d909dda9604ec2c3eb38ba22a55961daa2864f) |
-| **Register Payment Link `#1001`** | `"Lagos Freelance USD"` — 60% Owner / 25% Yield / 15% Spend | [`65339e5d...4ff3d`](https://stellar.expert/explorer/testnet/tx/65339e5db89bddfd41e770198ba7f705eb1cfa4cc31c419b8b7e4e50cad4ff3d) |
-| **CAP-84 `W...` Muxed Auto-Split** | Paid **100 XLM** to **`WBDIAK7ZDLEA2QN2S542TXWICKL73KSBC4FYC7B2KKD547ASSDE5UAAAAAAAAAAD5FGYI`** -> atomically split 60 / 25 / 15 XLM | [`3ad6a5f0...36229`](https://stellar.expert/explorer/testnet/tx/3ad6a5f000ca631dff15c7c1d211b2b7581f9f99e83f98d19a3298c1b9d36229) |
-| **Create Allowance Policy** | Funded **250 XLM**, 100 XLM / 24h cap, allowlisted merchant | [`cca518c6...5d48b2`](https://stellar.expert/explorer/testnet/tx/cca518c614c01291332d9f80f343e441c0cacab55115456681f86c8fa55d48b2) |
-| **Delegated Spend Execution** | Beneficiary spent **40 XLM** to allowlisted merchant (60 XLM window remaining) | [`72d6dccc...5182a`](https://stellar.expert/explorer/testnet/tx/72d6dcccb191840078af6ca874d1954f2b04a3fff735cf32cbe05702c765182a) |
-| **Register CAP-87 PQ Guardian** | Stored 1,952-byte FIPS 204 **ML-DSA-65** guardian public key on-chain | [`e552b0c2...a6bf6`](https://stellar.expert/explorer/testnet/tx/e552b0c237700e006e86786a31649bf83e583f57bd35bdb9c01ca5d38d0a6bf6) |
+| **Deploy Contracts (3)** | `ngpay_router`, `ngpay_oracle_guard`, `ngpay_policy_vault` | [`d1d3da50...7c591`](https://stellar.expert/explorer/testnet/tx/d1d3da5030240a8552ac6e72d2f286dedf787f24d51604d2171665b73d47c591) · [`6c8b485e...8fb69`](https://stellar.expert/explorer/testnet/tx/6c8b485e80ee1294cf77a4368a3700a2b0c62bdafcbb41f72da6808d5338fb69) · [`f67f098d...924bb`](https://stellar.expert/explorer/testnet/tx/f67f098d535aa31ff757b7f8fc6f819912dd5bbb22c4a2b8960207077cf924bb) |
+| **Dual-Oracle Reflector + Secondary Attestations** | Configured live Reflector `XLM` & `EUR` + secondary attestations -> active dual-source median & non-zero `spread_bps` | [`40bdd003...31a3d`](https://stellar.expert/explorer/testnet/tx/40bdd003bba97490778a3a92162dae1e0088ab91c8155d8cf0227e9cac531a3d) · [`9a82c267...ceb85`](https://stellar.expert/explorer/testnet/tx/9a82c267c38a3cfacceeee6bb0000e072c31d05a387db7a03e14bb6fb9eceb85) · [`e6f0787b...cece8`](https://stellar.expert/explorer/testnet/tx/e6f0787b2625d7b4324e9d2e1c9cfb5e8dd318ad7ac9621c7c4efc90be9cece8) |
+| **Register Link `#1001` + CAP-84 `W...` Atomic Split** | Paid **100 XLM** to **`WBDIAK7ZDLEA2QN2S542TXWICKL73KSBC4FYC7B2KKD547ASSDE5UAAAAAAAAAAD5FGYI`** -> atomically split 60 / 25 / 15 XLM | [`65339e5d...4ff3d`](https://stellar.expert/explorer/testnet/tx/65339e5db89bddfd41e770198ba7f705eb1cfa4cc31c419b8b7e4e50cad4ff3d) · [`3ad6a5f0...36229`](https://stellar.expert/explorer/testnet/tx/3ad6a5f000ca631dff15c7c1d211b2b7581f9f99e83f98d19a3298c1b9d36229) |
+| **Delegated Allowance + Direct Spend** | Funded 250 XLM (100 XLM/24h cap) + beneficiary spent 40 XLM to allowlisted merchant | [`cca518c6...5d48b2`](https://stellar.expert/explorer/testnet/tx/cca518c614c01291332d9f80f343e441c0cacab55115456681f86c8fa55d48b2) · [`72d6dccc...5182a`](https://stellar.expert/explorer/testnet/tx/72d6dcccb191840078af6ca874d1954f2b04a3fff735cf32cbe05702c765182a) |
+| **REAL FIPS 204 CAP-87 ML-DSA-65 Emergency Freeze** | Bound real 1,952B FIPS 204 ML-DSA-65 pubkey & executed **real 3,309B `pq_emergency_freeze`** verified by native `ml_dsa_65_verify` (emitted `PqEmergencyLocked` without sponsor Ed25519 sig!) | [`9b672cd8...065f2`](https://stellar.expert/explorer/testnet/tx/9b672cd82bce1ed19c0c6c236e3e1834797a1f8b662dd5121a81324aed1065f2) · **[`acb04f21...1af4`](https://stellar.expert/explorer/testnet/tx/acb04f21644196fdc29ec4d7c1feb2f4d3a0672ddf5ec8b2524a07af1cea1af4)** |
 
 ---
 
-## System Architecture
+## 100% Web App ↔ Telegram Parity Architecture
+
+Both surfaces call the **exact same `src/lib/orbit-service.ts` core** — zero duplicated logic and zero feature drift:
 
 ```mermaid
 flowchart LR
-    User["User / Diaspora / Freelancer\n(Freighter, xBull, Albedo, Demo Wallet)"]
-    UI["Next.js 15 App Router UI\n(Dashboard, Links, Policy Vault, Rails)"]
+    Web["Web App Browser\n(Freighter / xBull / Albedo / Signer)"]
+    TMA["Telegram Mini App\n(Telegram.WebApp + Testnet Signer)"]
+    TGBot["Telegram Bot Chat\n(/start, /split, /vault, /pqfreeze, /sep24, /bridge)"]
+
+    Core["Unified Orbit Service\n(src/lib/orbit-service.ts + pq.ts + sep24.ts + muxed.ts)"]
 
     subgraph Stellar["Stellar Protocol 30 ('Bell') Testnet"]
-        Router["ngpay_router\n(CAP-84 W... Muxed Auto-Split)"]
-        OracleGuard["ngpay_oracle_guard\n(SEP-40 Dual-Oracle Circuit Breaker)"]
-        PolicyVault["ngpay_policy_vault\n(Rolling Allowance + CAP-87 ML-DSA-65)"]
-        Reflector["Reflector SEP-40 Oracles\n(CEX + FX On-Chain Feeds)"]
-        CCTP["Circle CCTP v2\n(Stellar Domain 27)"]
+        Router["ngpay_router\n(CAP-84 W... Auto-Split)"]
+        OracleGuard["ngpay_oracle_guard\n(SEP-40 Dual-Oracle)"]
+        PolicyVault["ngpay_policy_vault\n(Allowances + CAP-87 ML-DSA-65)"]
     end
 
-    subgraph ExternalRails["Interoperability & Fiat Rails"]
-        SEP24["SEP-1 / SEP-24 Anchors\n(testanchor.stellar.org + Africa Directory)"]
-        Near1Click["NEAR Intents 1Click API\n(Tron/BSC/Base/ETH/SOL -> Stellar)"]
-    end
+    Rails["Live External Rails\n(Reflector · SEP-10/24 · CCTP Iris · NEAR Intents)"]
 
-    User --> UI
-    UI --> Router
-    UI --> OracleGuard
-    UI --> PolicyVault
-    OracleGuard --> Reflector
-    UI --> CCTP
-    UI --> SEP24
-    UI --> Near1Click
+    Web --> Core
+    TMA --> Core
+    TGBot --> Core
+    Core --> Router
+    Core --> OracleGuard
+    Core --> PolicyVault
+    Core --> Rails
 ```
+
+### Setting Up Your Live Telegram Bot (`@BotFather`)
+1. Create a bot in `@BotFather` and set `TELEGRAM_BOT_TOKEN` + `NEXT_PUBLIC_APP_URL` (your HTTPS URL, e.g. Railway) in environment variables.
+2. Open `/telegram` (or `POST /api/telegram/setup`) to automatically register `/api/telegram/webhook`, all 12 slash commands, and the native **"Open ngPAY Orbit"** Mini App button.
 
 ---
 
-## Transparency: What Is Live on Stellar Testnet vs. Mainnet Production Adapters
-
-In accordance with Stellar Hacks judging standards, here is an exact breakdown of live execution vs. Mainnet-only production integrations:
+## Transparency: Live on Stellar Testnet vs. Mainnet Production Adapters
 
 | Feature | Status in This Repo | Technical Details |
 | --- | --- | --- |
-| **`ngpay_router` CAP-84 `W...` Muxed Auto-Split** | **100% Live on Stellar Testnet** | Deployed Soroban v30 contract (`CBDIAK...VK7L`), real `StrKey.encodeMuxedContract` codec, real atomic 3-way XLM/SAC splits on Testnet |
-| **`ngpay_oracle_guard` SEP-40 Dual-Oracle Guard** | **100% Live on Stellar Testnet** | Deployed Soroban v30 contract (`CDH2IW...X5LS`), live cross-contract `lastprice()` calls into Reflector CEX (`XLM`) & FX (`EUR`) oracles |
-| **`ngpay_policy_vault` Allowances + CAP-87 ML-DSA-65** | **100% Live on Stellar Testnet** | Deployed Soroban v30 contract (`CCRWUI...MBK7`), live rolling-window spend + merchant allowlist + native `ml_dsa_65_verify` host function |
-| **USD/NGN FX Rate Feed** | **Live Spot + On-Chain Reflector** | Reflector Testnet FX currently lists `EUR, GBP, CHF, CAD, MXN, ARS, BRL, THB, XAU` (read live on-chain); `USD/NGN` pulls live spot FX from `open.er-api.com` with `ngpay_oracle_guard.push_secondary_attestation` ready for on-chain NGN attestation |
-| **SEP-1 / SEP-24 Interactive Cash Rails** | **Live Discovery on Testnet (`testanchor.stellar.org`)** | Live `/.well-known/stellar.toml` & `/sep24/info` discovery on `testanchor.stellar.org`; Mainnet Nigerian/African anchors (LinkIO `NGNC`, Yellow Card, MoneyGram) are wired as a production adapter directory requiring Mainnet KYB credentials |
-| **Circle CCTP v2 (Domain 27)** | **Live Testnet Contracts Indexed** | Official Stellar Testnet Domain 27 `TokenMessengerMinter`, `MessageTransmitter`, and `CctpForwarder` addresses integrated for cross-chain USDC settlement |
-| **NEAR Intents 1Click -> Stellar** | **Live Quote API** | Live cross-chain token & route discovery from `1click.chaindefuser.com` (24 origin tokens -> Stellar `USDC` / `XLM`); live Mainnet swap execution requires a production `NEAR_INTENTS_JWT` |
-
----
-
-## Repository Structure
-
-```text
-ngPAY/
-├── Cargo.toml                         # Rust workspace (soroban-sdk = "30.0.0")
-├── contracts/
-│   ├── ngpay_router/src/lib.rs        # CAP-84 W... muxed address router + atomic 3-way split + unit tests
-│   ├── ngpay_oracle_guard/src/lib.rs  # SEP-40 Reflector dual-oracle + staleness/deviation guard + unit tests
-│   └── ngpay_policy_vault/src/lib.rs  # Delegated rolling allowance + CAP-87 ML-DSA-65 guardian + unit tests
-├── src/
-│   ├── lib/
-│   │   ├── stellar-config.ts          # Testnet/Mainnet config, live Contract IDs, Reflector, CCTP v2
-│   │   ├── muxed.ts                   # Native Protocol 30 CAP-84 W... StrKey & ScVal codec + SEP-0007
-│   │   ├── soroban-client.ts          # Soroban RPC simulate/invoke, Reflector SEP-40 reads, Horizon, Friendbot
-│   │   ├── sep24.ts                   # Live SEP-1 stellar.toml & SEP-24 /info anchor discovery
-│   │   └── near-intents-stellar.ts    # NEAR Intents 1Click API targeting Stellar USDC/XLM
-│   ├── app/
-│   │   ├── page.tsx                   # Orbit Command Center (live wallet, Reflector FX, contract proofs)
-│   │   ├── links/page.tsx             # CAP-84 W... Payment Links, QR codes, live 1-click Testnet auto-split
-│   │   ├── vault/page.tsx             # Delegated Policy Vault, rolling budgets, CAP-87 ML-DSA-65 Guardian
-│   │   ├── rails/page.tsx             # SEP-24 Anchor discovery, Circle CCTP v2 (Domain 27), NEAR Intents
-│   │   └── api/                       # Next.js route handlers (/health, /oracles, /router, /vault, /sep24, /bridge, /wallet)
-│   └── components/                    # OrbitShell navigation & Stellar Wallets Kit v2 provider
-├── scripts/smoke-test.ts              # End-to-end live Stellar Testnet verification suite
-├── railway.json                       # One-click Railway deployment configuration
-└── AGENTS.md                          # Engineering guide & contract invariants for contributors/agents
-```
+| **`ngpay_router` CAP-84 `W...` Auto-Split + `/pay/[id]`** | **100% Live on Stellar Testnet** | Supports BOTH connected wallet signing (`StellarWalletsKit` / Testnet Signer via `/api/tx`) and 1-click Friendbot demo |
+| **`ngpay_oracle_guard` Dual-Oracle Circuit Breaker** | **100% Live on Stellar Testnet** | Live Reflector `XLM` & `EUR` cross-contract reads + live secondary attestations (active non-zero `spread_bps`); `USD/NGN` pulls live spot FX since Reflector Testnet FX covers `EUR/GBP/CHF/CAD/MXN/ARS/BRL/THB/XAU` |
+| **`ngpay_policy_vault` + CAP-87 ML-DSA-65 Freeze** | **100% Live on Stellar Testnet** | Full policy lookup (`get_policy`), wallet-signed vault management, real `@noble/post-quantum` FIPS 204 ML-DSA-65 keygen/sign, and verified on-chain `pq_emergency_freeze` |
+| **SEP-10 + SEP-24 Interactive Ramp** | **100% Live on Stellar Testnet (`testanchor.stellar.org`)** | Live SEP-10 challenge/sign/JWT + real interactive deposit/withdraw URLs; Mainnet African anchors (LinkIO `NGNC`, Yellow Card, MoneyGram) listed as production adapters requiring Mainnet KYB |
+| **Circle CCTP v2 (Domain 27) & NEAR Intents 1Click** | **Live Quotes + Live Iris Sandbox Lookup** | Live NEAR Intents `EXACT_OUTPUT` quotes into Stellar `USDC`/`XLM` + live Circle Iris v2 Sandbox attestation checker; live Mainnet deposit execution uses `NEAR_INTENTS_JWT` |
+| **Telegram Bot + Mini App** | **100% Live Engine + Webhook Simulator** | Full `/api/telegram/webhook` + `/telegram` interactive simulator + `Telegram.WebApp` SDK integration across all routes |
 
 ---
 

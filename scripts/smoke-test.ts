@@ -4,9 +4,19 @@ import {
   encodeMuxedContractAddress,
   isValidMuxedContractAddress,
 } from "../src/lib/muxed";
-import { getRpcServer, readReflectorPrice } from "../src/lib/soroban-client";
+import {
+  generatePqGuardianKeypair,
+  signPqEmergencyFreeze,
+  verifyPqEmergencyFreeze,
+} from "../src/lib/pq";
+import {
+  getOracleSnapshot,
+  getOrbitHealth,
+  startDemoSep24Session,
+} from "../src/lib/orbit-service";
 import { discoverSep24Anchor } from "../src/lib/sep24";
 import { getStellarCrossChainTokens } from "../src/lib/near-intents-stellar";
+import { handleTelegramInput } from "../src/lib/telegram-bot";
 import { STELLAR_CONFIG } from "../src/lib/stellar-config";
 
 async function run() {
@@ -19,38 +29,82 @@ async function run() {
   const decoded = decodeMuxedContractAddress(wAddr);
   assert.equal(decoded.contractId, sampleContract);
   assert.equal(decoded.muxedId, "1001");
-  console.log(`   OK (${wAddr.slice(0, 12)}... -> ${decoded.contractId.slice(0, 8)}... #${decoded.muxedId})`);
-
-  console.log("2. Testing live Stellar Testnet Protocol 30 Soroban RPC...");
-  const rpc = getRpcServer();
-  const latest = await rpc.getLatestLedger();
-  assert.ok(latest.sequence > 0);
-  console.log(`   OK (Ledger #${latest.sequence}, Protocol v${latest.protocolVersion})`);
-
-  console.log("3. Testing live Reflector SEP-40 Oracles on Stellar Testnet...");
-  const [xlm, ngn] = await Promise.all([
-    readReflectorPrice(STELLAR_CONFIG.oracles.reflectorCex, "XLM"),
-    readReflectorPrice(STELLAR_CONFIG.oracles.reflectorFx, "NGN"),
-  ]);
   console.log(
-    `   OK (XLM: $${xlm?.price?.toFixed(4) ?? "n/a"}, NGN feed: ${ngn?.price ?? "fallback"})`
+    `   OK (${wAddr.slice(0, 12)}... -> ${decoded.contractId.slice(0, 8)}... #${decoded.muxedId})`
   );
 
-  console.log("4. Testing live SEP-1 / SEP-24 Anchor discovery (testanchor.stellar.org)...");
+  console.log("2. Testing NIST FIPS 204 ML-DSA-65 (CAP-87) keygen + context sign/verify...");
+  const pqKeys = generatePqGuardianKeypair();
+  assert.equal(pqKeys.publicKeyBytes.length, 1952);
+  assert.equal(pqKeys.secretKeyBytes.length, 4032);
+  const pqSig = signPqEmergencyFreeze({
+    secretKeyHex: pqKeys.secretKeyHex,
+    sponsor: "GBEUAHGH7F3M5EDAAM6FDOD3HQ4XYYN4656LEKPEP6NCKCPLEZU3N3GJ",
+    beneficiary: "GBBSC4T3VKGNWOZEJKTM56GHDQEUYTDD27WI5FIR4FOCYHGH3CO7YWTT",
+    reason: "smoke-test",
+  });
+  assert.equal(pqSig.signatureBytes.length, 3309);
+  assert.equal(
+    verifyPqEmergencyFreeze({
+      publicKeyHex: pqKeys.publicKeyHex,
+      messageHex: pqSig.messageHex,
+      signatureHex: pqSig.signatureHex,
+    }),
+    true
+  );
+  console.log("   OK (1,952B pubkey, 3,309B sig, context ngPAY-PQ-FREEZE-v1 verified)");
+
+  console.log("3. Testing live Stellar Testnet Protocol 30 Soroban RPC...");
+  const health = await getOrbitHealth();
+  assert.ok(health.latestLedger && health.latestLedger.sequence > 0);
+  assert.equal(health.latestLedger.protocolVersion, 30);
+  console.log(
+    `   OK (Ledger #${health.latestLedger.sequence}, Protocol v${health.latestLedger.protocolVersion})`
+  );
+
+  console.log("4. Testing live Reflector SEP-40 + On-Chain ngpay_oracle_guard Dual-Oracle...");
+  const oracles = await getOracleSnapshot(true);
+  assert.ok(oracles.crypto.xlmUsd && oracles.crypto.xlmUsd > 0);
+  assert.ok(oracles.fx.eurUsd && oracles.fx.eurUsd > 0);
+  assert.ok(oracles.guardedOnChain.xlmGuard, "Expected live on-chain xlmGuard");
+  assert.ok(oracles.guardedOnChain.eurGuard, "Expected live on-chain eurGuard");
+  console.log(
+    `   OK (XLM: $${oracles.crypto.xlmUsd.toFixed(4)} [spread ${oracles.guardedOnChain.xlmGuard.spread_bps} bps], EUR: $${oracles.fx.eurUsd.toFixed(4)} [spread ${oracles.guardedOnChain.eurGuard.spread_bps} bps], NGN: ₦${oracles.fx.ngnPerUsd})`
+  );
+
+  console.log("5. Testing live SEP-1 / SEP-10 / SEP-24 Interactive Session (testanchor.stellar.org)...");
   const anchor = await discoverSep24Anchor("testanchor.stellar.org");
   assert.equal(anchor.live, true);
+  const sep24Session = await startDemoSep24Session({
+    kind: "deposit",
+    assetCode: "SRT",
+  });
+  assert.ok(sep24Session.interactiveUrl.startsWith("https://"));
   console.log(
-    `   OK (SEP-24 server: ${anchor.transferServerSep24}, assets: ${Object.keys(anchor.depositAssets).join(", ")})`
+    `   OK (SEP-10 JWT + SEP-24 interactive URL issued: ${sep24Session.transactionId})`
   );
 
-  console.log("5. Testing live NEAR Intents 1Click Stellar cross-chain routes...");
+  console.log("6. Testing live NEAR Intents 1Click Stellar cross-chain routes...");
   const { stellarDestinations, origins } = await getStellarCrossChainTokens();
   assert.ok(origins.length > 0);
   console.log(
     `   OK (${origins.length} origin tokens -> ${stellarDestinations.map((s) => s.symbol).join(", ")} on Stellar)`
   );
 
-  console.log("\nAll ngPAY Orbit (Stellar) smoke tests PASSED!");
+  console.log("7. Testing Telegram Bot Command Engine parity (/start, /oracles, /links, /vault)...");
+  const [tgStart, tgOracles, tgLinks, tgVault] = await Promise.all([
+    handleTelegramInput({ input: "/start" }),
+    handleTelegramInput({ input: "/oracles" }),
+    handleTelegramInput({ input: "/links" }),
+    handleTelegramInput({ input: "/vault" }),
+  ]);
+  assert.ok(tgStart.text.includes("ngPAY Orbit") && (tgStart.buttons?.length ?? 0) >= 4);
+  assert.ok(tgOracles.text.includes("ngpay_oracle_guard"));
+  assert.ok(tgLinks.text.includes("CAP-84"));
+  assert.ok(tgVault.text.includes("Delegated Policy Vault"));
+  console.log("   OK (All Telegram Bot commands mirror live Web App on-chain state)");
+
+  console.log("\nAll 7 ngPAY Orbit (Web + Telegram + Stellar Protocol 30) smoke tests PASSED!");
 }
 
 run().catch((err) => {

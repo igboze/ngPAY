@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Keypair } from "@stellar/stellar-sdk";
 import {
+  createWalletDemo,
   fundTestnetAccount,
   getAccountBalances,
-} from "@/lib/soroban-client";
+} from "@/lib/orbit-service";
 
 export const dynamic = "force-dynamic";
 
@@ -27,15 +27,8 @@ export async function POST(req: NextRequest) {
     };
 
     if (body.createDemo) {
-      const kp = Keypair.random();
-      const funded = await fundTestnetAccount(kp.publicKey());
-      const balances = funded
-        ? await getAccountBalances(kp.publicKey())
-        : { funded: false, xlm: 0, usdc: 0, balances: [] };
-      return NextResponse.json({
-        publicKey: kp.publicKey(),
-        ...balances,
-      });
+      const demo = await createWalletDemo();
+      return NextResponse.json(demo);
     }
 
     if (!body.publicKey || !body.publicKey.startsWith("G")) {
@@ -47,7 +40,11 @@ export async function POST(req: NextRequest) {
 
     const funded = await fundTestnetAccount(body.publicKey);
     const balances = await getAccountBalances(body.publicKey);
-    return NextResponse.json({ publicKey: body.publicKey, ...balances, funded: balances.funded || funded });
+    return NextResponse.json({
+      publicKey: body.publicKey,
+      ...balances,
+      funded: balances.funded || funded,
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Friendbot funding failed" },

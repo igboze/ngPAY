@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Link2,
   Sparkles,
@@ -11,9 +12,13 @@ import {
   CheckCircle2,
   Layers,
   Code2,
+  Wallet,
+  ArrowUpRight,
 } from "lucide-react";
 import { fromStroops, shortenStellar } from "@/lib/format";
 import { stellarExpertContractUrl } from "@/lib/stellar-config";
+import { useStellarWallet } from "@/components/WalletProvider";
+import { useTelegram } from "@/components/TelegramProvider";
 
 interface LinkItem {
   id: string;
@@ -32,12 +37,6 @@ interface LinkItem {
 interface DemoResult {
   linkId: string;
   muxedAddress: string;
-  accounts: {
-    owner: string;
-    payer: string;
-    yieldVault: string;
-    spendSink: string;
-  };
   registerTx: { hash: string; explorerUrl: string };
   depositMuxedTx: { hash: string; explorerUrl: string };
   split: {
@@ -49,22 +48,42 @@ interface DemoResult {
 }
 
 export default function LinksPage() {
+  const { publicKey, canSign, createDemoWallet, executeContractCall } =
+    useStellarWallet();
+  const { haptic } = useTelegram();
+
   const [routerId, setRouterId] = useState<string>("");
   const [links, setLinks] = useState<LinkItem[]>([]);
+  const [tab, setTab] = useState<"wallet" | "demo">("wallet");
+
+  // Shared form inputs
   const [title, setTitle] = useState("Lagos Freelancer Split Invoice");
   const [mode, setMode] = useState<"PayForMe" | "FreelancerInvoice" | "GroupPool">(
     "FreelancerInvoice"
   );
+  const [targetXlm, setTargetXlm] = useState(100);
   const [depositXlm, setDepositXlm] = useState(25);
-  const [walletPct, setWalletPct] = useState(30);
-  const [yieldPct, setYieldPct] = useState(40);
-  const [spendPct, setSpendPct] = useState(30);
+  const [walletPct, setWalletPct] = useState(50);
+  const [yieldPct, setYieldPct] = useState(30);
+  const [spendPct, setSpendPct] = useState(20);
+  const [yieldVault, setYieldVault] = useState(
+    "GBM7YLQ23R6PZKBYSEYTZD7EPEPPLZBWXGTQPC7L4PNEG55DGLKFW5GV"
+  );
+  const [spendSink, setSpendSink] = useState(
+    "GAJFGWSRXR7AWFHL4RLK5SI2OR7PSD4SGGC5GRMFGLQNVLL3XXJCETC4"
+  );
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [demoResult, setDemoResult] = useState<DemoResult | null>(null);
+  const [walletTxResult, setWalletTxResult] = useState<{
+    linkId: string;
+    hash: string;
+    explorerUrl: string;
+  } | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
 
-  // CAP-84 Encoder/Decoder Workbench state
+  // CAP-84 Workbench
   const [muxedIdInput, setMuxedIdInput] = useState("1001");
   const [encodedW, setEncodedW] = useState<{ wAddress: string; qrDataUrl?: string } | null>(null);
   const [decodeInput, setDecodeInput] = useState("");
@@ -87,7 +106,45 @@ export default function LinksPage() {
   const copy = (k: string, val: string) => {
     navigator.clipboard.writeText(val);
     setCopied(k);
+    haptic("light");
     setTimeout(() => setCopied(null), 1500);
+  };
+
+  const handleWalletCreateLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setWalletTxResult(null);
+    if (walletPct + yieldPct + spendPct !== 100) {
+      setError("Split percentages must sum to exactly 100%.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await executeContractCall({
+        operation: "router_register_link",
+        mode,
+        title,
+        targetXlm: Number(targetXlm),
+        splitWalletBps: walletPct * 100,
+        splitYieldBps: yieldPct * 100,
+        splitSpendBps: spendPct * 100,
+        yieldVault: yieldVault.trim(),
+        spendSink: spendSink.trim(),
+      });
+      const newId = String(res.returnValue ?? "");
+      setWalletTxResult({
+        linkId: newId,
+        hash: res.hash,
+        explorerUrl: res.explorerUrl,
+      });
+      haptic("success");
+      await loadRouter();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to register link");
+      haptic("error");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const runLiveMuxedDemo = async (e: React.FormEvent) => {
@@ -116,10 +173,12 @@ export default function LinksPage() {
       const data = await res.json();
       if (!res.ok) {
         setError(data?.error || "Testnet execution failed.");
+        haptic("error");
         return;
       }
       setDemoResult(data);
       setDecodeInput(data.muxedAddress);
+      haptic("success");
       await loadRouter();
     } finally {
       setBusy(false);
@@ -168,9 +227,9 @@ export default function LinksPage() {
             CAP-84 <code className="text-amber-400">W...</code> Muxed Payment Router
           </h1>
           <p className="text-xs sm:text-sm text-zinc-400 mt-1">
-            One deployed Soroban v30 contract mints millions of deterministic{" "}
-            <code>W...</code> payment &amp; freelancer invoice deposit addresses
-            with atomic Wallet / Yield / Spend splits.
+            Register real on-chain <code>W...</code> payment links with your own
+            wallet (Freighter / xBull / Testnet Signer) or run the instant 2-tx
+            Testnet atomic split demo.
           </p>
         </div>
         {routerId && (
@@ -193,204 +252,378 @@ export default function LinksPage() {
       )}
 
       <div className="grid lg:grid-cols-12 gap-6">
-        {/* Left: Live On-Chain Register + CAP-84 deposit_muxed Runner */}
-        <form
-          onSubmit={runLiveMuxedDemo}
-          className="lg:col-span-7 glass-panel rounded-2xl p-6 space-y-5"
-        >
-          <div className="flex items-center justify-between">
-            <h2 className="font-bold text-lg flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-emerald-400" />
-              Run Real Stellar Testnet CAP-84 Split
-            </h2>
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
-              No Wallet Extension Needed
-            </span>
+        {/* Left: Mode Tabs (Real Connected Wallet Signing vs 1-Click Judge Demo) */}
+        <div className="lg:col-span-7 glass-panel rounded-2xl p-6 space-y-5">
+          <div className="flex items-center gap-2 bg-black/40 p-1 rounded-xl border border-white/10">
+            <button
+              type="button"
+              onClick={() => setTab("wallet")}
+              className={`flex-1 py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                tab === "wallet"
+                  ? "bg-emerald-500 text-black"
+                  : "text-zinc-300 hover:text-white"
+              }`}
+            >
+              <Wallet className="w-3.5 h-3.5" />
+              Sign With My Wallet
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab("demo")}
+              className={`flex-1 py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                tab === "demo"
+                  ? "bg-amber-400 text-black"
+                  : "text-zinc-300 hover:text-white"
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              1-Click 2-Tx Testnet Split Demo
+            </button>
           </div>
 
-          <p className="text-xs text-zinc-400 leading-relaxed">
-            Clicking below funds fresh Stellar Testnet accounts via Friendbot,
-            invokes <code>register_link</code> on <code>ngpay_router</code>,
-            derives its Protocol 30 CAP-84 <strong><code>W...</code></strong>{" "}
-            address, and executes <code>deposit_muxed</code> splitting XLM SAC
-            atomically in one transaction.
-          </p>
+          {tab === "wallet" ? (
+            <form onSubmit={handleWalletCreateLink} className="space-y-4">
+              {!canSign && (
+                <div className="rounded-xl bg-amber-500/10 border border-amber-400/30 p-3 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    Connect Freighter/xBull or spin up a 1-Click Testnet Signer
+                    to register links directly from your address.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={createDemoWallet}
+                    className="px-3 py-1.5 rounded-lg bg-amber-400 text-black font-bold text-xs cursor-pointer"
+                  >
+                    Create Testnet Signer
+                  </button>
+                </div>
+              )}
 
-          <div className="grid sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1">
-                Payment Link Title
-              </label>
-              <input
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                required
-                maxLength={60}
-                className="w-full px-3 py-2.5 rounded-xl bg-black/50 border border-white/10 text-sm outline-none focus:border-emerald-400"
-              />
-            </div>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1">
+                    Payment Link Title
+                  </label>
+                  <input
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    required
+                    maxLength={60}
+                    className="w-full px-3 py-2.5 rounded-xl bg-black/50 border border-white/10 text-sm outline-none focus:border-emerald-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1">
+                    Link Mode
+                  </label>
+                  <select
+                    value={mode}
+                    onChange={(e) =>
+                      setMode(
+                        e.target.value as
+                          | "PayForMe"
+                          | "FreelancerInvoice"
+                          | "GroupPool"
+                      )
+                    }
+                    className="w-full px-3 py-2.5 rounded-xl bg-black/50 border border-white/10 text-sm outline-none"
+                  >
+                    <option value="FreelancerInvoice">Freelancer Invoice</option>
+                    <option value="PayForMe">Pay-for-Me / Diaspora Request</option>
+                    <option value="GroupPool">Group Shared Pool</option>
+                  </select>
+                </div>
+              </div>
 
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1">
-                Link Mode
-              </label>
-              <select
-                value={mode}
-                onChange={(e) =>
-                  setMode(
-                    e.target.value as "PayForMe" | "FreelancerInvoice" | "GroupPool"
-                  )
-                }
-                className="w-full px-3 py-2.5 rounded-xl bg-black/50 border border-white/10 text-sm outline-none"
+              <div className="grid sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1">
+                    Target Goal (XLM)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={targetXlm}
+                    onChange={(e) => setTargetXlm(Number(e.target.value))}
+                    className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/10 font-mono text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1">
+                    Yield Vault (G...)
+                  </label>
+                  <input
+                    value={yieldVault}
+                    onChange={(e) => setYieldVault(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/10 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1">
+                    Spend Sink (G...)
+                  </label>
+                  <input
+                    value={spendSink}
+                    onChange={(e) => setSpendSink(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/10 font-mono text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3 bg-black/35 p-4 rounded-xl border border-white/[0.06]">
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1">
+                    Owner Wallet %
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={walletPct}
+                    onChange={(e) => setWalletPct(Number(e.target.value))}
+                    className="w-full px-2.5 py-2 rounded-lg bg-black/60 border border-white/10 font-mono text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-emerald-300 mb-1">
+                    Yield Vault %
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={yieldPct}
+                    onChange={(e) => setYieldPct(Number(e.target.value))}
+                    className="w-full px-2.5 py-2 rounded-lg bg-black/60 border border-white/10 font-mono text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-amber-300 mb-1">
+                    Spend Sink %
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={spendPct}
+                    onChange={(e) => setSpendPct(Number(e.target.value))}
+                    className="w-full px-2.5 py-2 rounded-lg bg-black/60 border border-white/10 font-mono text-sm"
+                  />
+                </div>
+              </div>
+
+              <button
+                disabled={busy || !canSign}
+                type="submit"
+                className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-black font-extrabold text-sm cursor-pointer"
               >
-                <option value="FreelancerInvoice">Freelancer Invoice (Auto-Split)</option>
-                <option value="PayForMe">Pay-for-Me / Diaspora Request</option>
-                <option value="GroupPool">Group Shared Pool</option>
-              </select>
-            </div>
-          </div>
+                {busy
+                  ? "Signing & Submitting register_link to Stellar Testnet..."
+                  : `Sign & Register W... Payment Link${publicKey ? ` (${shortenStellar(publicKey, 4)})` : ""}`}
+              </button>
 
-          <div>
-            <label className="block text-xs text-zinc-400 mb-1">
-              Testnet Deposit Amount (XLM SAC)
-            </label>
-            <input
-              type="number"
-              min={1}
-              max={500}
-              value={depositXlm}
-              onChange={(e) => setDepositXlm(Number(e.target.value))}
-              className="w-full sm:w-52 px-3 py-2.5 rounded-xl bg-black/50 border border-white/10 text-sm font-mono outline-none"
-            />
-          </div>
-
-          {/* 3-Way Split Allocation */}
-          <div className="grid grid-cols-3 gap-3 bg-black/35 p-4 rounded-xl border border-white/[0.06]">
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1">
-                Owner Wallet %
-              </label>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                value={walletPct}
-                onChange={(e) => setWalletPct(Number(e.target.value))}
-                className="w-full px-2.5 py-2 rounded-lg bg-black/60 border border-white/10 font-mono text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-emerald-300 mb-1">
-                Yield Vault %
-              </label>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                value={yieldPct}
-                onChange={(e) => setYieldPct(Number(e.target.value))}
-                className="w-full px-2.5 py-2 rounded-lg bg-black/60 border border-white/10 font-mono text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-amber-300 mb-1">
-                Spend / Card Sink %
-              </label>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                value={spendPct}
-                onChange={(e) => setSpendPct(Number(e.target.value))}
-                className="w-full px-2.5 py-2 rounded-lg bg-black/60 border border-white/10 font-mono text-sm"
-              />
-            </div>
-          </div>
-
-          <button
-            disabled={busy}
-            type="submit"
-            className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-black font-extrabold text-sm cursor-pointer"
-          >
-            {busy
-              ? "Funding Friendbot + Executing 2 Live Soroban Testnet Txs (~15s)..."
-              : "Execute Real CAP-84 W... Register + Atomic Split on Testnet"}
-          </button>
-
-          {demoResult && (
-            <div className="rounded-2xl bg-emerald-500/10 border border-emerald-400/35 p-4 space-y-3 text-xs">
-              <div className="flex items-center gap-2 font-bold text-emerald-300">
-                <CheckCircle2 className="w-4 h-4" />
-                Confirmed On-Chain! Link #{demoResult.linkId} Routed via W...
-              </div>
-              <div className="bg-black/50 rounded-xl p-3 font-mono flex items-center justify-between gap-2">
-                <span className="truncate text-amber-300">
-                  {demoResult.muxedAddress}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => copy("waddr", demoResult.muxedAddress)}
-                  className="text-emerald-400 shrink-0 cursor-pointer"
-                >
-                  {copied === "waddr" ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                </button>
-              </div>
-              <div className="grid grid-cols-3 gap-2 font-mono text-center">
-                <div className="bg-black/40 rounded-lg p-2">
-                  <div className="text-white font-bold">
-                    {fromStroops(demoResult.split.to_wallet).toFixed(2)} XLM
+              {walletTxResult && (
+                <div className="rounded-2xl bg-emerald-500/10 border border-emerald-400/35 p-4 space-y-2 text-xs">
+                  <div className="flex items-center gap-2 font-bold text-emerald-300">
+                    <CheckCircle2 className="w-4 h-4" />
+                    Registered On-Chain as Link #{walletTxResult.linkId}!
                   </div>
-                  <div className="text-[10px] text-zinc-400">Owner Wallet</div>
+                  <div className="flex flex-wrap gap-3 pt-1">
+                    <Link
+                      href={`/pay/${walletTxResult.linkId}`}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-500 text-black font-bold inline-flex items-center gap-1"
+                    >
+                      Open Shareable Checkout (/pay/{walletTxResult.linkId})
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </Link>
+                    <a
+                      href={walletTxResult.explorerUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-3 py-1.5 rounded-lg bg-black/40 text-sky-400 hover:underline font-mono inline-flex items-center gap-1"
+                    >
+                      Tx {shortenStellar(walletTxResult.hash, 5)}
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
                 </div>
-                <div className="bg-black/40 rounded-lg p-2">
-                  <div className="text-emerald-400 font-bold">
-                    {fromStroops(demoResult.split.to_yield).toFixed(2)} XLM
-                  </div>
-                  <div className="text-[10px] text-zinc-400">Yield Vault</div>
+              )}
+            </form>
+          ) : (
+            <form onSubmit={runLiveMuxedDemo} className="space-y-4">
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Funds fresh Stellar Testnet accounts via Friendbot, invokes{" "}
+                <code>register_link</code>, derives its Protocol 30 CAP-84{" "}
+                <strong><code>W...</code></strong> address, and executes{" "}
+                <code>deposit_muxed</code> splitting XLM SAC atomically in one
+                transaction.
+              </p>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1">
+                    Payment Link Title
+                  </label>
+                  <input
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    required
+                    maxLength={60}
+                    className="w-full px-3 py-2.5 rounded-xl bg-black/50 border border-white/10 text-sm outline-none"
+                  />
                 </div>
-                <div className="bg-black/40 rounded-lg p-2">
-                  <div className="text-amber-300 font-bold">
-                    {fromStroops(demoResult.split.to_spend).toFixed(2)} XLM
-                  </div>
-                  <div className="text-[10px] text-zinc-400">Spend Sink</div>
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1">
+                    Testnet Deposit (XLM SAC)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={500}
+                    value={depositXlm}
+                    onChange={(e) => setDepositXlm(Number(e.target.value))}
+                    className="w-full px-3 py-2.5 rounded-xl bg-black/50 border border-white/10 text-sm font-mono outline-none"
+                  />
                 </div>
               </div>
-              <div className="flex flex-wrap gap-3 pt-1">
-                <a
-                  href={demoResult.registerTx.explorerUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-sky-400 hover:underline font-mono"
-                >
-                  Tx 1: register_link ({shortenStellar(demoResult.registerTx.hash, 5)})
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-                <a
-                  href={demoResult.depositMuxedTx.explorerUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-emerald-300 hover:underline font-mono"
-                >
-                  Tx 2: deposit_muxed ({shortenStellar(demoResult.depositMuxedTx.hash, 5)})
-                  <ExternalLink className="w-3 h-3" />
-                </a>
+
+              <div className="grid grid-cols-3 gap-3 bg-black/35 p-4 rounded-xl border border-white/[0.06]">
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1">
+                    Owner %
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={walletPct}
+                    onChange={(e) => setWalletPct(Number(e.target.value))}
+                    className="w-full px-2.5 py-2 rounded-lg bg-black/60 border border-white/10 font-mono text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-emerald-300 mb-1">
+                    Yield %
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={yieldPct}
+                    onChange={(e) => setYieldPct(Number(e.target.value))}
+                    className="w-full px-2.5 py-2 rounded-lg bg-black/60 border border-white/10 font-mono text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-amber-300 mb-1">
+                    Spend %
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={spendPct}
+                    onChange={(e) => setSpendPct(Number(e.target.value))}
+                    className="w-full px-2.5 py-2 rounded-lg bg-black/60 border border-white/10 font-mono text-sm"
+                  />
+                </div>
               </div>
-            </div>
+
+              <button
+                disabled={busy}
+                type="submit"
+                className="w-full py-3 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-black font-extrabold text-sm cursor-pointer"
+              >
+                {busy
+                  ? "Funding Friendbot + Executing 2 Live Soroban Testnet Txs (~15s)..."
+                  : "Execute Real CAP-84 W... Register + Atomic Split on Testnet"}
+              </button>
+
+              {demoResult && (
+                <div className="rounded-2xl bg-emerald-500/10 border border-emerald-400/35 p-4 space-y-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-2 font-bold text-emerald-300">
+                      <CheckCircle2 className="w-4 h-4" />
+                      Confirmed! Link #{demoResult.linkId} Routed via W...
+                    </span>
+                    <Link
+                      href={`/pay/${demoResult.linkId}`}
+                      className="text-amber-300 hover:underline font-bold"
+                    >
+                      Open /pay/{demoResult.linkId} →
+                    </Link>
+                  </div>
+                  <div className="bg-black/50 rounded-xl p-3 font-mono flex items-center justify-between gap-2">
+                    <span className="truncate text-amber-300">
+                      {demoResult.muxedAddress}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => copy("waddr", demoResult.muxedAddress)}
+                      className="text-emerald-400 shrink-0 cursor-pointer"
+                    >
+                      {copied === "waddr" ? (
+                        <Check className="w-4 h-4" />
+                      ) : (
+                        <Copy className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 font-mono text-center">
+                    <div className="bg-black/40 rounded-lg p-2">
+                      <div className="text-white font-bold">
+                        {fromStroops(demoResult.split.to_wallet).toFixed(2)} XLM
+                      </div>
+                      <div className="text-[10px] text-zinc-400">Owner</div>
+                    </div>
+                    <div className="bg-black/40 rounded-lg p-2">
+                      <div className="text-emerald-400 font-bold">
+                        {fromStroops(demoResult.split.to_yield).toFixed(2)} XLM
+                      </div>
+                      <div className="text-[10px] text-zinc-400">Yield</div>
+                    </div>
+                    <div className="bg-black/40 rounded-lg p-2">
+                      <div className="text-amber-300 font-bold">
+                        {fromStroops(demoResult.split.to_spend).toFixed(2)} XLM
+                      </div>
+                      <div className="text-[10px] text-zinc-400">Spend</div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-3 pt-1">
+                    <a
+                      href={demoResult.registerTx.explorerUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-sky-400 hover:underline font-mono"
+                    >
+                      Tx 1: register_link ({shortenStellar(demoResult.registerTx.hash, 5)})
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                    <a
+                      href={demoResult.depositMuxedTx.explorerUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-emerald-300 hover:underline font-mono"
+                    >
+                      Tx 2: deposit_muxed ({shortenStellar(demoResult.depositMuxedTx.hash, 5)})
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                </div>
+              )}
+            </form>
           )}
-        </form>
+        </div>
 
-        {/* Right: CAP-84 W... Address Workbench */}
+        {/* Right: CAP-84 Workbench + Live On-Chain Links */}
         <div className="lg:col-span-5 space-y-5">
           <div className="glass-panel rounded-2xl p-6 space-y-4">
             <h3 className="font-bold text-base flex items-center gap-2">
               <Code2 className="w-4 h-4 text-amber-400" />
               CAP-84 <code>W...</code> Address Workbench
             </h3>
-            <p className="text-xs text-zinc-400">
-              Encode any 64-bit link ID on <code>ngpay_router</code> into a
-              canonical Protocol 30 <code>W...</code> Muxed Contract StrKey, or
-              decode any <code>W...</code> address back to <code>(C..., u64)</code>.
-            </p>
             <div className="flex gap-2">
               <input
                 value={muxedIdInput}
@@ -440,17 +673,22 @@ export default function LinksPage() {
               {decodedResult && (
                 <div className="bg-black/40 rounded-xl p-3 text-[11px] font-mono space-y-1">
                   <div className="text-zinc-400">
-                    Contract: <span className="text-emerald-300">{decodedResult.contractId}</span>
+                    Contract:{" "}
+                    <span className="text-emerald-300">
+                      {decodedResult.contractId}
+                    </span>
                   </div>
                   <div className="text-zinc-400">
-                    Muxed ID: <span className="text-amber-300">#{decodedResult.muxedId}</span>
+                    Muxed ID:{" "}
+                    <span className="text-amber-300">
+                      #{decodedResult.muxedId}
+                    </span>
                   </div>
                 </div>
               )}
             </div>
           </div>
 
-          {/* On-chain links list */}
           <div className="glass-panel rounded-2xl p-6 space-y-3">
             <h3 className="font-bold text-sm flex items-center gap-2">
               <Layers className="w-4 h-4 text-emerald-400" />
@@ -458,31 +696,53 @@ export default function LinksPage() {
             </h3>
             {links.length === 0 ? (
               <p className="text-xs text-zinc-500">
-                Run the live Testnet split on the left to register your first
-                CAP-84 muxed payment link.
+                No links found yet — create one on the left.
               </p>
             ) : (
-              <div className="space-y-2.5 max-h-64 overflow-y-auto">
+              <div className="space-y-2.5 max-h-72 overflow-y-auto">
                 {links.map((l) => (
                   <div
                     key={l.id}
-                    className="rounded-xl bg-black/40 border border-white/10 p-3 text-xs space-y-1"
+                    className="rounded-xl bg-black/40 border border-white/10 p-3 text-xs space-y-1.5"
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-white">
+                    <div className="flex items-center justify-between gap-2">
+                      <Link
+                        href={`/pay/${l.id}`}
+                        className="font-bold text-white hover:text-emerald-400 inline-flex items-center gap-1"
+                      >
                         #{l.id} · {l.title}
-                      </span>
-                      <span className="font-mono text-emerald-400">
+                        <ArrowUpRight className="w-3.5 h-3.5 text-emerald-400" />
+                      </Link>
+                      <span className="font-mono text-emerald-400 shrink-0">
                         {fromStroops(l.funded_amount).toFixed(1)} XLM
                       </span>
                     </div>
-                    <div className="font-mono text-[10px] text-amber-300/90 truncate">
-                      {l.muxedAddress}
+                    <div className="font-mono text-[10px] text-amber-300/90 flex items-center justify-between gap-2">
+                      <span className="truncate">{l.muxedAddress}</span>
+                      <button
+                        type="button"
+                        onClick={() => copy(`l-${l.id}`, l.muxedAddress)}
+                        className="text-zinc-400 hover:text-white shrink-0 cursor-pointer"
+                      >
+                        {copied === `l-${l.id}` ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
                     </div>
-                    <div className="text-[10px] text-zinc-500 font-mono">
-                      Split: {l.split_wallet_bps / 100}% Wallet ·{" "}
-                      {l.split_yield_bps / 100}% Yield ·{" "}
-                      {l.split_spend_bps / 100}% Spend ({l.contributions} deposits)
+                    <div className="flex items-center justify-between text-[10px] text-zinc-500 font-mono">
+                      <span>
+                        Split: {l.split_wallet_bps / 100}% /{" "}
+                        {l.split_yield_bps / 100}% / {l.split_spend_bps / 100}% (
+                        {l.contributions} tx)
+                      </span>
+                      <Link
+                        href={`/pay/${l.id}`}
+                        className="text-sky-400 hover:underline"
+                      >
+                        Checkout →
+                      </Link>
                     </div>
                   </div>
                 ))}

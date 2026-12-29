@@ -1,64 +1,78 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  getStellarCrossChainTokens,
+  getBridgeSnapshot,
+  lookupCctpAttestation,
   quoteAnyChainToStellar,
-} from "@/lib/near-intents-stellar";
+} from "@/lib/orbit-service";
 import { STELLAR_CONFIG } from "@/lib/stellar-config";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const { stellarDestinations, origins } = await getStellarCrossChainTokens();
-    return NextResponse.json({
-      cctp: {
-        stellarDomain: STELLAR_CONFIG.cctp.stellarDomain,
-        tokenMessengerMinter: STELLAR_CONFIG.cctp.tokenMessengerMinter,
-        messageTransmitter: STELLAR_CONFIG.cctp.messageTransmitter,
-        cctpForwarder: STELLAR_CONFIG.cctp.cctpForwarder,
-        sourceDomains: [
-          { name: "Ethereum Sepolia", domain: 0, token: "USDC" },
-          { name: "Arbitrum Sepolia", domain: 3, token: "USDC" },
-          { name: "Base Sepolia", domain: 6, token: "USDC" },
-          { name: "Solana Devnet", domain: 5, token: "USDC" },
-        ],
-      },
-      nearIntents: {
-        stellarDestinations,
-        origins,
-      },
-    });
+    const data = await getBridgeSnapshot();
+    return NextResponse.json(data);
   } catch (err) {
     return NextResponse.json(
       {
         cctp: STELLAR_CONFIG.cctp,
-        nearIntents: { stellarDestinations: [], origins: [] },
-        error: err instanceof Error ? err.message : "Could not load bridge tokens",
+        nearIntents: {
+          stellarDestinations: [],
+          origins: [],
+          liveDepositEnabled: false,
+        },
+        error:
+          err instanceof Error ? err.message : "Could not load bridge tokens",
       },
       { status: 200 }
     );
   }
 }
 
-const quoteSchema = z.object({
-  originAsset: z.string().min(3),
-  destinationAsset: z.string().min(3),
-  destinationDecimals: z.number().default(7),
-  exactOutAmount: z.number().min(1).max(50000),
-  recipientStellarAddress: z.string().min(32),
-  refundAddress: z.string().min(6),
-  dry: z.boolean().default(true),
-});
+const postSchema = z.union([
+  z.object({
+    action: z.literal("cctp_attestation"),
+    sourceDomain: z.number().int().min(0).max(30),
+    transactionHash: z.string().min(10),
+  }),
+  z.object({
+    action: z.literal("near_quote").optional(),
+    originAsset: z.string().min(3),
+    destinationAsset: z.string().min(3),
+    destinationDecimals: z.number().default(7),
+    exactOutAmount: z.number().min(1).max(50000),
+    recipientStellarAddress: z.string().min(32),
+    refundAddress: z.string().min(6),
+    dry: z.boolean().default(true),
+  }),
+]);
 
 export async function POST(req: NextRequest) {
   try {
-    const input = quoteSchema.parse(await req.json());
-    const data = await quoteAnyChainToStellar(input);
+    const input = postSchema.parse(await req.json());
+    if ("action" in input && input.action === "cctp_attestation") {
+      const res = await lookupCctpAttestation(
+        input.sourceDomain,
+        input.transactionHash
+      );
+      return NextResponse.json(res);
+    }
+
+    const quoteInput = input as {
+      originAsset: string;
+      destinationAsset: string;
+      destinationDecimals: number;
+      exactOutAmount: number;
+      recipientStellarAddress: string;
+      refundAddress: string;
+      dry: boolean;
+    };
+    const data = await quoteAnyChainToStellar(quoteInput);
     return NextResponse.json(data);
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Bridge quote failed" },
+      { error: err instanceof Error ? err.message : "Bridge request failed" },
       { status: 400 }
     );
   }
