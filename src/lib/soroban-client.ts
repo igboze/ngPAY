@@ -220,12 +220,55 @@ export async function prepareContractCallXdr(params: {
   contractId: string;
   method: string;
   args: xdr.ScVal[];
-}): Promise<{ xdr: string; networkPassphrase: string }> {
+}): Promise<{
+  xdr: string;
+  networkPassphrase: string;
+  autoActivated?: boolean;
+  feeStroops?: string;
+}> {
   const server = getRpcServer();
-  const account = await server.getAccount(params.sourcePublicKey);
+  let account;
+  let autoActivated = false;
+
+  try {
+    account = await server.getAccount(params.sourcePublicKey);
+  } catch (err) {
+    // On Stellar Testnet, if a connected wallet has 0 XLM and hasn't been activated yet,
+    // automatically fund it via Friendbot so the user's first transaction succeeds seamlessly!
+    const msg = err instanceof Error ? err.message : String(err);
+    if (
+      STELLAR_CONFIG.network === "testnet" &&
+      msg.toLowerCase().includes("not found")
+    ) {
+      const funded = await fundTestnetAccount(params.sourcePublicKey);
+      if (!funded) {
+        throw new Error(
+          "Your Testnet wallet has 0 XLM and Friendbot is temporarily busy — tap 'Add Free Testnet XLM' and retry."
+        );
+      }
+      autoActivated = true;
+      // Wait briefly for Horizon/Soroban RPC to index the newly funded account
+      for (let attempt = 0; attempt < 5; attempt++) {
+        await new Promise((r) => setTimeout(r, 1000));
+        try {
+          account = await server.getAccount(params.sourcePublicKey);
+          break;
+        } catch {
+          if (attempt === 4) {
+            throw new Error(
+              "Your Testnet wallet was just activated — please click again in 2 seconds."
+            );
+          }
+        }
+      }
+    } else {
+      throw err;
+    }
+  }
+
   const contract = new Contract(params.contractId);
 
-  const builtTx = new TransactionBuilder(account, {
+  const builtTx = new TransactionBuilder(account!, {
     fee: "100000",
     networkPassphrase: STELLAR_CONFIG.networkPassphrase,
   })
@@ -237,6 +280,8 @@ export async function prepareContractCallXdr(params: {
   return {
     xdr: prepared.toXDR(),
     networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+    autoActivated,
+    feeStroops: prepared.fee,
   };
 }
 

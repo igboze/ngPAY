@@ -1,7 +1,15 @@
+const resolvedNetwork = (
+  process.env.NEXT_PUBLIC_STELLAR_NETWORK || "testnet"
+).toLowerCase() === "mainnet"
+  ? "mainnet"
+  : "testnet";
+
 export const STELLAR_CONFIG = {
-  network: (process.env.NEXT_PUBLIC_STELLAR_NETWORK || "testnet") as
-    | "testnet"
-    | "mainnet",
+  network: resolvedNetwork as "testnet" | "mainnet",
+  isTestnet: resolvedNetwork === "testnet",
+  estimatedFeeXlm: 0.0001,
+  officialTelegramHandle:
+    process.env.NEXT_PUBLIC_TELEGRAM_BOT_HANDLE || "ngeepaybot",
   rpcUrl:
     process.env.NEXT_PUBLIC_STELLAR_RPC_URL ||
     "https://soroban-testnet.stellar.org",
@@ -73,6 +81,30 @@ export const STELLAR_CONFIG = {
   sep24AnchorDomain:
     process.env.NEXT_PUBLIC_SEP24_ANCHOR_DOMAIN || "testanchor.stellar.org",
 } as const;
+
+/**
+ * Validates a standard Stellar public wallet address (`G...`, 56 Base32 chars).
+ * Returns a human-readable validation message if invalid, or null when valid.
+ */
+export function validateStellarAddress(
+  raw: string,
+  label = "Stellar wallet address"
+): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return `Enter a ${label} (starts with G, 56 characters).`;
+  }
+  if (!trimmed.startsWith("G")) {
+    return `${label} must start with the letter G (e.g. GABC…WXYZ).`;
+  }
+  if (trimmed.length !== 56) {
+    return `${label} must be 56 characters long (currently ${trimmed.length}).`;
+  }
+  if (!/^G[A-Z2-7]{55}$/.test(trimmed)) {
+    return `${label} contains invalid characters — Stellar addresses only use A–Z and 2–7.`;
+  }
+  return null;
+}
 
 export function stellarExpertTxUrl(hash: string): string {
   const net = STELLAR_CONFIG.network === "mainnet" ? "public" : "testnet";

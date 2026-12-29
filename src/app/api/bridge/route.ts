@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { humanizeError } from "@/lib/human-error";
 import { z } from "zod";
 import {
   getBridgeSnapshot,
@@ -7,6 +6,7 @@ import {
   quoteAnyChainToStellar,
 } from "@/lib/orbit-service";
 import { STELLAR_CONFIG } from "@/lib/stellar-config";
+import { humanizeError } from "@/lib/human-errors";
 
 export const dynamic = "force-dynamic";
 
@@ -24,7 +24,7 @@ export async function GET() {
           liveDepositEnabled: false,
         },
         error:
-          humanizeError(err),
+          err instanceof Error ? err.message : "Could not load bridge tokens",
       },
       { status: 200 }
     );
@@ -72,8 +72,9 @@ export async function POST(req: NextRequest) {
     const data = await quoteAnyChainToStellar(quoteInput);
     return NextResponse.json(data);
   } catch (err) {
+    const human = humanizeError(err, { surface: "rails" });
     return NextResponse.json(
-      { error: humanizeError(err) },
+      { code: human.code, error: human.message, nextStep: human.nextStep },
       { status: 400 }
     );
   }

@@ -8,6 +8,8 @@ export interface SplitBarProps {
   yieldPct: number;
   spendPct: number;
   compact?: boolean;
+  /** Defaults to "SAVINGS" until a live audited yield source exists */
+  savingsLabel?: string;
   amounts?: {
     wallet?: string;
     yield?: string;
@@ -25,6 +27,7 @@ export function SplitBar({
   yieldPct,
   spendPct,
   compact = false,
+  savingsLabel = "SAVINGS",
   amounts,
 }: SplitBarProps) {
   const sum = Math.max(1, walletPct + yieldPct + spendPct);
@@ -36,10 +39,10 @@ export function SplitBar({
     <div className="space-y-2">
       <div
         className={`w-full overflow-hidden rounded-full bg-[#050908] border border-white/[0.08] flex ${
-          compact ? "h-2" : "h-3"
+          compact ? "h-2.5" : "h-3"
         }`}
         role="img"
-        aria-label={`Split: ${w}% Wallet, ${y}% Savings, ${s}% Spend`}
+        aria-label={`Split: ${w}% Wallet, ${y}% ${savingsLabel}, ${s}% Spend`}
       >
         {w > 0 && (
           <div
@@ -61,14 +64,14 @@ export function SplitBar({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 font-mono text-[11px] tracking-[0.08em] uppercase">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 font-mono text-xs tracking-[0.06em] uppercase">
         <span className="inline-flex items-center gap-1.5 text-[#F3F7F5]">
           <span
             className="w-2 h-2 rounded-full shrink-0"
             style={{ backgroundColor: "#10B981" }}
           />
           <span>
-            {w} WALLET{amounts?.wallet ? ` · ${amounts.wallet}` : ""}
+            {w}% WALLET{amounts?.wallet ? ` · ${amounts.wallet}` : ""}
           </span>
         </span>
         <span className="inline-flex items-center gap-1.5 text-[#34D399]">
@@ -77,7 +80,8 @@ export function SplitBar({
             style={{ backgroundColor: "#34D399" }}
           />
           <span>
-            {y} SAVINGS{amounts?.yield ? ` · ${amounts.yield}` : ""}
+            {y}% {savingsLabel}
+            {amounts?.yield ? ` · ${amounts.yield}` : ""}
           </span>
         </span>
         <span className="inline-flex items-center gap-1.5 text-[#F59E0B]">
@@ -86,7 +90,7 @@ export function SplitBar({
             style={{ backgroundColor: "#F59E0B" }}
           />
           <span>
-            {s} SPEND{amounts?.spend ? ` · ${amounts.spend}` : ""}
+            {s}% SPEND{amounts?.spend ? ` · ${amounts.spend}` : ""}
           </span>
         </span>
       </div>
