@@ -7,12 +7,15 @@ interface TelegramUpdate {
   update_id?: number;
   simulate?: boolean;
   input?: string;
+  sessionId?: string;
   message?: {
+    from?: { id: number; username?: string };
     chat?: { id: number };
     text?: string;
   };
   callback_query?: {
     id: string;
+    from?: { id: number; username?: string };
     data?: string;
     message?: { chat?: { id: number } };
   };
@@ -31,12 +34,12 @@ export async function POST(req: NextRequest) {
     const body = (await req.json()) as TelegramUpdate;
     const origin = req.nextUrl.origin;
 
-    // 1. Built-in Interactive Bot Simulator mode (used by `/telegram` UI to prove
-    // 100% identical Bot command/callback behavior even without TELEGRAM_BOT_TOKEN)
+    // 1. Interactive Bot Simulator mode (used by `/telegram` UI)
     if (body.simulate && typeof body.input === "string") {
       const reply = await handleTelegramInput({
         input: body.input,
         baseUrl: origin,
+        userId: body.sessionId || "web-sim-guest",
       });
       return NextResponse.json({ ok: true, simulated: true, reply });
     }
@@ -46,21 +49,27 @@ export async function POST(req: NextRequest) {
     if (expectedSecret) {
       const provided = req.headers.get("x-telegram-bot-api-secret-token");
       if (provided !== expectedSecret) {
-        return NextResponse.json({ error: "Invalid webhook secret" }, { status: 401 });
+        return NextResponse.json(
+          { error: "Invalid webhook secret" },
+          { status: 401 }
+        );
       }
     }
 
     let chatId: number | undefined;
+    let userId: number | undefined;
     let inputText: string | undefined;
 
     if (body.callback_query) {
       chatId = body.callback_query.message?.chat?.id;
+      userId = body.callback_query.from?.id ?? chatId;
       inputText = body.callback_query.data;
       await sendTelegramApi("answerCallbackQuery", {
         callback_query_id: body.callback_query.id,
       });
     } else if (body.message?.text) {
       chatId = body.message.chat?.id;
+      userId = body.message.from?.id ?? chatId;
       inputText = body.message.text;
     }
 
@@ -71,6 +80,7 @@ export async function POST(req: NextRequest) {
     const reply = await handleTelegramInput({
       input: inputText,
       baseUrl: origin,
+      userId: userId ?? chatId,
     });
 
     const sendRes = await sendTelegramApi("sendMessage", {

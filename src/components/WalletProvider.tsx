@@ -11,6 +11,22 @@ import React, {
 import { STELLAR_CONFIG } from "@/lib/stellar-config";
 
 export type WalletMode = "kit" | "demo" | null;
+export type SupportedWalletId =
+  | "varial"
+  | "lobstr"
+  | "xbull"
+  | "albedo"
+  | "rabet"
+  | "hana";
+
+export interface WalletOptionInfo {
+  id: SupportedWalletId;
+  name: string;
+  subtitle: string;
+  installUrl: string;
+  available: boolean;
+  webBased?: boolean;
+}
 
 export interface ExecuteTxResult {
   hash: string;
@@ -21,13 +37,21 @@ export interface ExecuteTxResult {
 export interface StellarWalletState {
   publicKey: string | null;
   walletName: string | null;
+  walletId: SupportedWalletId | null;
   walletMode: WalletMode;
   canSign: boolean;
   xlmBalance: number;
   usdcBalance: number;
   funded: boolean;
+  balanceLoaded: boolean;
   connecting: boolean;
+  walletError: string | null;
+  walletModalOpen: boolean;
+  walletOptions: WalletOptionInfo[];
+  openWalletModal: () => void;
+  closeWalletModal: () => void;
   connectKitWallet: () => Promise<void>;
+  connectWalletById: (id: SupportedWalletId) => Promise<void>;
   createDemoWallet: () => Promise<void>;
   fundWithFriendbot: () => Promise<void>;
   refreshBalance: () => Promise<void>;
@@ -41,16 +65,71 @@ export interface StellarWalletState {
   disconnect: () => void;
 }
 
+const DEFAULT_WALLET_OPTIONS: WalletOptionInfo[] = [
+  {
+    id: "varial",
+    name: "Freighter / Varial",
+    subtitle: "Official Stellar browser extension",
+    installUrl: "https://www.freighter.app/",
+    available: false,
+  },
+  {
+    id: "lobstr",
+    name: "LOBSTR Signer",
+    subtitle: "Browser extension for LOBSTR accounts",
+    installUrl: "https://lobstr.co/",
+    available: false,
+  },
+  {
+    id: "xbull",
+    name: "xBull Wallet",
+    subtitle: "Extension or web connect",
+    installUrl: "https://xbull.app/",
+    available: true,
+    webBased: true,
+  },
+  {
+    id: "albedo",
+    name: "Albedo",
+    subtitle: "No extension needed — signs in browser tab",
+    installUrl: "https://albedo.link/",
+    available: true,
+    webBased: true,
+  },
+  {
+    id: "rabet",
+    name: "Rabet",
+    subtitle: "Stellar browser wallet",
+    installUrl: "https://rabet.io/",
+    available: false,
+  },
+  {
+    id: "hana",
+    name: "Hana Wallet",
+    subtitle: "Multi-network browser extension",
+    installUrl: "https://hanawallet.io/",
+    available: false,
+  },
+];
+
 const WalletContext = createContext<StellarWalletState>({
   publicKey: null,
   walletName: null,
+  walletId: null,
   walletMode: null,
   canSign: false,
   xlmBalance: 0,
   usdcBalance: 0,
   funded: false,
+  balanceLoaded: false,
   connecting: false,
+  walletError: null,
+  walletModalOpen: false,
+  walletOptions: DEFAULT_WALLET_OPTIONS,
+  openWalletModal: () => {},
+  closeWalletModal: () => {},
   connectKitWallet: async () => {},
+  connectWalletById: async () => {},
   createDemoWallet: async () => {},
   fundWithFriendbot: async () => {},
   refreshBalance: async () => {},
@@ -70,17 +149,127 @@ export function useStellarWallet() {
 const STORAGE_PUB = "ngpay_stellar_pub";
 const STORAGE_NAME = "ngpay_stellar_wallet";
 const STORAGE_MODE = "ngpay_stellar_mode";
+const STORAGE_WALLET_ID = "ngpay_stellar_wallet_id";
 const STORAGE_DEMO_SECRET = "ngpay_stellar_testnet_demo_secret";
+
+interface NormalizedWalletAdapter {
+  isAvailable: () => Promise<boolean>;
+  getAddress: () => Promise<{ address: string }>;
+  signTransaction: (
+    xdr: string,
+    opts?: { networkPassphrase?: string; address?: string }
+  ) => Promise<{ signedTxXdr: string }>;
+}
+
+async function loadWalletAdapter(
+  id: SupportedWalletId
+): Promise<NormalizedWalletAdapter> {
+  switch (id) {
+    case "varial": {
+      const { VarialModule } = await import(
+        "@creit.tech/stellar-wallets-kit/modules/varial"
+      );
+      const mod = new VarialModule();
+      return {
+        isAvailable: () => mod.isAvailable(),
+        getAddress: () => mod.getAddress({}),
+        signTransaction: (xdr, opts) => mod.signTransaction(xdr, opts),
+      };
+    }
+    case "lobstr": {
+      const { LobstrModule } = await import(
+        "@creit.tech/stellar-wallets-kit/modules/lobstr"
+      );
+      return new LobstrModule();
+    }
+    case "xbull": {
+      const { xBullModule } = await import(
+        "@creit.tech/stellar-wallets-kit/modules/xbull"
+      );
+      return new xBullModule();
+    }
+    case "rabet": {
+      const { RabetModule } = await import(
+        "@creit.tech/stellar-wallets-kit/modules/rabet"
+      );
+      return new RabetModule();
+    }
+    case "hana": {
+      const { HanaModule } = await import(
+        "@creit.tech/stellar-wallets-kit/modules/hana"
+      );
+      return new HanaModule();
+    }
+    case "albedo": {
+      // Handle both ESM & CJS default export shapes safely under Vite 8 + Next.js
+      const mod = (await import("@albedo-link/intent")) as unknown as {
+        default?: {
+          publicKey?: (opts: Record<string, unknown>) => Promise<{ pubkey: string }>;
+          tx?: (opts: Record<string, unknown>) => Promise<{ signed_envelope_xdr: string }>;
+          default?: {
+            publicKey?: (opts: Record<string, unknown>) => Promise<{ pubkey: string }>;
+            tx?: (opts: Record<string, unknown>) => Promise<{ signed_envelope_xdr: string }>;
+          };
+        };
+        publicKey?: (opts: Record<string, unknown>) => Promise<{ pubkey: string }>;
+        tx?: (opts: Record<string, unknown>) => Promise<{ signed_envelope_xdr: string }>;
+      };
+      const albedo = mod.default?.default ?? mod.default ?? mod;
+      return {
+        isAvailable: async () => true,
+        getAddress: async () => {
+          if (!albedo?.publicKey) {
+            throw new Error("Albedo intent bridge failed to initialize.");
+          }
+          const res = await albedo.publicKey({});
+          return { address: res.pubkey };
+        },
+        signTransaction: async (xdr, opts) => {
+          if (!albedo?.tx) {
+            throw new Error("Albedo signing bridge failed to initialize.");
+          }
+          const network =
+            opts?.networkPassphrase?.includes("Public Global")
+              ? "public"
+              : "testnet";
+          const res = await albedo.tx({
+            xdr,
+            pubkey: opts?.address,
+            network,
+          });
+          return { signedTxXdr: res.signed_envelope_xdr };
+        },
+      };
+    }
+  }
+}
+
+function extractWalletError(err: unknown): string {
+  if (!err) return "Wallet connection cancelled.";
+  if (typeof err === "string") return err;
+  if (err instanceof Error) return err.message;
+  if (typeof err === "object" && "message" in err) {
+    return String((err as { message: unknown }).message);
+  }
+  return "Wallet request was declined or unavailable.";
+}
 
 export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [publicKey, setPublicKey] = useState<string | null>(null);
   const [walletName, setWalletName] = useState<string | null>(null);
+  const [walletId, setWalletId] = useState<SupportedWalletId | null>(null);
   const [walletMode, setWalletMode] = useState<WalletMode>(null);
   const [demoSecret, setDemoSecret] = useState<string | null>(null);
   const [xlmBalance, setXlmBalance] = useState(0);
   const [usdcBalance, setUsdcBalance] = useState(0);
   const [funded, setFunded] = useState(false);
+  const [balanceLoaded, setBalanceLoaded] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [walletError, setWalletError] = useState<string | null>(null);
+  const [walletModalOpen, setWalletModalOpen] = useState(false);
+  const [walletOptions, setWalletOptions] = useState<WalletOptionInfo[]>(
+    DEFAULT_WALLET_OPTIONS
+  );
 
   const refreshBalanceFor = useCallback(async (pub: string) => {
     try {
@@ -92,6 +281,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         setXlmBalance(Number(d.xlm || 0));
         setUsdcBalance(Number(d.usdc || 0));
         setFunded(Boolean(d.funded));
+        setBalanceLoaded(true);
       }
     } catch {
       // Ignore transient network errors
@@ -103,6 +293,9 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     const savedPub = window.localStorage.getItem(STORAGE_PUB);
     const savedName = window.localStorage.getItem(STORAGE_NAME);
     const savedMode = window.localStorage.getItem(STORAGE_MODE) as WalletMode;
+    const savedWalletId = window.localStorage.getItem(
+      STORAGE_WALLET_ID
+    ) as SupportedWalletId | null;
     const savedSecret = window.localStorage.getItem(STORAGE_DEMO_SECRET);
 
     if (savedPub && savedPub.startsWith("G")) {
@@ -111,60 +304,100 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       if (savedMode === "demo" && savedSecret?.startsWith("S")) {
         setWalletMode("demo");
         setDemoSecret(savedSecret);
-      } else if (savedMode === "kit") {
-        setWalletMode("kit");
+        setWalletId(null);
       } else {
-        setWalletMode(savedSecret?.startsWith("S") ? "demo" : "kit");
-        if (savedSecret?.startsWith("S")) setDemoSecret(savedSecret);
+        setWalletMode("kit");
+        // Default legacy stored sessions without walletId to Freighter/Varial so signing still attempts cleanly
+        setWalletId(savedWalletId || "varial");
       }
       refreshBalanceFor(savedPub);
     }
   }, [refreshBalanceFor]);
 
-  const ensureKitInitialized = useCallback(async () => {
-    const [{ StellarWalletsKit, Networks }, { defaultModules }] =
-      await Promise.all([
-        import("@creit.tech/stellar-wallets-kit"),
-        import("@creit.tech/stellar-wallets-kit/modules/utils"),
-      ]);
+  const probeInstalledWallets = useCallback(async () => {
+    const checks = await Promise.all(
+      DEFAULT_WALLET_OPTIONS.map(async (opt) => {
+        if (opt.webBased) return { ...opt, available: true };
+        try {
+          const adapter = await loadWalletAdapter(opt.id);
+          const timer = new Promise<boolean>((r) =>
+            setTimeout(() => r(false), 900)
+          );
+          const available = await Promise.race([
+            adapter.isAvailable().catch(() => false),
+            timer,
+          ]);
+          return { ...opt, available };
+        } catch {
+          return { ...opt, available: false };
+        }
+      })
+    );
+    setWalletOptions(checks);
+  }, []);
 
-    if (!(window as unknown as { __ngpaySwkInit?: boolean }).__ngpaySwkInit) {
-      StellarWalletsKit.init({
-        network: Networks.TESTNET,
-        modules: defaultModules(),
-      });
-      (window as unknown as { __ngpaySwkInit?: boolean }).__ngpaySwkInit = true;
-    }
-    return StellarWalletsKit;
+  const openWalletModal = useCallback(() => {
+    setWalletError(null);
+    setWalletModalOpen(true);
+    probeInstalledWallets();
+  }, [probeInstalledWallets]);
+
+  const closeWalletModal = useCallback(() => {
+    setWalletModalOpen(false);
+    setWalletError(null);
   }, []);
 
   const connectKitWallet = useCallback(async () => {
-    setConnecting(true);
-    try {
-      const StellarWalletsKit = await ensureKitInitialized();
-      const { address } = await StellarWalletsKit.authModal();
-      const name =
-        StellarWalletsKit.selectedModule?.productName || "Stellar Wallet";
-      if (address) {
+    openWalletModal();
+  }, [openWalletModal]);
+
+  const connectWalletById = useCallback(
+    async (id: SupportedWalletId) => {
+      setConnecting(true);
+      setWalletError(null);
+      try {
+        const option = DEFAULT_WALLET_OPTIONS.find((w) => w.id === id);
+        const adapter = await loadWalletAdapter(id);
+        const avail = await adapter.isAvailable().catch(() => false);
+        if (!avail && !option?.webBased) {
+          throw new Error(
+            `${option?.name || id} extension was not detected in this browser. Install it or use Albedo / Free Testnet Wallet below.`
+          );
+        }
+
+        const { address } = await adapter.getAddress();
+        if (!address || !address.startsWith("G")) {
+          throw new Error("Wallet did not return a valid Stellar G... address.");
+        }
+
+        const displayName = option?.name || "Stellar Wallet";
         setPublicKey(address);
-        setWalletName(name);
+        setWalletName(displayName);
+        setWalletId(id);
         setWalletMode("kit");
         setDemoSecret(null);
+        setBalanceLoaded(false);
+
         window.localStorage.setItem(STORAGE_PUB, address);
-        window.localStorage.setItem(STORAGE_NAME, name);
+        window.localStorage.setItem(STORAGE_NAME, displayName);
         window.localStorage.setItem(STORAGE_MODE, "kit");
+        window.localStorage.setItem(STORAGE_WALLET_ID, id);
         window.localStorage.removeItem(STORAGE_DEMO_SECRET);
+
+        setWalletModalOpen(false);
         await refreshBalanceFor(address);
+      } catch (err) {
+        setWalletError(extractWalletError(err));
+      } finally {
+        setConnecting(false);
       }
-    } catch {
-      // User closed modal or no extension installed
-    } finally {
-      setConnecting(false);
-    }
-  }, [ensureKitInitialized, refreshBalanceFor]);
+    },
+    [refreshBalanceFor]
+  );
 
   const createDemoWallet = useCallback(async () => {
     setConnecting(true);
+    setWalletError(null);
     try {
       const res = await fetch("/api/wallet", {
         method: "POST",
@@ -172,21 +405,30 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({ createDemo: true }),
       });
       const d = await res.json();
-      if (res.ok && d.publicKey) {
-        setPublicKey(d.publicKey);
-        setWalletName("Testnet Signer");
-        setWalletMode("demo");
-        setDemoSecret(d.testnetSecret || null);
-        setXlmBalance(Number(d.xlm || 0));
-        setUsdcBalance(Number(d.usdc || 0));
-        setFunded(Boolean(d.funded));
-        window.localStorage.setItem(STORAGE_PUB, d.publicKey);
-        window.localStorage.setItem(STORAGE_NAME, "Testnet Signer");
-        window.localStorage.setItem(STORAGE_MODE, "demo");
-        if (d.testnetSecret) {
-          window.localStorage.setItem(STORAGE_DEMO_SECRET, d.testnetSecret);
-        }
+      if (!res.ok || !d.publicKey) {
+        throw new Error(d?.error || "Could not create Testnet wallet right now.");
       }
+
+      setPublicKey(d.publicKey);
+      setWalletName("Testnet Wallet");
+      setWalletId(null);
+      setWalletMode("demo");
+      setDemoSecret(d.testnetSecret || null);
+      setXlmBalance(Number(d.xlm || 0));
+      setUsdcBalance(Number(d.usdc || 0));
+      setFunded(Boolean(d.funded));
+      setBalanceLoaded(true);
+
+      window.localStorage.setItem(STORAGE_PUB, d.publicKey);
+      window.localStorage.setItem(STORAGE_NAME, "Testnet Wallet");
+      window.localStorage.setItem(STORAGE_MODE, "demo");
+      window.localStorage.removeItem(STORAGE_WALLET_ID);
+      if (d.testnetSecret) {
+        window.localStorage.setItem(STORAGE_DEMO_SECRET, d.testnetSecret);
+      }
+      setWalletModalOpen(false);
+    } catch (err) {
+      setWalletError(extractWalletError(err));
     } finally {
       setConnecting(false);
     }
@@ -195,6 +437,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const fundWithFriendbot = useCallback(async () => {
     if (!publicKey) return;
     setConnecting(true);
+    setWalletError(null);
     try {
       const res = await fetch("/api/wallet", {
         method: "POST",
@@ -219,7 +462,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       networkPassphrase = STELLAR_CONFIG.networkPassphrase
     ): Promise<string> => {
       if (!publicKey) {
-        throw new Error("Connect a Stellar wallet or Testnet Signer first.");
+        throw new Error("Connect a Stellar wallet first.");
       }
 
       if (walletMode === "demo" && demoSecret) {
@@ -232,21 +475,29 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         return tx.toXDR();
       }
 
-      const StellarWalletsKit = await ensureKitInitialized();
-      const { signedTxXdr } = await StellarWalletsKit.signTransaction(txXdr, {
+      const activeId: SupportedWalletId = walletId || "varial";
+      const adapter = await loadWalletAdapter(activeId);
+      const { signedTxXdr } = await adapter.signTransaction(txXdr, {
         networkPassphrase,
         address: publicKey,
       });
+      if (!signedTxXdr) {
+        throw new Error("Wallet did not return a signed transaction.");
+      }
       return signedTxXdr;
     },
-    [demoSecret, ensureKitInitialized, publicKey, walletMode]
+    [demoSecret, publicKey, walletId, walletMode]
   );
 
   const executeContractCall = useCallback(
     async (params: Record<string, unknown>): Promise<ExecuteTxResult> => {
       if (!publicKey) {
+        throw new Error("Connect a Stellar wallet first.");
+      }
+
+      if (balanceLoaded && !funded) {
         throw new Error(
-          "Connect Freighter/xBull or click 1-Click Testnet Signer first."
+          "Your Stellar Testnet account has 0 XLM and is not activated yet. Click 'Activate Free (+10,000 Testnet XLM)' in the top banner first."
         );
       }
 
@@ -263,7 +514,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       });
       const prepData = await prepRes.json();
       if (!prepRes.ok || !prepData.xdr) {
-        throw new Error(prepData?.error || "Failed to simulate transaction");
+        throw new Error(prepData?.error || "Failed to prepare transaction.");
       }
 
       const signedXdr = await signTransactionXdr(
@@ -278,7 +529,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       });
       const submitData = await submitRes.json();
       if (!submitRes.ok) {
-        throw new Error(submitData?.error || "Transaction submission failed");
+        throw new Error(submitData?.error || "Transaction submission failed.");
       }
 
       await refreshBalanceFor(publicKey);
@@ -288,21 +539,25 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         returnValue: submitData.returnValue,
       };
     },
-    [publicKey, refreshBalanceFor, signTransactionXdr]
+    [balanceLoaded, funded, publicKey, refreshBalanceFor, signTransactionXdr]
   );
 
   const disconnect = useCallback(() => {
     setPublicKey(null);
     setWalletName(null);
+    setWalletId(null);
     setWalletMode(null);
     setDemoSecret(null);
     setXlmBalance(0);
     setUsdcBalance(0);
     setFunded(false);
+    setBalanceLoaded(false);
+    setWalletError(null);
     if (typeof window !== "undefined") {
       window.localStorage.removeItem(STORAGE_PUB);
       window.localStorage.removeItem(STORAGE_NAME);
       window.localStorage.removeItem(STORAGE_MODE);
+      window.localStorage.removeItem(STORAGE_WALLET_ID);
       window.localStorage.removeItem(STORAGE_DEMO_SECRET);
     }
   }, []);
@@ -315,13 +570,21 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     () => ({
       publicKey,
       walletName,
+      walletId,
       walletMode,
       canSign,
       xlmBalance,
       usdcBalance,
       funded,
+      balanceLoaded,
       connecting,
+      walletError,
+      walletModalOpen,
+      walletOptions,
+      openWalletModal,
+      closeWalletModal,
       connectKitWallet,
+      connectWalletById,
       createDemoWallet,
       fundWithFriendbot,
       refreshBalance,
@@ -332,13 +595,21 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     [
       publicKey,
       walletName,
+      walletId,
       walletMode,
       canSign,
       xlmBalance,
       usdcBalance,
       funded,
+      balanceLoaded,
       connecting,
+      walletError,
+      walletModalOpen,
+      walletOptions,
+      openWalletModal,
+      closeWalletModal,
       connectKitWallet,
+      connectWalletById,
       createDemoWallet,
       fundWithFriendbot,
       refreshBalance,

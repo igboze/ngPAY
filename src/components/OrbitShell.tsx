@@ -13,8 +13,10 @@ import {
   LogOut,
   Droplets,
   Radio,
+  AlertCircle,
 } from "lucide-react";
 import { BrandMark } from "./BrandMark";
+import { WalletModal } from "./WalletModal";
 import { useStellarWallet } from "./WalletProvider";
 import { useTelegram } from "./TelegramProvider";
 import { shortenStellar } from "@/lib/format";
@@ -33,9 +35,11 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
     publicKey,
     walletMode,
     canSign,
+    funded,
+    balanceLoaded,
     xlmBalance,
     connecting,
-    connectKitWallet,
+    openWalletModal,
     createDemoWallet,
     fundWithFriendbot,
     disconnect,
@@ -58,6 +62,8 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#050908] text-[#F3F7F5] pb-20 md:pb-0">
+      <WalletModal />
+
       {/* Calm Orbital Status Strip */}
       <div className="bg-[#0B1210] border-b border-white/[0.08] px-4 py-1.5 text-[11px] font-mono text-[#9FB3AA] flex items-center justify-center gap-3 flex-wrap">
         <span className="inline-flex items-center gap-1.5 text-[#34D399]">
@@ -125,17 +131,22 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-1.5">
             {publicKey ? (
               <div className="flex items-center gap-1.5">
-                <div
+                <button
+                  type="button"
+                  onClick={openWalletModal}
                   title={
                     canSign
-                      ? `Connected ${walletMode === "demo" ? "Testnet Account" : "Stellar Wallet"}`
-                      : "Read-only account"
+                      ? `Connected ${walletMode === "demo" ? "Testnet Wallet" : "Stellar Wallet"} — click to switch`
+                      : "Click to switch wallet"
                   }
-                  className="px-2.5 py-1.5 rounded-xl bg-[#0B1210] border border-[#10B981]/30 text-xs font-mono flex items-center gap-2"
+                  className="px-2.5 py-1.5 rounded-xl bg-[#0B1210] hover:bg-white/[0.05] border border-[#10B981]/30 text-xs font-mono flex items-center gap-2 cursor-pointer"
                 >
                   <span
                     className="w-2 h-2 rounded-full"
-                    style={{ backgroundColor: canSign ? "#10B981" : "#F59E0B" }}
+                    style={{
+                      backgroundColor:
+                        balanceLoaded && !funded ? "#F59E0B" : "#10B981",
+                    }}
                   />
                   <span className="text-[#F3F7F5]">
                     {shortenStellar(publicKey, 4)}
@@ -143,7 +154,7 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
                   <span className="text-[#34D399] hidden sm:inline">
                     {xlmBalance.toFixed(1)} XLM
                   </span>
-                </div>
+                </button>
                 <button
                   disabled={connecting}
                   onClick={() => {
@@ -174,26 +185,54 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
                     haptic("medium");
                     createDemoWallet();
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.12] text-xs font-semibold text-[#F3F7F5] cursor-pointer"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.12] text-xs font-semibold text-[#F3F7F5] cursor-pointer"
                 >
                   <span>{isTelegram ? "Start Testnet Wallet" : "Try Free Wallet"}</span>
                 </button>
-                {!isTelegram && (
-                  <button
-                    disabled={connecting}
-                    onClick={connectKitWallet}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#10B981] hover:bg-[#34D399] text-[#050908] font-bold text-xs sm:text-sm cursor-pointer transition"
-                  >
-                    <Wallet className="w-4 h-4" strokeWidth={2} />
-                    <span className="hidden sm:inline">Connect Wallet</span>
-                    <span className="sm:hidden">Wallet</span>
-                  </button>
-                )}
+                <button
+                  disabled={connecting}
+                  onClick={() => {
+                    haptic("light");
+                    openWalletModal();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#10B981] hover:bg-[#34D399] text-[#050908] font-bold text-xs sm:text-sm cursor-pointer transition"
+                >
+                  <Wallet className="w-4 h-4" strokeWidth={2} />
+                  <span>Connect Wallet</span>
+                </button>
               </div>
             )}
           </div>
         </div>
       </header>
+
+      {/* Auto-Detected Unfunded Testnet Account Helper Banner */}
+      {publicKey && balanceLoaded && !funded && (
+        <div className="bg-[#F59E0B]/12 border-b border-[#F59E0B]/30 px-4 py-2.5">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 text-[#F3F7F5]">
+              <AlertCircle className="w-4 h-4 text-[#F59E0B] shrink-0" />
+              <span>
+                Your connected Testnet wallet (
+                <span className="font-mono text-[#F59E0B]">
+                  {shortenStellar(publicKey, 5)}
+                </span>
+                ) has 0 XLM and needs activation before signing transactions.
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={connecting}
+              onClick={fundWithFriendbot}
+              className="px-3.5 py-1.5 rounded-lg bg-[#F59E0B] hover:bg-[#F59E0B]/90 text-[#050908] font-bold text-xs cursor-pointer shrink-0"
+            >
+              {connecting
+                ? "Activating..."
+                : "Activate Free (+10,000 Testnet XLM)"}
+            </button>
+          </div>
+        </div>
+      )}
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-10">
         {children}

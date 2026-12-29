@@ -51,6 +51,16 @@ export default function TelegramBotPage() {
   const [setupMsg, setSetupMsg] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
+  const getSimSessionId = () => {
+    if (typeof window === "undefined") return "web-sim-guest";
+    let id = window.localStorage.getItem("ngpay_tg_sim_session");
+    if (!id) {
+      id = `sim-${crypto.randomUUID()}`;
+      window.localStorage.setItem("ngpay_tg_sim_session", id);
+    }
+    return id;
+  };
+
   const sendCommand = async (cmdText: string) => {
     const clean = cmdText.trim();
     if (!clean || busy) return;
@@ -64,7 +74,11 @@ export default function TelegramBotPage() {
       const res = await fetch("/api/telegram/webhook", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ simulate: true, input: clean }),
+        body: JSON.stringify({
+          simulate: true,
+          input: clean,
+          sessionId: getSimSessionId(),
+        }),
       });
       const data = await res.json();
       if (res.ok && data.reply) {

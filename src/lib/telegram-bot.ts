@@ -1,5 +1,5 @@
+import { Keypair, nativeToScVal } from "@stellar/stellar-sdk";
 import {
-  createWalletDemo,
   encodeOrDecodeMuxed,
   fundTestnetAccount,
   getAccountBalances,
@@ -15,10 +15,29 @@ import {
   runRouterDemoPayExistingLink,
   runRouterDemoSplit,
   runVaultDemoLifecycle,
+  serializeBigInts,
   startDemoSep24Session,
 } from "./orbit-service";
-import { formatNgn, formatUsd, fromStroops, shortenStellar } from "./format";
-import { STELLAR_CONFIG, stellarExpertContractUrl } from "./stellar-config";
+import {
+  addressScVal,
+  i128ScVal,
+  invokeContractWithKeypair,
+  linkModeScVal,
+  u32ScVal,
+} from "./soroban-client";
+import {
+  encodeMuxedContractAddress,
+  muxedContractToScVal,
+} from "./muxed";
+import { launchSep24WithKeypair } from "./sep24";
+import { getOrProvisionTelegramWallet } from "./telegram-wallet";
+import { formatNgn, formatUsd, fromStroops, shortenStellar, toStroops } from "./format";
+import {
+  STELLAR_CONFIG,
+  stellarExpertAccountUrl,
+  stellarExpertContractUrl,
+  stellarExpertTxUrl,
+} from "./stellar-config";
 
 export interface TelegramInlineButton {
   text: string;
@@ -33,14 +52,14 @@ export interface TelegramReply {
 }
 
 export const TELEGRAM_COMMANDS = [
-  { command: "start", description: "Open ngPAY Orbit home & Mini App" },
-  { command: "wallet", description: "Create Testnet wallet or check G... balance" },
+  { command: "start", description: "Create your wallet & open ngPAY Orbit" },
+  { command: "wallet", description: "View your Stellar Testnet wallet & balance" },
   { command: "oracles", description: "Live FX Guard rates & dual-oracle spread" },
   { command: "quote", description: "Convert NGN to USD/XLM (e.g. /quote 50000)" },
   { command: "links", description: "List active Orbit Links on Stellar Testnet" },
-  { command: "split", description: "Test a live 3-way auto-split on Testnet" },
+  { command: "split", description: "Create & test a 3-way auto-split from your wallet" },
   { command: "muxed", description: "Encode link ID or decode W... address" },
-  { command: "pay", description: "Pay an Orbit Link (e.g. /pay 1001 15)" },
+  { command: "pay", description: "Pay an Orbit Link from your wallet (e.g. /pay 1001 15)" },
   { command: "vault", description: "Inspect an Orbit Vault weekly budget" },
   { command: "pqfreeze", description: "Run live Orbit Vault + ML-DSA-65 freeze test" },
   { command: "sep24", description: "Launch live Testnet SEP-24 cash ramp" },
@@ -51,6 +70,10 @@ const DEFAULT_SPONSOR =
   "GBEUAHGH7F3M5EDAAM6FDOD3HQ4XYYN4656LEKPEP6NCKCPLEZU3N3GJ";
 const DEFAULT_BENEFICIARY =
   "GBBSC4T3VKGNWOZEJKTM56GHDQEUYTDD27WI5FIR4FOCYHGH3CO7YWTT";
+const DEFAULT_YIELD =
+  "GBM7YLQ23R6PZKBYSEYTZD7EPEPPLZBWXGTQPC7L4PNEG55DGLKFW5GV";
+const DEFAULT_SPEND =
+  "GAJFGWSRXR7AWFHL4RLK5SI2OR7PSD4SGGC5GRMFGLQNVLL3XXJCETC4";
 
 function getAppBaseUrl(override?: string): string {
   const raw =
@@ -79,12 +102,13 @@ function miniAppBtn(
  * Unified command & callback dispatcher shared by BOTH:
  * 1. Live Telegram Bot Webhook (`POST /api/telegram/webhook`)
  * 2. Interactive Bot Simulator on `/telegram`
- * Follows BRAND.md voice: plain English first, protocol second, no emoji UI icons,
- * explicit Live on Stellar Testnet vs. Mainnet Adapter labels.
+ * Automatically generates and funds a persistent personal Stellar Testnet wallet
+ * for each Telegram user upon `/start`.
  */
 export async function handleTelegramInput(params: {
   input: string;
   baseUrl?: string;
+  userId?: string | number;
 }): Promise<TelegramReply> {
   const baseUrl = getAppBaseUrl(params.baseUrl);
   const raw = params.input.trim();
@@ -92,26 +116,37 @@ export async function handleTelegramInput(params: {
   const parts = normalized.split(/\s+/);
   const cmd = (parts[0] || "start").toLowerCase().split("@")[0];
   const args = parts.slice(1);
+  const effectiveUserId = params.userId ? String(params.userId) : "web-sim-guest";
 
   try {
+    // 1. /start — Automatically provisions & funds the user's personal Stellar Testnet wallet!
     if (cmd === "start" || cmd === "menu" || cmd === "help" || cmd === "status") {
-      const [health, oracles, router] = await Promise.all([
+      const [userWallet, health, oracles, router] = await Promise.all([
+        getOrProvisionTelegramWallet(effectiveUserId),
         getOrbitHealth(),
         getOracleSnapshot(),
         getRouterState(),
       ]);
+
       const ledgerStr = health.latestLedger
         ? `Ledger #${health.latestLedger.sequence.toLocaleString()} (Protocol ${health.latestLedger.protocolVersion})`
         : "Stellar Testnet";
+
+      const walletHeadline = userWallet.newlyCreated
+        ? `*Your Stellar Testnet Wallet Was Created & Funded*`
+        : `*Your Stellar Testnet Wallet*`;
 
       const spread = oracles.guardedOnChain.xlmGuard?.spread_bps;
       const text = [
         `*ngPAY Orbit — Money that routes itself.*`,
         `One link. Every destination. (Web + Telegram · Live on Stellar Testnet)`,
         ``,
-        `*Network:* ${ledgerStr}`,
+        walletHeadline,
+        `Address: \`${userWallet.publicKey}\``,
+        `Balance: *${userWallet.xlm.toFixed(2)} XLM* · *${userWallet.usdc.toFixed(2)} USDC*`,
+        ``,
         `*FX Guard:* ${formatNgn(oracles.fx.ngnPerUsd)} / $1 USD · XLM ${formatUsd(oracles.crypto.xlmUsd, 4)} (Spread ${spread ?? 0} bps)`,
-        `*Orbit Links:* ${router.stats.total_links} active · ${router.stats.total_deposits} splits settled · ${fromStroops(router.stats.total_volume).toFixed(1)} XLM routed`,
+        `*Network:* ${ledgerStr} · ${router.stats.total_links} active Orbit Links`,
         ``,
         `Choose an action below or open the full *ngPAY Orbit* Mini App:`,
       ].join("\n");
@@ -121,12 +156,12 @@ export async function handleTelegramInput(params: {
         buttons: [
           [miniAppBtn("Open ngPAY Orbit Mini App", "/", baseUrl)],
           [
+            { text: "My Wallet", callback_data: "wallet" },
             { text: "Orbit Links", callback_data: "links" },
-            { text: "Test 3-Way Split", callback_data: "split 25" },
           ],
           [
+            { text: "Create & Split 25 XLM", callback_data: "split 25" },
             { text: "Orbit Vault", callback_data: "vault" },
-            { text: "Test Guardian Freeze", callback_data: "pqfreeze" },
           ],
           [
             { text: "FX Guard Rates", callback_data: "oracles" },
@@ -134,23 +169,30 @@ export async function handleTelegramInput(params: {
           ],
           [
             { text: "Cross-Chain Quote", callback_data: "bridge 25" },
-            { text: "New Testnet Wallet", callback_data: "wallet new" },
+            { text: "Test Guardian Freeze", callback_data: "pqfreeze" },
           ],
         ],
       };
     }
 
+    // 2. /wallet [G...] or /fund [G...]
     if (cmd === "wallet" || cmd === "fund") {
-      if (cmd === "fund" && args[0]?.startsWith("G")) {
-        const ok = await fundTestnetAccount(args[0]);
-        const bal = await getAccountBalances(args[0]);
+      if (cmd === "fund") {
+        const targetAddr = args[0]?.startsWith("G")
+          ? args[0]
+          : (await getOrProvisionTelegramWallet(effectiveUserId)).publicKey;
+        const ok = await fundTestnetAccount(targetAddr);
+        const bal = await getAccountBalances(targetAddr);
         return {
           text: [
-            `*Stellar Testnet Top-Up:* ${ok ? "Funded" : "Already funded or busy"}`,
-            `Account: \`${args[0]}\``,
+            `*Stellar Testnet Top-Up:* ${ok ? "Funded (+10,000 XLM)" : "Already funded or Friendbot busy"}`,
+            `Address: \`${targetAddr}\``,
             `Balance: *${bal.xlm.toFixed(2)} XLM*`,
           ].join("\n"),
-          buttons: [[miniAppBtn("Open ngPAY Orbit", "/", baseUrl)]],
+          buttons: [
+            [{ text: "View Wallet", callback_data: "wallet" }],
+            [miniAppBtn("Open ngPAY Orbit", "/", baseUrl)],
+          ],
         };
       }
 
@@ -158,35 +200,51 @@ export async function handleTelegramInput(params: {
         const bal = await getAccountBalances(args[0]);
         return {
           text: [
-            `*Stellar Testnet Wallet*`,
+            `*Stellar Testnet Account Lookup*`,
             `Address: \`${args[0]}\``,
             `Status: ${bal.funded ? "Active on Testnet" : "Unfunded"}`,
             `XLM: *${bal.xlm.toFixed(2)} XLM* · USDC: *${bal.usdc.toFixed(2)} USDC*`,
           ].join("\n"),
           buttons: [
             [{ text: "Add Free Testnet XLM", callback_data: `fund ${args[0]}` }],
-            [miniAppBtn("Open Mini App", "/", baseUrl)],
+            [
+              {
+                text: "Check on Ledger",
+                url: stellarExpertAccountUrl(args[0]),
+              },
+            ],
           ],
         };
       }
 
-      const w = await createWalletDemo();
+      const w = await getOrProvisionTelegramWallet(effectiveUserId);
       return {
         text: [
-          `*New Stellar Testnet Wallet Ready*`,
+          `*Your Personal ngPAY Orbit Wallet (Stellar Testnet)*`,
           ``,
           `Address: \`${w.publicKey}\``,
-          `Balance: *${w.xlm.toFixed(2)} XLM* (Testnet)`,
+          `Status: ${w.funded ? "Active on Stellar Testnet" : "Pending activation"}`,
+          `Balance: *${w.xlm.toFixed(2)} XLM* · *${w.usdc.toFixed(2)} USDC*`,
           ``,
-          `Open the Mini App to create Orbit Links, fund budgets, or pay links directly.`,
+          `This wallet is linked to your Telegram account for Testnet payments, Orbit Links, and SEP-24 tests.`,
         ].join("\n"),
         buttons: [
-          [{ text: "Refresh Balance", callback_data: `wallet ${w.publicKey}` }],
-          [miniAppBtn("Open ngPAY Orbit Mini App", "/", baseUrl)],
+          [
+            { text: "Refresh Balance", callback_data: "wallet" },
+            { text: "Top Up Testnet XLM", callback_data: `fund ${w.publicKey}` },
+          ],
+          [
+            {
+              text: "Check Wallet on Ledger",
+              url: stellarExpertAccountUrl(w.publicKey),
+            },
+            miniAppBtn("Open Mini App", "/", baseUrl),
+          ],
         ],
       };
     }
 
+    // 3. /oracles or /quote <NGN>
     if (cmd === "oracles" || cmd === "quote") {
       const o = await getOracleSnapshot();
       const ngnAmt = Number(args[0] || 50000);
@@ -226,6 +284,7 @@ export async function handleTelegramInput(params: {
       };
     }
 
+    // 4. /links or /link <id>
     if (cmd === "links" || cmd === "link") {
       if (cmd === "link" && args[0]) {
         const res = await getRouterLinkById(args[0]);
@@ -240,7 +299,7 @@ export async function handleTelegramInput(params: {
           buttons: [
             [
               miniAppBtn(`Open Checkout #${l.id}`, `/pay/${l.id}`, baseUrl),
-              { text: "Test Pay 15 XLM", callback_data: `pay ${l.id} 15` },
+              { text: "Pay 15 XLM From My Wallet", callback_data: `pay ${l.id} 15` },
             ],
           ],
         };
@@ -259,11 +318,11 @@ export async function handleTelegramInput(params: {
           ``,
           ...(lines.length ? lines : ["No links created yet."]),
           ``,
-          `Use \`/link 1001\`, \`/pay 1001 15\`, or \`/split 25\` to route a payment now.`,
+          `Use \`/link 1001\`, \`/pay 1001 15\`, or \`/split 25\` to route a payment from your wallet.`,
         ].join("\n"),
         buttons: [
           [
-            { text: "Test 25 XLM Auto-Split", callback_data: "split 25" },
+            { text: "Create & Split 25 XLM", callback_data: "split 25" },
             { text: "Inspect Link #1001", callback_data: "link 1001" },
           ],
           [miniAppBtn("Open Orbit Links", "/links", baseUrl)],
@@ -271,6 +330,7 @@ export async function handleTelegramInput(params: {
       };
     }
 
+    // 5. /muxed <id | W...>
     if (cmd === "muxed") {
       const target = args[0] || "1001";
       if (target.startsWith("W")) {
@@ -297,8 +357,68 @@ export async function handleTelegramInput(params: {
       };
     }
 
+    // 6. /split [amountXlm] — Creates an Orbit Link owned by the user's Telegram wallet & routes a live payment!
     if (cmd === "split" || cmd === "newlink") {
       const amount = Math.min(200, Math.max(1, Number(args[0] || 25)));
+      const routerId = STELLAR_CONFIG.contracts.router;
+      const userWallet = await getOrProvisionTelegramWallet(effectiveUserId);
+
+      if (userWallet.funded && routerId) {
+        const assetSac = STELLAR_CONFIG.assets.xlmSac;
+        const reg = await invokeContractWithKeypair({
+          keypair: userWallet.keypair,
+          contractId: routerId,
+          method: "register_link",
+          args: [
+            addressScVal(userWallet.publicKey),
+            linkModeScVal("FreelancerInvoice"),
+            nativeToScVal("Telegram Orbit Link", { type: "string" }),
+            addressScVal(assetSac),
+            i128ScVal(toStroops(amount * 2)),
+            u32ScVal(6000),
+            u32ScVal(2500),
+            u32ScVal(1500),
+            addressScVal(DEFAULT_YIELD),
+            addressScVal(DEFAULT_SPEND),
+          ],
+        });
+
+        const linkId = BigInt(String(reg.returnValue ?? 1001));
+        const wAddress = encodeMuxedContractAddress(routerId, linkId);
+
+        const dep = await invokeContractWithKeypair({
+          keypair: userWallet.keypair,
+          contractId: routerId,
+          method: "deposit_muxed",
+          args: [
+            addressScVal(userWallet.publicKey),
+            muxedContractToScVal(routerId, linkId),
+            addressScVal(assetSac),
+            i128ScVal(toStroops(amount)),
+          ],
+        });
+        const split = serializeBigInts(dep.returnValue) as Record<string, string>;
+
+        return {
+          text: [
+            `*Settled From Your Wallet — Orbit Link #${linkId.toString()}*`,
+            `Don't trust the screenshot. Check the ledger.`,
+            ``,
+            `Owner: \`${shortenStellar(userWallet.publicKey, 5)}\``,
+            `Payment: *${amount} XLM*`,
+            `Split: *${fromStroops(split.to_wallet || "0").toFixed(2)} WALLET · ${fromStroops(split.to_yield || "0").toFixed(2)} YIELD · ${fromStroops(split.to_spend || "0").toFixed(2)} SPEND*`,
+            `W... Address: \`${wAddress}\``,
+            `Receipt: \`${shortenStellar(dep.hash, 6)}\``,
+          ].join("\n"),
+          buttons: [
+            [
+              { text: "Verify Split on Ledger", url: stellarExpertTxUrl(dep.hash) },
+              miniAppBtn(`Open Checkout #${linkId.toString()}`, `/pay/${linkId.toString()}`, baseUrl),
+            ],
+          ],
+        };
+      }
+
       const res = await runRouterDemoSplit({
         title: "Telegram Auto-Split Link",
         mode: "FreelancerInvoice",
@@ -311,8 +431,6 @@ export async function handleTelegramInput(params: {
       return {
         text: [
           `*Settled on Stellar Testnet — Orbit Link #${res.linkId}*`,
-          `Don't trust the screenshot. Check the ledger.`,
-          ``,
           `Payment: *${amount} XLM*`,
           `Split: *${fromStroops(split.to_wallet || "0").toFixed(2)} WALLET · ${fromStroops(split.to_yield || "0").toFixed(2)} YIELD · ${fromStroops(split.to_spend || "0").toFixed(2)} SPEND*`,
           `W... Address: \`${res.muxedAddress}\``,
@@ -327,9 +445,44 @@ export async function handleTelegramInput(params: {
       };
     }
 
+    // 7. /pay <linkId> [amountXlm] — Pays an Orbit Link directly from the user's Telegram wallet!
     if (cmd === "pay") {
       const linkId = args[0] || "1001";
       const amount = Math.min(200, Math.max(1, Number(args[1] || 15)));
+      const routerId = STELLAR_CONFIG.contracts.router;
+      const userWallet = await getOrProvisionTelegramWallet(effectiveUserId);
+
+      if (userWallet.funded && routerId) {
+        const idBig = BigInt(linkId);
+        const dep = await invokeContractWithKeypair({
+          keypair: userWallet.keypair,
+          contractId: routerId,
+          method: "deposit_muxed",
+          args: [
+            addressScVal(userWallet.publicKey),
+            muxedContractToScVal(routerId, idBig),
+            addressScVal(STELLAR_CONFIG.assets.xlmSac),
+            i128ScVal(toStroops(amount)),
+          ],
+        });
+        const split = serializeBigInts(dep.returnValue) as Record<string, string>;
+        return {
+          text: [
+            `*Paid Orbit Link #${idBig.toString()} From Your Wallet*`,
+            `Sender: \`${shortenStellar(userWallet.publicKey, 5)}\``,
+            `Amount: *${amount} XLM*`,
+            `Split: *${fromStroops(split.to_wallet || "0").toFixed(2)} WALLET · ${fromStroops(split.to_yield || "0").toFixed(2)} YIELD · ${fromStroops(split.to_spend || "0").toFixed(2)} SPEND*`,
+            `Receipt: \`${shortenStellar(dep.hash, 6)}\``,
+          ].join("\n"),
+          buttons: [
+            [
+              { text: "Check Ledger", url: stellarExpertTxUrl(dep.hash) },
+              miniAppBtn(`Open Checkout #${idBig.toString()}`, `/pay/${idBig.toString()}`, baseUrl),
+            ],
+          ],
+        };
+      }
+
       const res = await runRouterDemoPayExistingLink({
         linkId,
         amountXlm: amount,
@@ -351,6 +504,7 @@ export async function handleTelegramInput(params: {
       };
     }
 
+    // 8. /vault [sponsor] [beneficiary]
     if (cmd === "vault") {
       const sponsor = args[0]?.startsWith("G") ? args[0] : DEFAULT_SPONSOR;
       const beneficiary = args[1]?.startsWith("G")
@@ -387,6 +541,7 @@ export async function handleTelegramInput(params: {
       };
     }
 
+    // 9. /pqfreeze
     if (cmd === "pqfreeze" || cmd === "vaultdemo") {
       const res = await runVaultDemoLifecycle({
         fundXlm: 100,
@@ -412,16 +567,25 @@ export async function handleTelegramInput(params: {
       };
     }
 
+    // 10. /sep24, /deposit, /withdraw (authenticates with the user's personal Telegram Testnet wallet!)
     if (cmd === "sep24" || cmd === "deposit" || cmd === "withdraw") {
       if (cmd === "deposit" || cmd === "withdraw") {
         const asset = (args[0] || "SRT").toUpperCase();
-        const session = await startDemoSep24Session({
-          kind: cmd,
-          assetCode: asset,
-        });
+        const userWallet = await getOrProvisionTelegramWallet(effectiveUserId);
+        const session = userWallet.funded
+          ? await launchSep24WithKeypair({
+              kind: cmd,
+              assetCode: asset,
+              keypair: userWallet.keypair as Keypair,
+            })
+          : await startDemoSep24Session({
+              kind: cmd,
+              assetCode: asset,
+            });
         return {
           text: [
             `*Testnet SEP-24 ${cmd.toUpperCase()} Ready (${session.assetCode})*`,
+            `Account: \`${shortenStellar(session.account, 5)}\``,
             `Anchor: \`${session.domain}\` (Stellar Testnet reference anchor)`,
             `Session ID: \`${session.transactionId}\``,
             `Open the interactive page below to complete the test flow.`,
@@ -442,7 +606,7 @@ export async function handleTelegramInput(params: {
           `- Live on Testnet: \`${snap.anchor.domain}\` (${assets})`,
           `- Mainnet Adapters (not live yet): LinkIO (NGNC), Yellow Card, MoneyGram`,
           ``,
-          `Launch a live Testnet deposit or withdrawal session below:`,
+          `Launch a live Testnet deposit or withdrawal session linked to your wallet:`,
         ].join("\n"),
         buttons: [
           [
@@ -454,6 +618,7 @@ export async function handleTelegramInput(params: {
       };
     }
 
+    // 11. /bridge or /cctp
     if (cmd === "bridge" || cmd === "cctp") {
       if (cmd === "cctp" && args[1]) {
         const dom = Number(args[0] || 0);
@@ -468,7 +633,10 @@ export async function handleTelegramInput(params: {
         };
       }
 
-      const snap = await getBridgeSnapshot();
+      const [snap, userWallet] = await Promise.all([
+        getBridgeSnapshot(),
+        getOrProvisionTelegramWallet(effectiveUserId),
+      ]);
       const usd = Number(args[0] || 25);
       let quoteLine = `Live solver quote origins: *${snap.nearIntents.origins.length}* tokens -> Stellar`;
 
@@ -485,7 +653,7 @@ export async function handleTelegramInput(params: {
             destinationAsset: dest.assetId,
             destinationDecimals: dest.decimals,
             exactOutAmount: usd > 0 ? usd : 25,
-            recipientStellarAddress: DEFAULT_SPONSOR,
+            recipientStellarAddress: userWallet.publicKey,
             refundAddress: "0x000000000000000000000000000000000000dEaD",
             dry: true,
           })) as {
@@ -510,10 +678,11 @@ export async function handleTelegramInput(params: {
       return {
         text: [
           `*Orbit Rails — Cross-Chain Quotes (Mainnet Adapter Stage)*`,
+          `Recipient: \`${shortenStellar(userWallet.publicKey, 5)}\``,
           ``,
           quoteLine,
           ``,
-          `Circle CCTP v2 Stellar Domain ${snap.cctp.stellarDomain} sandbox attestation lookup is available via \`/cctp <domain> <txHash>\`.`,
+          `Circle CCTP v2 Stellar Domain ${snap.cctp.stellarDomain} sandbox lookup is available via \`/cctp <domain> <txHash>\`.`,
         ].join("\n"),
         buttons: [
           [

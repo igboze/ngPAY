@@ -91,18 +91,19 @@ async function run() {
     `   OK (${origins.length} origin tokens -> ${stellarDestinations.map((s) => s.symbol).join(", ")} on Stellar)`
   );
 
-  console.log("7. Testing Telegram Bot Command Engine parity (/start, /oracles, /links, /vault)...");
+  console.log("7. Testing Telegram Bot Command Engine parity & auto-wallet on /start...");
   const [tgStart, tgOracles, tgLinks, tgVault] = await Promise.all([
-    handleTelegramInput({ input: "/start" }),
-    handleTelegramInput({ input: "/oracles" }),
-    handleTelegramInput({ input: "/links" }),
-    handleTelegramInput({ input: "/vault" }),
+    handleTelegramInput({ input: "/start", userId: "smoke-test-user-1" }),
+    handleTelegramInput({ input: "/oracles", userId: "smoke-test-user-1" }),
+    handleTelegramInput({ input: "/links", userId: "smoke-test-user-1" }),
+    handleTelegramInput({ input: "/vault", userId: "smoke-test-user-1" }),
   ]);
   assert.ok(tgStart.text.includes("ngPAY Orbit") && (tgStart.buttons?.length ?? 0) >= 4);
+  assert.ok(/G[A-Z2-7]{55}/.test(tgStart.text), "Expected /start to auto-provision a Stellar G... wallet");
   assert.ok(tgOracles.text.includes("FX Guard"));
   assert.ok(tgLinks.text.includes("Orbit Links"));
   assert.ok(tgVault.text.includes("Orbit Vault"));
-  console.log("   OK (All Telegram Bot commands mirror live Web App on-chain state)");
+  console.log("   OK (Telegram /start auto-provisions Stellar Testnet wallet & mirrors Web App)");
 
   console.log("\nAll 7 ngPAY Orbit (Web + Telegram + Stellar Protocol 30) smoke tests PASSED!");
 }
