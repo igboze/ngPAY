@@ -11,7 +11,8 @@ import {
   Search,
   ChevronDown,
 } from "lucide-react";
-import { formatNgn, formatUsd, shortenStellar } from "@/lib/format";
+import { formatNgn, formatUsd, shortenStellar, bpsPlain } from "@/lib/format";
+import { humanizeError } from "@/lib/human-error";
 import { stellarExpertContractUrl } from "@/lib/stellar-config";
 import { useStellarWallet } from "@/components/WalletProvider";
 import { useTelegram } from "@/components/TelegramProvider";
@@ -150,7 +151,7 @@ export default function RailsPage() {
           body: JSON.stringify({ action: "sep10_challenge", account: publicKey }),
         });
         const ch = await chRes.json();
-        if (!chRes.ok) throw new Error(ch.error || "SEP-10 sign-in failed");
+        if (!chRes.ok) throw new Error(humanizeError(ch.error));
 
         const signedChallengeXdr = await signTransactionXdr(
           ch.transactionXdr,
@@ -169,7 +170,7 @@ export default function RailsPage() {
           }),
         });
         const session = await startRes.json();
-        if (!startRes.ok) throw new Error(session.error || "Could not start ramp");
+        if (!startRes.ok) throw new Error(humanizeError(session.error));
         setSep24Session(session);
         haptic("success");
       } else {
@@ -183,12 +184,12 @@ export default function RailsPage() {
           }),
         });
         const session = await res.json();
-        if (!res.ok) throw new Error(session.error || "Could not start ramp");
+        if (!res.ok) throw new Error(humanizeError(session.error));
         setSep24Session(session);
         haptic("success");
       }
     } catch (err) {
-      setSep24Err(err instanceof Error ? err.message : "Ramp session failed");
+      setSep24Err(humanizeError(err));
       haptic("error");
     } finally {
       setSep24Busy(false);
@@ -242,7 +243,7 @@ export default function RailsPage() {
         }),
       });
       const data = await res.json();
-      if (!res.ok) setQuoteErr(data?.error || "Could not fetch quote");
+      if (!res.ok) setQuoteErr(humanizeError(data?.error));
       else {
         setQuoteRes(data.quote || data);
         haptic("success");
@@ -288,7 +289,7 @@ export default function RailsPage() {
             </div>
             {oracles?.guardedOnChain?.xlmGuard && (
               <span className="px-2.5 py-1 rounded-lg bg-[#050908]/80 border border-[#10B981]/30 font-mono text-[11px] text-[#34D399]">
-                SPREAD {oracles.guardedOnChain.xlmGuard.spread_bps ?? 0} BPS
+                {bpsPlain(oracles.guardedOnChain.xlmGuard.spread_bps).toUpperCase()}
               </span>
             )}
           </div>
@@ -335,8 +336,8 @@ export default function RailsPage() {
               <div className="text-[11px] font-mono text-[#9FB3AA] flex items-center justify-between">
                 <span>
                   Dual-source checks active (XLM{" "}
-                  {oracles.guardedOnChain.xlmGuard?.spread_bps ?? 0} bps · EUR{" "}
-                  {oracles.guardedOnChain.eurGuard?.spread_bps ?? 0} bps)
+                  {bpsPlain(oracles.guardedOnChain.xlmGuard?.spread_bps)} · EUR{" "}
+                  {bpsPlain(oracles.guardedOnChain.eurGuard?.spread_bps)})
                 </span>
                 <a
                   href={stellarExpertContractUrl(oracles.guardedOnChain.contractId)}
@@ -356,7 +357,7 @@ export default function RailsPage() {
           <div className="flex items-center justify-between gap-2">
             <div>
               <div className="mono-label text-[#34D399]">
-                Live on Stellar Testnet · SEP-24
+                Cash in / out test · live on Stellar Testnet (SEP-24)
               </div>
               <h2 className="font-bold text-lg text-[#F3F7F5] flex items-center gap-2 mt-0.5">
                 <Building2 className="w-5 h-5 text-[#F59E0B]" />
@@ -425,7 +426,7 @@ export default function RailsPage() {
                 onClick={() => openExternalUrl(sep24Session.interactiveUrl)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#10B981] text-[#050908] font-bold text-xs cursor-pointer"
               >
-                Open Interactive Anchor Page
+                Open cash partner test page
                 <ExternalLink className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -434,7 +435,7 @@ export default function RailsPage() {
           <div className="space-y-2 pt-3 border-t border-white/[0.08]">
             <div className="flex items-center justify-between">
               <span className="mono-label text-[#F59E0B]">
-                Mainnet Africa Corridors — Adapter Stage
+                Mainnet Africa cash partners — not live yet (adapter stage)
               </span>
               <span className="font-mono text-[10px] text-[#9FB3AA]">
                 NOT LIVE ON TESTNET
@@ -468,7 +469,7 @@ export default function RailsPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="mono-label text-[#F59E0B]">
-              Live Solver Quotes · Mainnet Swap Execution Is Adapter Stage
+              Cross-chain quote previews · mainnet swaps not live yet (adapter stage)
             </div>
             <h2 className="font-bold text-lg text-[#F3F7F5] flex items-center gap-2 mt-0.5">
               <ArrowLeftRight className="w-5 h-5 text-[#F59E0B]" />

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { humanizeError } from "@/lib/human-error";
 import { z } from "zod";
 import {
   getVaultState,
@@ -84,7 +85,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          err instanceof Error ? err.message : "Vault lifecycle action failed",
+          humanizeError(err),
       },
       { status: 400 }
     );

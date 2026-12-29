@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { humanizeError } from "@/lib/human-error";
 import QRCode from "qrcode";
 import { z } from "zod";
 import {
@@ -26,7 +27,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          err instanceof Error ? err.message : "Failed to query ngpay_router",
+          humanizeError(err),
       },
       { status: 500 }
     );
@@ -103,7 +104,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(result);
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Router request failed" },
+      { error: humanizeError(err) },
       { status: 400 }
     );
   }

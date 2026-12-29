@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
 import { useTelegram } from "@/components/TelegramProvider";
+import { humanizeError } from "@/lib/human-error";
 
 interface InlineBtn {
   text: string;
@@ -30,12 +31,12 @@ interface ChatMsg {
 const PARITY_MATRIX = [
   { feature: "Overview & Live Testnet Status", web: "/", bot: "/start" },
   { feature: "Testnet Wallet & Free XLM Top-Up", web: "Header Wallet", bot: "/wallet · /fund" },
-  { feature: "FX Guard USD/NGN Converter", web: "/rails", bot: "/oracles · /quote 50000" },
+  { feature: "FX Guard USD/NGN Converter", web: "/rails", bot: "/quote 50000" },
   { feature: "Orbit Links & Shareable Checkout", web: "/links · /pay/1001", bot: "/links · /link 1001" },
-  { feature: "Live Auto-Split Payment Test", web: "/links · /pay/[id]", bot: "/split 25 · /pay 1001 15" },
+  { feature: "Live Auto-Split Payment Test", web: "/links · /pay/[id]", bot: "/pay 1001 15 (asks to confirm first)" },
   { feature: "Orbit Vault Active Budget Check", web: "/vault", bot: "/vault" },
-  { feature: "Post-Quantum Backup Emergency Freeze", web: "/vault", bot: "/pqfreeze" },
-  { feature: "Testnet SEP-24 Interactive Cash Ramp", web: "/rails", bot: "/sep24 · /deposit SRT" },
+  { feature: "Emergency backup lock (post-quantum guardian)", web: "/vault", bot: "/advanced" },
+  { feature: "Cash in / out test ramp (SEP-24)", web: "/rails", bot: "/advanced" },
   { feature: "Cross-Chain Quote Preview (Adapter)", web: "/rails", bot: "/bridge 25" },
 ];
 
@@ -84,7 +85,7 @@ export default function TelegramBotPage() {
           {
             id: `${Date.now()}-e`,
             role: "bot",
-            text: `Error: ${data?.error || "Bot command failed"}`,
+            text: humanizeError(data?.error),
           },
         ]);
       }
@@ -117,10 +118,10 @@ export default function TelegramBotPage() {
     const d = await res.json();
     if (res.ok && d.ok) {
       setSetupMsg(
-        `Webhook, 12 commands, and Mini App button registered at ${d.webhookUrl}`
+        `Webhook, commands, and Mini App button registered at ${d.webhookUrl}`
       );
     } else {
-      setSetupMsg(d.error || JSON.stringify(d));
+      setSetupMsg(d.error ? humanizeError(d.error) : "Bot setup synced. Open Telegram and send /start to check.");
     }
   };
 
@@ -137,8 +138,10 @@ export default function TelegramBotPage() {
             Everything on Web works inside Telegram.
           </h1>
           <p className="text-sm sm:text-base text-[#9FB3AA] max-w-2xl">
-            Create Orbit Links, check guarded Naira FX rates, freeze Orbit
-            Vaults, or open the full Mini App right inside your Telegram chat.
+            Get paid, pay someone, check your money, or set a family budget —
+            right inside Telegram, with the same features as the Web App.
+            The chat below is a simulator so you can try commands here first;
+            the button opens the real bot.
           </p>
         </div>
 
@@ -155,10 +158,16 @@ export default function TelegramBotPage() {
             </button>
           ) : (
             <span className="px-3 py-1.5 rounded-xl bg-[#0B1210] border border-white/[0.1] font-mono text-[11px] text-[#34D399]">
-              LIVE BOT SIMULATOR READY
+              SIMULATOR — TRY COMMANDS BELOW
             </span>
           )}
         </div>
+      </div>
+
+      <div className="rounded-2xl bg-[#F59E0B]/10 border border-[#F59E0B]/35 px-4 py-3 text-xs text-[#F3F7F5]">
+        Stay safe: ngPAY Orbit will <strong>never</strong> ask for your seed
+        phrase or private key — in Telegram or anywhere else.
+        {botUsername ? <> Only trust the official bot <strong>@{botUsername}</strong>.</> : " Only trust the official bot linked from this page."}
       </div>
 
       {isTelegram && (
@@ -184,14 +193,21 @@ export default function TelegramBotPage() {
                 </div>
                 <div className="font-mono text-[10px] text-[#34D399] flex items-center gap-1.5">
                   <Radio className="w-2.5 h-2.5" />
-                  CONNECTED LIVE TO STELLAR TESTNET
+                  SIMULATOR · STELLAR TESTNET DEMO
                 </div>
               </div>
             </div>
-            <span className="mono-label text-[#9FB3AA]">PARITY ENGINE</span>
+            <span className="mono-label text-[#9FB3AA]">SAME FEATURES AS WEB</span>
           </div>
 
           <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#050908]">
+            {messages.length === 0 && (
+              <div className="space-y-3 animate-pulse" aria-label="Loading bot simulator">
+                <div className="h-16 w-3/4 rounded-2xl bg-white/[0.05]" />
+                <div className="h-10 w-1/2 rounded-2xl bg-white/[0.04]" />
+                <p className="text-xs font-mono text-[#9FB3AA]">Connecting simulator to Stellar Testnet…</p>
+              </div>
+            )}
             {messages.map((m) => (
               <div
                 key={m.id}

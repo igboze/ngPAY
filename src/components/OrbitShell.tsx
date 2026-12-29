@@ -18,6 +18,7 @@ import { BrandMark } from "./BrandMark";
 import { useStellarWallet } from "./WalletProvider";
 import { useTelegram } from "./TelegramProvider";
 import { shortenStellar } from "@/lib/format";
+import { STELLAR_CONFIG } from "@/lib/stellar-config";
 
 const NAV_ITEMS = [
   { href: "/", label: "Overview", mobileLabel: "Home", icon: LayoutDashboard },
@@ -60,9 +61,11 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen flex flex-col bg-[#050908] text-[#F3F7F5] pb-20 md:pb-0">
       {/* Calm Orbital Status Strip */}
       <div className="bg-[#0B1210] border-b border-white/[0.08] px-4 py-1.5 text-[11px] font-mono text-[#9FB3AA] flex items-center justify-center gap-3 flex-wrap">
-        <span className="inline-flex items-center gap-1.5 text-[#34D399]">
-          <Radio className="w-3 h-3 text-[#10B981]" />
-          LIVE ON STELLAR TESTNET
+        <span className="inline-flex items-center gap-1.5 text-[#F59E0B] font-bold text-[12px]">
+          <Radio className="w-3.5 h-3.5 text-[#F59E0B]" />
+          {STELLAR_CONFIG.network === "testnet"
+            ? "TESTNET DEMO — NO REAL FUNDS MOVE"
+            : "LIVE ON STELLAR"}
         </span>
         {ledger && (
           <span>
@@ -103,7 +106,8 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
               const active =
                 item.href === "/"
                   ? pathname === "/"
-                  : pathname.startsWith(item.href);
+                  : pathname === item.href ||
+                    pathname.startsWith(`${item.href}/`);
               return (
                 <Link
                   key={item.href}
@@ -150,7 +154,7 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
                     haptic("light");
                     fundWithFriendbot();
                   }}
-                  title="Add free Testnet XLM"
+                  title="Add free Testnet XLM (test money, no real value)"
                   className="p-2 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.08] text-[#34D399] cursor-pointer"
                 >
                   <Droplets className="w-4 h-4" strokeWidth={1.75} />
@@ -176,7 +180,7 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.12] text-xs font-semibold text-[#F3F7F5] cursor-pointer"
                 >
-                  <span>{isTelegram ? "Start Testnet Wallet" : "Try Free Wallet"}</span>
+                  <span>{isTelegram ? "Start Testnet Wallet" : "No wallet? Try free"}</span>
                 </button>
                 {!isTelegram && (
                   <button
@@ -199,7 +203,7 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
         {children}
       </main>
 
-      <footer className="hidden md:block border-t border-white/[0.08] py-6 mt-12">
+      <footer className="border-t border-white/[0.08] py-6 mt-12">
         <div className="max-w-7xl mx-auto px-6 flex flex-wrap items-center justify-between gap-4 text-xs text-[#9FB3AA]">
           <div className="flex items-center gap-2.5">
             <BrandMark className="w-5 h-5 shrink-0" />
@@ -208,7 +212,12 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
               routes itself. Africa-to-global programmable money, built on Stellar.
             </span>
           </div>
-          <div className="flex items-center gap-4 font-mono text-[11px]">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[12px]">
+            <Link href="/about" className="hover:text-[#34D399]">About</Link>
+            <Link href="/fees" className="hover:text-[#34D399]">Fees</Link>
+            <Link href="/terms" className="hover:text-[#34D399]">Terms</Link>
+            <Link href="/privacy" className="hover:text-[#34D399]">Privacy</Link>
+            <Link href="/support" className="hover:text-[#34D399]">Support</Link>
             <Link href="/telegram" className="hover:text-[#34D399]">
               Web + Telegram
             </Link>
@@ -231,7 +240,8 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
           const active =
             item.href === "/"
               ? pathname === "/"
-              : pathname.startsWith(item.href);
+              : pathname === item.href ||
+                pathname.startsWith(`${item.href}/`);
           return (
             <Link
               key={item.href}

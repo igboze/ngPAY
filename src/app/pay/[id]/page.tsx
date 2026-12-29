@@ -15,7 +15,9 @@ import {
 } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
 import { SplitBar } from "@/components/SplitBar";
-import { formatNgn, formatUsd, fromStroops, shortenStellar } from "@/lib/format";
+import { formatNgn, formatUsd, fromStroops, shortenStellar, xlmFiatEquivalent } from "@/lib/format";
+import { STELLAR_CONFIG } from "@/lib/stellar-config";
+import { humanizeError } from "@/lib/human-error";
 import { useStellarWallet } from "@/components/WalletProvider";
 import { useTelegram } from "@/components/TelegramProvider";
 
@@ -52,6 +54,10 @@ export default function PayLinkCheckoutPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [notFound, setNotFound] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
   const [receipt, setReceipt] = useState<{
     hash: string;
     explorerUrl: string;
@@ -60,16 +66,20 @@ export default function PayLinkCheckoutPage() {
 
   const loadData = useCallback(async () => {
     setError(null);
+    setLoading(true);
     const [linkRes, oracleRes] = await Promise.all([
       fetch(`/api/router?linkId=${encodeURIComponent(id)}`),
       fetch("/api/oracles"),
     ]);
-    const linkJson = await linkRes.json();
-    if (!linkRes.ok) {
-      setError(linkJson?.error || `Orbit Link #${id} not found on Stellar Testnet`);
+    const linkJson = await linkRes.json().catch(() => null);
+    if (!linkRes.ok || !linkJson?.link) {
+      setNotFound(true);
+      setData(null);
     } else {
+      setNotFound(false);
       setData(linkJson);
     }
+    setLoading(false);
     if (oracleRes.ok) {
       const o = await oracleRes.json();
       if (o?.fx?.ngnPerUsd) setNgnPerUsd(o.fx.ngnPerUsd);
@@ -82,6 +92,8 @@ export default function PayLinkCheckoutPage() {
   }, [loadData]);
 
   const payWithConnectedWallet = async () => {
+    if (!confirming) { setConfirming(true); return; }
+    setConfirming(false);
     setError(null);
     setReceipt(null);
     setBusy(true);
@@ -103,7 +115,7 @@ export default function PayLinkCheckoutPage() {
       haptic("success");
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Payment failed");
+      setError(humanizeError(err));
       haptic("error");
     } finally {
       setBusy(false);
@@ -111,6 +123,8 @@ export default function PayLinkCheckoutPage() {
   };
 
   const payWithTestnetPayer = async () => {
+    if (!confirming) { setConfirming(true); return; }
+    setConfirming(false);
     setError(null);
     setReceipt(null);
     setBusy(true);
@@ -126,7 +140,7 @@ export default function PayLinkCheckoutPage() {
       });
       const json = await res.json();
       if (!res.ok) {
-        setError(json?.error || "Testnet payment failed");
+        setError(humanizeError(json?.error));
         haptic("error");
         return;
       }
@@ -165,6 +179,31 @@ export default function PayLinkCheckoutPage() {
         </div>
       )}
 
+      {loading && !data && (
+        <div className="orbit-card rounded-3xl p-6 sm:p-8 space-y-4 animate-pulse" aria-label="Loading payment link">
+          <div className="h-8 w-2/3 rounded-xl bg-white/[0.06]" />
+          <div className="h-5 w-1/2 rounded-lg bg-white/[0.04]" />
+          <div className="h-24 rounded-2xl bg-white/[0.05]" />
+          <p className="text-xs font-mono text-[#9FB3AA]">Loading payment link from Stellar Testnet…</p>
+        </div>
+      )}
+
+      {notFound && !loading && (
+        <div className="orbit-card rounded-3xl p-6 sm:p-8 space-y-4 text-center">
+          <AlertCircle className="w-10 h-10 text-[#F59E0B] mx-auto" />
+          <h1 className="text-2xl font-extrabold text-[#F3F7F5]">This payment link doesn&apos;t exist</h1>
+          <p className="text-sm text-[#9FB3AA] max-w-md mx-auto">
+            We couldn&apos;t find Orbit Link #{id} on Stellar Testnet. Check the
+            link for typos, or contact the person who sent it to you and ask
+            them to resend it. No money has moved.
+          </p>
+          <div className="flex flex-wrap justify-center gap-3">
+            <Link href="/" className="px-5 py-3 rounded-xl bg-[#10B981] hover:bg-[#34D399] text-[#050908] font-extrabold text-sm transition">Go to ngPAY Orbit</Link>
+            <button type="button" onClick={loadData} className="px-5 py-3 rounded-xl bg-[#0B1210] border border-white/[0.12] text-[#F3F7F5] font-semibold text-sm cursor-pointer">Try again</button>
+          </div>
+        </div>
+      )}
+
       {data && link && (
         <div className="orbit-card rounded-3xl p-6 sm:p-8 space-y-6">
           <div className="flex flex-wrap items-start justify-between gap-4">
@@ -194,14 +233,33 @@ export default function PayLinkCheckoutPage() {
             </span>
           </div>
 
+          {STELLAR_CONFIG.network === "testnet" && (
+            <div className="rounded-xl bg-[#F59E0B]/10 border border-[#F59E0B]/40 px-4 py-3 text-sm text-[#F3F7F5]">
+              <strong className="text-[#F59E0B]">Testnet demo — no real funds move.</strong>{" "}
+              This checkout uses Stellar Testnet test money so you can try the
+              flow safely. Do not send real funds to this link.
+            </div>
+          )}
+
+          <div className="rounded-2xl bg-[#050908]/80 border border-white/[0.08] p-4 text-xs space-y-1.5">
+            <div className="mono-label text-[#9FB3AA]">You are paying</div>
+            <div className="text-sm font-bold text-[#F3F7F5]">{link.title}</div>
+            <div className="text-[#9FB3AA]">
+              Recipient wallet{" "}
+              <span className="font-mono text-[#F3F7F5]">{shortenStellar(link.owner, 6)}</span>{" "}
+              · Orbit Link #{link.id} · {link.contributions} payment{link.contributions === 1 ? "" : "s"} so far.
+              Always confirm this matches the person who sent you the link.
+            </div>
+          </div>
+
           {/* Goal Progress */}
           <div className="space-y-2">
             <div className="flex justify-between text-xs font-mono">
               <span className="text-[#34D399] font-bold">
-                {fundedXlm.toFixed(1)} XLM received
+                {fundedXlm.toFixed(1)} XLM received ({xlmFiatEquivalent(fundedXlm, xlmUsd, ngnPerUsd)})
               </span>
               <span className="text-[#9FB3AA]">
-                Goal {targetXlm.toFixed(1)} XLM ({pct.toFixed(0)}%)
+                Goal {targetXlm.toFixed(1)} XLM ({xlmFiatEquivalent(targetXlm, xlmUsd, ngnPerUsd)}) · {pct.toFixed(0)}%
               </span>
             </div>
             <div className="h-2 rounded-full bg-[#050908] overflow-hidden border border-white/[0.08]">
@@ -269,19 +327,26 @@ export default function PayLinkCheckoutPage() {
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
                 <label className="block text-xs text-[#9FB3AA] mb-1">
-                  Amount to Send (XLM · Testnet)
+                  Amount to send (USD · Testnet demo)
                 </label>
                 <input
                   type="number"
-                  min={1}
-                  max={5000}
-                  value={amountXlm}
-                  onChange={(e) => setAmountXlm(Number(e.target.value))}
+                  min={0}
+                  step="0.01"
+                  value={Number((amountXlm * xlmUsd).toFixed(2))}
+                  onChange={(e) => {
+                    const usd = Number(e.target.value);
+                    setAmountXlm(xlmUsd > 0 ? Math.max(0, usd / xlmUsd) : 0);
+                    setConfirming(false);
+                  }}
                   className="w-44 px-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.12] font-mono text-base font-bold text-[#F3F7F5]"
                 />
+                <div className="text-[11px] font-mono text-[#9FB3AA] mt-1">
+                  = {amountXlm.toFixed(2)} XLM · {formatNgn(ngnValue)}
+                </div>
               </div>
               <div className="text-xs font-mono text-[#9FB3AA]">
-                Guarded estimate:{" "}
+                Rate-checked estimate:{" "}
                 <strong className="text-[#F3F7F5]">
                   {formatUsd(usdValue)}
                 </strong>{" "}
@@ -292,6 +357,36 @@ export default function PayLinkCheckoutPage() {
               </div>
             </div>
 
+            <div className="rounded-xl bg-[#050908]/80 border border-white/[0.08] px-4 py-3 text-xs text-[#9FB3AA] space-y-1 font-mono">
+              <div className="flex justify-between"><span>Amount</span><span className="text-[#F3F7F5]">{formatUsd(usdValue)} · {formatNgn(ngnValue)} · {amountXlm.toFixed(2)} XLM</span></div>
+              <div className="flex justify-between"><span>ngPAY Orbit fee (Testnet demo)</span><span className="text-[#34D399]">$0.00</span></div>
+              <div className="flex justify-between"><span>Stellar network fee</span><span>paid by sender, &lt; $0.01 in XLM</span></div>
+              <div className="flex justify-between font-bold"><span>Total you send</span><span className="text-[#F3F7F5]">{formatUsd(usdValue)} ({amountXlm.toFixed(2)} XLM)</span></div>
+              <div className="text-[11px]">Rate: 1 XLM ≈ {formatUsd(xlmUsd, 4)} · $1 ≈ {formatNgn(ngnPerUsd)} — estimate only, checked again when you confirm. Splits {link.split_wallet_bps / 100}% wallet · {link.split_yield_bps / 100}% savings · {link.split_spend_bps / 100}% spend.</div>
+            </div>
+            {confirming && (
+              <div className="rounded-xl bg-[#F59E0B]/10 border border-[#F59E0B]/40 px-4 py-3 text-sm text-[#F3F7F5]">
+                Confirm: send <strong>{formatUsd(usdValue)} ({formatNgn(ngnValue)} · {amountXlm.toFixed(2)} XLM Testnet)</strong> to
+                Orbit Link #{link.id} “{link.title}” (recipient {shortenStellar(link.owner, 6)})?
+                Fee $0.00. Tap the pay button again to confirm, or change the amount to cancel.
+              </div>
+            )}
+            {!canSign && (
+              <div className="text-xs text-[#9FB3AA] space-y-2">
+                <p>To pay you need a Stellar wallet — connecting takes about 30 seconds. No wallet yet? Start the free Testnet wallet below; it uses test money only.</p>
+                <button type="button" onClick={() => setShowGuide((v) => !v)} className="text-[#34D399] font-semibold hover:underline cursor-pointer">
+                  I don&apos;t have a Stellar wallet — how does this work?
+                </button>
+                {showGuide && (
+                  <ol className="list-decimal ml-5 space-y-1 text-[#9FB3AA]">
+                    <li>Tap “Start free Testnet wallet” — we create a test wallet in your browser, no sign-up.</li>
+                    <li>It is topped up with free Testnet XLM (test money, no real value).</li>
+                    <li>Check the amount above, tap Pay, then tap again to confirm.</li>
+                    <li>You get a receipt you can verify on the Stellar ledger. For real payments later, connect your own wallet (Freighter, xBull, Albedo, Lobstr) — never share your seed phrase with anyone.</li>
+                  </ol>
+                )}
+              </div>
+            )}
             <div className="grid sm:grid-cols-2 gap-3">
               {canSign ? (
                 <button
@@ -302,7 +397,9 @@ export default function PayLinkCheckoutPage() {
                   <Wallet className="w-4 h-4" />
                   {busy
                     ? "Settling on Stellar..."
-                    : `Pay ${amountXlm} XLM (${shortenStellar(publicKey || "", 4)})`}
+                    : confirming
+                      ? `Confirm — pay ${formatUsd(usdValue)} (${amountXlm.toFixed(2)} XLM)`
+                      : `Pay ${formatUsd(usdValue)} (${amountXlm.toFixed(2)} XLM)`}
                 </button>
               ) : (
                 <button
@@ -311,7 +408,7 @@ export default function PayLinkCheckoutPage() {
                   className="py-3 px-4 rounded-xl bg-[#10B981] hover:bg-[#34D399] text-[#050908] font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer transition"
                 >
                   <Wallet className="w-4 h-4" />
-                  Connect Wallet to Pay
+                  Start free Testnet wallet to pay
                 </button>
               )}
 
@@ -323,7 +420,9 @@ export default function PayLinkCheckoutPage() {
                 <Play className="w-4 h-4 text-[#F59E0B]" />
                 {busy
                   ? "Routing Testnet Payment..."
-                  : `Test Instant ${amountXlm} XLM Payment`}
+                  : confirming
+                    ? `Confirm test payment ${formatUsd(usdValue)}`
+                    : `Try instant test payment (${formatUsd(usdValue)})`}
               </button>
             </div>
           </div>
@@ -357,6 +456,10 @@ export default function PayLinkCheckoutPage() {
                 Verify receipt {shortenStellar(receipt.hash, 6)} on Stellar Testnet
                 <ExternalLink className="w-3 h-3" />
               </a>
+              <div className="flex gap-3">
+                <button type="button" onClick={() => window.print()} className="text-[#34D399] font-semibold hover:underline cursor-pointer">Print / save receipt</button>
+                <button type="button" onClick={() => navigator.clipboard.writeText(receipt.explorerUrl)} className="text-[#34D399] font-semibold hover:underline cursor-pointer">Copy receipt link</button>
+              </div>
             </div>
           )}
         </div>

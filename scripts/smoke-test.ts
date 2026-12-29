@@ -99,9 +99,9 @@ async function run() {
     handleTelegramInput({ input: "/vault" }),
   ]);
   assert.ok(tgStart.text.includes("ngPAY Orbit") && (tgStart.buttons?.length ?? 0) >= 4);
-  assert.ok(tgOracles.text.includes("FX Guard"));
+  assert.ok(tgOracles.text.includes("Exchange rates"));
   assert.ok(tgLinks.text.includes("Orbit Links"));
-  assert.ok(tgVault.text.includes("Orbit Vault"));
+  assert.ok(tgVault.text.includes("Family budget"));
   console.log("   OK (All Telegram Bot commands mirror live Web App on-chain state)");
 
   console.log("\nAll 7 ngPAY Orbit (Web + Telegram + Stellar Protocol 30) smoke tests PASSED!");

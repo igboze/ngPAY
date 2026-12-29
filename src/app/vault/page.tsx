@@ -13,7 +13,9 @@ import {
   Wallet,
   Play,
 } from "lucide-react";
-import { fromStroops, shortenStellar } from "@/lib/format";
+import { formatNgn, formatUsd, fromStroops, shortenStellar, xlmFiatEquivalent } from "@/lib/format";
+import { validateGAddress } from "@/lib/human-error";
+import { humanizeError } from "@/lib/human-error";
 import { stellarExpertTxUrl } from "@/lib/stellar-config";
 import { useStellarWallet } from "@/components/WalletProvider";
 import { useTelegram } from "@/components/TelegramProvider";
@@ -72,15 +74,23 @@ export default function VaultPage() {
     }>
   >([]);
 
-  const [lookupSponsor, setLookupSponsor] = useState(DEFAULT_SPONSOR);
-  const [lookupBeneficiary, setLookupBeneficiary] =
-    useState(DEFAULT_BENEFICIARY);
+  const [lookupSponsor, setLookupSponsor] = useState("");
+const [lookupBeneficiary, setLookupBeneficiary] = useState("");
   const [policy, setPolicy] = useState<AllowancePolicy | null>(null);
   const [hasPqGuardian, setHasPqGuardian] = useState(false);
 
   const [modeTab, setModeTab] = useState<"manage" | "simulate">("manage");
-  const [beneficiaryInput, setBeneficiaryInput] = useState(DEFAULT_BENEFICIARY);
-  const [merchantInput, setMerchantInput] = useState(DEFAULT_MERCHANT);
+  const [beneficiaryInput, setBeneficiaryInput] = useState("");
+  const [merchantInput, setMerchantInput] = useState("");
+  const [xlmUsd, setXlmUsd] = useState(0.11);
+  const [ngnPerUsd, setNgnPerUsd] = useState(1400);
+  const loadExample = () => {
+    setBeneficiaryInput(DEFAULT_BENEFICIARY);
+    setMerchantInput(DEFAULT_MERCHANT);
+    setLookupSponsor(DEFAULT_SPONSOR);
+    setLookupBeneficiary(DEFAULT_BENEFICIARY);
+    setFundXlm(100); setWeeklyCapXlm(50);
+  };
   const [weeklyCapXlm, setWeeklyCapXlm] = useState(50);
   const [fundXlm, setFundXlm] = useState(100);
   const [spendXlm, setSpendXlm] = useState(20);
@@ -116,12 +126,26 @@ export default function VaultPage() {
 
   useEffect(() => {
     loadVault();
-  }, [loadVault]);
+    fetch("/api/oracles").then((r) => r.json()).then((o) => {
+      if (o?.crypto?.xlmUsd) setXlmUsd(o.crypto.xlmUsd);
+      if (o?.fx?.ngnPerUsd) setNgnPerUsd(o.fx.ngnPerUsd);
+    }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleCreateAllowance = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setTxNotice(null);
+    const addrErr = validateGAddress(beneficiaryInput) ||
+      (merchantInput.trim() ? validateGAddress(merchantInput) : null);
+    if (addrErr) { setError(addrErr); return; }
+    if (!window.confirm(
+      `Fund a weekly budget for ${shortenStellar(beneficiaryInput.trim(), 6)}?\n` +
+      `Deposit ${formatUsd(fundXlm * xlmUsd)} (${formatNgn(fundXlm * xlmUsd * ngnPerUsd)} · ${fundXlm} XLM Testnet), ` +
+      `weekly cap ${formatUsd(weeklyCapXlm * xlmUsd)} (${formatNgn(weeklyCapXlm * xlmUsd * ngnPerUsd)} · ${weeklyCapXlm} XLM).\n` +
+      `Check the recipient address carefully — blockchain payments cannot be reversed. Fee: $0.00 (Testnet demo).`
+    )) return;
     setBusy(true);
     try {
       const res = await executeContractCall({
@@ -144,7 +168,7 @@ export default function VaultPage() {
       }
       haptic("success");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not fund budget");
+      setError(humanizeError(err));
       haptic("error");
     } finally {
       setBusy(false);
@@ -170,7 +194,7 @@ export default function VaultPage() {
       await loadVault();
       haptic("success");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not update vault status");
+      setError(humanizeError(err));
       haptic("error");
     } finally {
       setBusy(false);
@@ -188,7 +212,7 @@ export default function VaultPage() {
         body: JSON.stringify({ action: "generate_pq_keys" }),
       });
       const keys = await keyRes.json();
-      if (!keyRes.ok) throw new Error(keys.error || "Key generation failed");
+      if (!keyRes.ok) throw new Error(humanizeError(keys.error));
       setPqKeys(keys);
 
       const tx = await executeContractCall({
@@ -206,7 +230,7 @@ export default function VaultPage() {
       }
       haptic("success");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Guardian setup failed");
+      setError(humanizeError(err));
       haptic("error");
     } finally {
       setBusy(false);
@@ -232,7 +256,7 @@ export default function VaultPage() {
         }),
       });
       const signed = await signRes.json();
-      if (!signRes.ok) throw new Error(signed.error || "Guardian signature failed");
+      if (!signRes.ok) throw new Error(humanizeError(signed.error));
 
       const tx = await executeContractCall({
         operation: "vault_pq_emergency_freeze",
@@ -249,7 +273,7 @@ export default function VaultPage() {
       await loadVault(publicKey, targetBen);
       haptic("success");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Emergency freeze failed");
+      setError(humanizeError(err));
       haptic("error");
     } finally {
       setBusy(false);
@@ -274,7 +298,7 @@ export default function VaultPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data?.error || "Testnet vault test failed.");
+        setError(humanizeError(data?.error));
         haptic("error");
         return;
       }
@@ -347,7 +371,7 @@ export default function VaultPage() {
               }`}
             >
               <Wallet className="w-3.5 h-3.5" />
-              Set Up With My Wallet
+              Set a budget
             </button>
             <button
               type="button"
@@ -359,7 +383,7 @@ export default function VaultPage() {
               }`}
             >
               <Play className="w-3.5 h-3.5" />
-              Run Full Testnet Walkthrough
+              See how it works (test)
             </button>
           </div>
 
@@ -368,19 +392,23 @@ export default function VaultPage() {
               {!canSign && (
                 <div className="rounded-xl bg-[#0B1210] border border-[#F59E0B]/30 p-3.5 text-xs flex flex-wrap items-center justify-between gap-3">
                   <span className="text-[#9FB3AA]">
-                    Connect your Stellar wallet or start a free Testnet wallet
-                    to create and freeze your own Orbit Vault.
+                    You'll connect a Stellar wallet to set this budget — about
+                    30 seconds. No wallet? Start the free Testnet wallet
+                    (test money only).
                   </span>
                   <button
                     type="button"
                     onClick={createDemoWallet}
                     className="px-3.5 py-2 rounded-lg bg-[#10B981] text-[#050908] font-bold text-xs cursor-pointer shrink-0"
                   >
-                    Start Free Testnet Wallet
+                    Start free Testnet wallet
                   </button>
                 </div>
               )}
 
+              <div className="flex justify-end">
+                <button type="button" onClick={loadExample} className="text-xs font-semibold text-[#34D399] hover:underline cursor-pointer">Load example</button>
+              </div>
               <form onSubmit={handleCreateAllowance} className="space-y-4">
                 <div className="grid sm:grid-cols-2 gap-3.5">
                   <div>
@@ -390,6 +418,7 @@ export default function VaultPage() {
                     <input
                       value={beneficiaryInput}
                       onChange={(e) => setBeneficiaryInput(e.target.value)}
+                      placeholder="G... recipient wallet"
                       required
                       className="w-full px-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.1] font-mono text-xs text-[#F3F7F5] outline-none focus:border-[#10B981]"
                     />
@@ -401,6 +430,7 @@ export default function VaultPage() {
                     <input
                       value={merchantInput}
                       onChange={(e) => setMerchantInput(e.target.value)}
+                      placeholder="G... (optional)"
                       className="w-full px-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.1] font-mono text-xs text-[#F3F7F5] outline-none focus:border-[#10B981]"
                     />
                   </div>
@@ -409,36 +439,41 @@ export default function VaultPage() {
                 <div className="grid grid-cols-2 gap-3.5">
                   <div>
                     <label className="block text-xs text-[#9FB3AA] mb-1.5">
-                      Total Vault Deposit (XLM · Testnet)
+                      Total deposit (USD · Testnet demo)
                     </label>
                     <input
                       type="number"
-                      min={1}
-                      value={fundXlm}
-                      onChange={(e) => setFundXlm(Number(e.target.value))}
+                      min={0}
+                      step="0.01"
+                      value={Number((fundXlm * xlmUsd).toFixed(2))}
+                      onChange={(e) => setFundXlm(xlmUsd > 0 ? Math.max(0, Number(e.target.value) / xlmUsd) : 0)}
                       className="w-full px-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.1] font-mono text-sm text-[#F3F7F5]"
                     />
                   </div>
                   <div>
                     <label className="block text-xs text-[#9FB3AA] mb-1.5">
-                      Weekly Spending Cap (XLM)
+                      Weekly spending cap (USD)
                     </label>
                     <input
                       type="number"
-                      min={1}
-                      value={weeklyCapXlm}
-                      onChange={(e) => setWeeklyCapXlm(Number(e.target.value))}
+                      min={0}
+                      step="0.01"
+                      value={Number((weeklyCapXlm * xlmUsd).toFixed(2))}
+                      onChange={(e) => setWeeklyCapXlm(xlmUsd > 0 ? Math.max(0, Number(e.target.value) / xlmUsd) : 0)}
                       className="w-full px-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.1] font-mono text-sm text-[#F3F7F5]"
                     />
                   </div>
                 </div>
 
+                <p className="text-[11px] font-mono text-[#9FB3AA]">
+                  Deposit {fundXlm.toFixed(2)} XLM ({xlmFiatEquivalent(fundXlm, xlmUsd, ngnPerUsd)}) · weekly cap {weeklyCapXlm.toFixed(2)} XLM ({xlmFiatEquivalent(weeklyCapXlm, xlmUsd, ngnPerUsd)}). At the cap, further spending pauses until the next week. You can lock the budget instantly at any time.
+                </p>
                 <button
                   disabled={busy || !canSign}
                   type="submit"
                   className="w-full py-3 rounded-xl bg-[#10B981] hover:bg-[#34D399] disabled:opacity-45 text-[#050908] font-extrabold text-sm cursor-pointer transition"
                 >
-                  {busy ? "Funding Orbit Vault..." : "Fund Budget Vault"}
+                  {busy ? "Funding budget..." : canSign ? `Fund budget — ${formatUsd(fundXlm * xlmUsd)}` : "Connect a wallet to fund this budget"}
                 </button>
               </form>
 

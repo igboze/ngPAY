@@ -34,3 +34,20 @@ export function shortenStellar(addr: string | null | undefined, chars = 5): stri
   if (addr.length <= chars * 2 + 3) return addr;
   return `${addr.slice(0, chars)}…${addr.slice(-chars)}`;
 }
+
+/** Fiat equivalent of an XLM amount, e.g. "≈ $2.20 · ₦3,080". */
+export function xlmFiatEquivalent(
+  xlm: number,
+  xlmUsd: number,
+  ngnPerUsd: number
+): string {
+  if (!Number.isFinite(xlm) || !xlmUsd) return "";
+  const usd = xlm * xlmUsd;
+  return `≈ ${formatUsd(usd)} · ${formatNgn(usd * (ngnPerUsd || 0))}`;
+}
+
+/** "148 bps" -> "≈1.48% spread (148 bps)" plain-English first. */
+export function bpsPlain(bps: number | null | undefined): string {
+  const v = bps ?? 0;
+  return `≈${(v / 100).toFixed(2)}% spread (${v} bps)`;
+}

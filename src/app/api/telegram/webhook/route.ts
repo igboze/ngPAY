@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { humanizeError } from "@/lib/human-error";
 import { handleTelegramInput, sendTelegramApi } from "@/lib/telegram-bot";
 
 export const dynamic = "force-dynamic";
@@ -9,10 +10,12 @@ interface TelegramUpdate {
   input?: string;
   message?: {
     chat?: { id: number };
+    from?: { id: number };
     text?: string;
   };
   callback_query?: {
     id: string;
+    from?: { id: number };
     data?: string;
     message?: { chat?: { id: number } };
   };
@@ -37,6 +40,7 @@ export async function POST(req: NextRequest) {
       const reply = await handleTelegramInput({
         input: body.input,
         baseUrl: origin,
+        userId: "simulator",
       });
       return NextResponse.json({ ok: true, simulated: true, reply });
     }
@@ -52,6 +56,8 @@ export async function POST(req: NextRequest) {
 
     let chatId: number | undefined;
     let inputText: string | undefined;
+    const userId =
+      body.callback_query?.from?.id ?? body.message?.from?.id;
 
     if (body.callback_query) {
       chatId = body.callback_query.message?.chat?.id;
@@ -71,6 +77,7 @@ export async function POST(req: NextRequest) {
     const reply = await handleTelegramInput({
       input: inputText,
       baseUrl: origin,
+      userId: userId ? String(userId) : undefined,
     });
 
     const sendRes = await sendTelegramApi("sendMessage", {
@@ -97,7 +104,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true });
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Telegram webhook error" },
+      { error: humanizeError(err) },
       { status: 500 }
     );
   }
