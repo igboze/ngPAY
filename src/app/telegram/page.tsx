@@ -7,10 +7,10 @@ import {
   Smartphone,
   CheckCircle2,
   ExternalLink,
-  Terminal,
-  Sparkles,
   AlertCircle,
+  Radio,
 } from "lucide-react";
+import { BrandMark } from "@/components/BrandMark";
 import { useTelegram } from "@/components/TelegramProvider";
 
 interface InlineBtn {
@@ -28,15 +28,15 @@ interface ChatMsg {
 }
 
 const PARITY_MATRIX = [
-  { feature: "Protocol 30 Telemetry & Overview", web: "/", bot: "/start" },
-  { feature: "Testnet Wallet + Friendbot Funding", web: "Header Wallet", bot: "/wallet · /fund" },
-  { feature: "Dual-Oracle Reflector FX + NGN Quote", web: "/rails", bot: "/oracles · /quote 50000" },
-  { feature: "CAP-84 W... Links + Checkout + Codec", web: "/links · /pay/1001", bot: "/links · /link 1001 · /muxed" },
-  { feature: "Live CAP-84 W... Atomic 3-Way Split", web: "/links · /pay/[id]", bot: "/split 25 · /pay 1001 15" },
-  { feature: "Delegated Policy Vault Inspector", web: "/vault", bot: "/vault" },
-  { feature: "Real FIPS 204 CAP-87 ML-DSA-65 Freeze", web: "/vault", bot: "/pqfreeze" },
-  { feature: "Live SEP-10 + SEP-24 Interactive Ramp", web: "/rails", bot: "/sep24 · /deposit SRT" },
-  { feature: "Circle CCTP v2 + NEAR Intents Quote", web: "/rails", bot: "/bridge 25 · /cctp" },
+  { feature: "Overview & Live Testnet Status", web: "/", bot: "/start" },
+  { feature: "Testnet Wallet & Free XLM Top-Up", web: "Header Wallet", bot: "/wallet · /fund" },
+  { feature: "FX Guard USD/NGN Converter", web: "/rails", bot: "/oracles · /quote 50000" },
+  { feature: "Orbit Links & Shareable Checkout", web: "/links · /pay/1001", bot: "/links · /link 1001" },
+  { feature: "Live Auto-Split Payment Test", web: "/links · /pay/[id]", bot: "/split 25 · /pay 1001 15" },
+  { feature: "Orbit Vault Active Budget Check", web: "/vault", bot: "/vault" },
+  { feature: "Post-Quantum Backup Emergency Freeze", web: "/vault", bot: "/pqfreeze" },
+  { feature: "Testnet SEP-24 Interactive Cash Ramp", web: "/rails", bot: "/sep24 · /deposit SRT" },
+  { feature: "Cross-Chain Quote Preview (Adapter)", web: "/rails", bot: "/bridge 25" },
 ];
 
 export default function TelegramBotPage() {
@@ -84,7 +84,7 @@ export default function TelegramBotPage() {
           {
             id: `${Date.now()}-e`,
             role: "bot",
-            text: `⚠️ ${data?.error || "Bot command failed"}`,
+            text: `Error: ${data?.error || "Bot command failed"}`,
           },
         ]);
       }
@@ -99,7 +99,6 @@ export default function TelegramBotPage() {
       .then(setBotStatus)
       .catch(() => {});
 
-    // Boot simulator with live /start response from the real webhook engine
     sendCommand("/start");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -117,77 +116,82 @@ export default function TelegramBotPage() {
     });
     const d = await res.json();
     if (res.ok && d.ok) {
-      setSetupMsg(`Webhook, 12 commands, and Mini App button registered at ${d.webhookUrl}`);
+      setSetupMsg(
+        `Webhook, 12 commands, and Mini App button registered at ${d.webhookUrl}`
+      );
     } else {
       setSetupMsg(d.error || JSON.stringify(d));
     }
   };
 
+  const botUsername = botStatus?.botInfo?.username;
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight flex items-center gap-2">
-            <Send className="w-7 h-7 text-sky-400" />
-            Telegram Bot + Mini App (100% Web Parity)
+    <div className="space-y-8">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="space-y-1.5">
+          <div className="mono-label text-[#34D399]">
+            Web App + Telegram Bot &amp; Mini App · Full Parity
+          </div>
+          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[#F3F7F5]">
+            Everything on Web works inside Telegram.
           </h1>
-          <p className="text-xs sm:text-sm text-zinc-400 mt-1">
-            Every feature in ngPAY Orbit runs identically on Web, inside the{" "}
-            <strong>Telegram Mini App</strong>, and directly in Telegram chat via{" "}
-            <code>/api/telegram/webhook</code> backed by the same{" "}
-            <code>orbit-service.ts</code> engine.
+          <p className="text-sm sm:text-base text-[#9FB3AA] max-w-2xl">
+            Create Orbit Links, check guarded Naira FX rates, freeze Orbit
+            Vaults, or open the full Mini App right inside your Telegram chat.
           </p>
         </div>
+
         <div className="flex items-center gap-2">
-          <span
-            className={`px-3 py-1.5 rounded-xl text-xs font-mono border ${
-              botStatus?.configured
-                ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-300"
-                : "bg-sky-500/15 border-sky-400/35 text-sky-200"
-            }`}
-          >
-            {botStatus?.configured
-              ? `Live Bot: @${botStatus.botInfo?.username || "configured"}`
-              : "Live Webhook Simulator Ready"}
-          </span>
+          {botUsername ? (
+            <button
+              type="button"
+              onClick={() => openExternalUrl(`https://t.me/${botUsername}`)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#34D399] text-[#050908] font-bold text-xs cursor-pointer transition"
+            >
+              <Send className="w-3.5 h-3.5" />
+              Open @{botUsername} in Telegram
+              <ExternalLink className="w-3.5 h-3.5" />
+            </button>
+          ) : (
+            <span className="px-3 py-1.5 rounded-xl bg-[#0B1210] border border-white/[0.1] font-mono text-[11px] text-[#34D399]">
+              LIVE BOT SIMULATOR READY
+            </span>
+          )}
         </div>
       </div>
 
       {isTelegram && (
-        <div className="rounded-2xl bg-sky-500/15 border border-sky-400/35 px-4 py-3 text-xs text-sky-200 flex items-center gap-2">
-          <Smartphone className="w-4 h-4 text-sky-400 shrink-0" />
+        <div className="rounded-2xl bg-[#10B981]/10 border border-[#10B981]/35 px-4 py-3 text-xs text-[#34D399] flex items-center gap-2">
+          <Smartphone className="w-4 h-4 shrink-0" />
           <span>
-            Running natively inside <strong>Telegram Mini App</strong>
+            Running inside <strong>Telegram Mini App</strong>
             {tgUser?.first_name ? ` as ${tgUser.first_name}` : ""} — native
-            BackButton, HapticFeedback, and Testnet Signer active!
+            BackButton and HapticFeedback are active.
           </span>
         </div>
       )}
 
       <div className="grid lg:grid-cols-12 gap-6">
-        {/* Left: Live Interactive Telegram Bot Simulator (hits real POST /api/telegram/webhook!) */}
-        <div className="lg:col-span-7 glass-panel rounded-2xl overflow-hidden flex flex-col h-[620px]">
-          <div className="px-5 py-3.5 bg-sky-950/50 border-b border-white/10 flex items-center justify-between">
+        {/* Left: Live Bot Chat Console */}
+        <div className="lg:col-span-7 glass-panel rounded-2xl overflow-hidden flex flex-col h-[600px]">
+          <div className="px-5 py-3.5 bg-[#0B1210] border-b border-white/[0.08] flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-full bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-sky-300 font-bold text-xs">
-                ngP
-              </div>
+              <BrandMark className="w-8 h-8 shrink-0" />
               <div>
-                <div className="font-bold text-sm text-white">
-                  ngPAY Orbit Bot
+                <div className="font-bold text-sm text-[#F3F7F5]">
+                  ngPAY Orbit Bot{botUsername ? ` (@${botUsername})` : ""}
                 </div>
-                <div className="text-[10px] text-emerald-300 font-mono">
-                  Connected live to POST /api/telegram/webhook → Stellar Testnet
+                <div className="font-mono text-[10px] text-[#34D399] flex items-center gap-1.5">
+                  <Radio className="w-2.5 h-2.5" />
+                  CONNECTED LIVE TO STELLAR TESTNET
                 </div>
               </div>
             </div>
-            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
-              LIVE RPC
-            </span>
+            <span className="mono-label text-[#9FB3AA]">PARITY ENGINE</span>
           </div>
 
-          {/* Chat messages */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#070d0c]">
+          <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#050908]">
             {messages.map((m) => (
               <div
                 key={m.id}
@@ -198,8 +202,8 @@ export default function TelegramBotPage() {
                 <div
                   className={`max-w-[90%] rounded-2xl px-4 py-3 text-xs whitespace-pre-wrap leading-relaxed ${
                     m.role === "user"
-                      ? "bg-emerald-500 text-black font-semibold"
-                      : "bg-white/[0.06] border border-white/10 text-zinc-100"
+                      ? "bg-[#10B981] text-[#050908] font-bold"
+                      : "bg-[#0B1210] border border-white/[0.08] text-[#F3F7F5]"
                   }`}
                 >
                   {m.text}
@@ -216,7 +220,7 @@ export default function TelegramBotPage() {
                                 key={bIdx}
                                 disabled={busy}
                                 onClick={() => sendCommand(btn.callback_data!)}
-                                className="flex-1 py-2 px-2.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-sky-200 text-[11px] font-semibold cursor-pointer transition"
+                                className="flex-1 py-2 px-2.5 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.12] text-[#F3F7F5] text-[11px] font-semibold cursor-pointer transition"
                               >
                                 {btn.text}
                               </button>
@@ -234,7 +238,7 @@ export default function TelegramBotPage() {
                               <Link
                                 key={bIdx}
                                 href={rel}
-                                className="flex-1 py-2 px-2.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-200 text-[11px] font-bold text-center"
+                                className="flex-1 py-2 px-2.5 rounded-xl bg-[#10B981] hover:bg-[#34D399] text-[#050908] text-[11px] font-bold text-center"
                               >
                                 {btn.text}
                               </Link>
@@ -245,7 +249,7 @@ export default function TelegramBotPage() {
                               key={bIdx}
                               type="button"
                               onClick={() => openExternalUrl(targetUrl)}
-                              className="flex-1 py-2 px-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-zinc-200 text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                              className="flex-1 py-2 px-2.5 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.1] text-[#38BDF8] text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
                             >
                               {btn.text}
                               <ExternalLink className="w-3 h-3" />
@@ -259,15 +263,14 @@ export default function TelegramBotPage() {
               </div>
             ))}
             {busy && (
-              <div className="text-xs font-mono text-sky-300 animate-pulse">
-                Executing live on Stellar Protocol 30 Testnet...
+              <div className="text-xs font-mono text-[#34D399]">
+                Talking to Stellar Testnet...
               </div>
             )}
             <div ref={bottomRef} />
           </div>
 
-          {/* Quick command chips + input */}
-          <div className="p-3 border-t border-white/10 bg-black/50 space-y-2">
+          <div className="p-3 border-t border-white/[0.08] bg-[#0B1210] space-y-2">
             <div className="flex flex-wrap gap-1.5">
               {["/start", "/oracles", "/links", "/vault", "/sep24", "/bridge 25"].map(
                 (c) => (
@@ -275,7 +278,7 @@ export default function TelegramBotPage() {
                     key={c}
                     disabled={busy}
                     onClick={() => sendCommand(c)}
-                    className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-mono text-zinc-300 cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-[#050908] hover:bg-white/[0.06] border border-white/[0.08] text-[11px] font-mono text-[#9FB3AA] hover:text-[#F3F7F5] cursor-pointer"
                   >
                     {c}
                   </button>
@@ -292,13 +295,13 @@ export default function TelegramBotPage() {
               <input
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Type any command: /quote 100000, /pay 1001 15, /pqfreeze..."
-                className="flex-1 px-3.5 py-2.5 rounded-xl bg-black/60 border border-white/10 text-xs font-mono outline-none focus:border-sky-400"
+                placeholder="Try /quote 100000, /pay 1001 15, or /pqfreeze..."
+                className="flex-1 px-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.1] text-xs font-mono text-[#F3F7F5] outline-none focus:border-[#10B981]"
               />
               <button
                 disabled={busy}
                 type="submit"
-                className="px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-black font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#34D399] disabled:opacity-45 text-[#050908] font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5" />
                 Send
@@ -307,17 +310,17 @@ export default function TelegramBotPage() {
           </div>
         </div>
 
-        {/* Right: 100% Feature Parity Matrix + One-Click BotFather Setup */}
+        {/* Right: Parity Matrix + Bot Connection Status */}
         <div className="lg:col-span-5 space-y-5">
-          <div className="glass-panel rounded-2xl p-6 space-y-3.5">
-            <h2 className="font-bold text-base flex items-center gap-2">
-              <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-              Web App ↔ Telegram 100% Parity Matrix
+          <div className="glass-panel rounded-2xl p-6 space-y-4">
+            <h2 className="font-bold text-base text-[#F3F7F5] flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-[#10B981]" />
+              Web App ↔ Telegram Feature Parity
             </h2>
-            <p className="text-xs text-zinc-400">
-              Zero duplicated logic: both surfaces call{" "}
-              <code>src/lib/orbit-service.ts</code>, and the full Next.js UI
-              also runs natively inside Telegram as a Mini App.
+            <p className="text-xs text-[#9FB3AA]">
+              Every action in the Web App and Telegram Bot uses the exact same
+              Stellar Testnet engine so balances, links, and freeze states never
+              drift.
             </p>
             <div className="divide-y divide-white/[0.06] text-xs">
               {PARITY_MATRIX.map((row) => (
@@ -325,8 +328,10 @@ export default function TelegramBotPage() {
                   key={row.feature}
                   className="py-2 flex items-center justify-between gap-2"
                 >
-                  <span className="text-zinc-200 font-medium">{row.feature}</span>
-                  <span className="font-mono text-[10px] text-sky-300 shrink-0">
+                  <span className="text-[#F3F7F5] font-medium">
+                    {row.feature}
+                  </span>
+                  <span className="font-mono text-[10px] text-[#34D399] shrink-0">
                     {row.bot}
                   </span>
                 </div>
@@ -335,39 +340,25 @@ export default function TelegramBotPage() {
           </div>
 
           <div className="glass-panel rounded-2xl p-6 space-y-3">
-            <h3 className="font-bold text-sm flex items-center gap-2">
-              <Terminal className="w-4 h-4 text-amber-400" />
-              Connect Your Live @BotFather Bot
-            </h3>
-            <ol className="text-xs text-zinc-400 space-y-1.5 list-decimal list-inside">
-              <li>
-                Create a bot via <strong>@BotFather</strong> and copy the bot
-                token.
-              </li>
-              <li>
-                Set <code>TELEGRAM_BOT_TOKEN</code> and{" "}
-                <code>NEXT_PUBLIC_APP_URL</code> (your HTTPS Railway domain) in
-                environment variables.
-              </li>
-              <li>
-                Click below to auto-register <code>/api/telegram/webhook</code>,
-                all 12 slash commands, and the native{" "}
-                <strong>Open ngPAY Orbit</strong> Mini App button.
-              </li>
-            </ol>
-
+            <div className="mono-label text-[#F59E0B]">
+              Telegram Bot Provisioning
+            </div>
+            <p className="text-xs text-[#9FB3AA] leading-relaxed">
+              {botStatus?.configured
+                ? `Connected to @${botUsername || "your bot"}. Click below to sync the webhook, all 12 commands, and the native Mini App button to this domain.`
+                : "Set TELEGRAM_BOT_TOKEN as a Cloudflare Worker secret, then click below to bind the webhook and Mini App button."}
+            </p>
             <button
               type="button"
               onClick={handleRegisterWebhook}
-              className="w-full py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+              className="w-full py-2.5 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-[#10B981]/40 text-[#34D399] font-bold text-xs cursor-pointer"
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              Register Live Webhook + Commands + Mini App Button
+              Sync Webhook, Commands &amp; Mini App Button
             </button>
 
             {setupMsg && (
-              <div className="rounded-xl bg-black/40 border border-white/10 p-3 text-[11px] font-mono text-zinc-300 flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div className="rounded-xl bg-[#050908] border border-white/[0.08] p-3 text-[11px] font-mono text-[#9FB3AA] flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
                 <span className="break-all">{setupMsg}</span>
               </div>
             )}
