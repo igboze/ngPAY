@@ -7,25 +7,22 @@ import {
   ExternalLink,
   CheckCircle2,
   AlertCircle,
-  Sparkles,
-  Activity,
   Search,
   KeyRound,
   Snowflake,
   Wallet,
+  Play,
 } from "lucide-react";
 import { fromStroops, shortenStellar } from "@/lib/format";
-import { stellarExpertContractUrl, stellarExpertTxUrl } from "@/lib/stellar-config";
+import { stellarExpertTxUrl } from "@/lib/stellar-config";
 import { useStellarWallet } from "@/components/WalletProvider";
 import { useTelegram } from "@/components/TelegramProvider";
 
 interface AllowancePolicy {
   sponsor: string;
   beneficiary: string;
-  token: string;
   period_secs: string | number;
   max_per_period: string;
-  window_start: string | number;
   window_spent: string;
   total_spent: string;
   balance: string;
@@ -44,8 +41,6 @@ interface VaultDemoResult {
     context: string;
     publicKeyBytes: number;
     signatureBytes: number;
-    message: string;
-    publicKeyPreview: string;
   };
   txs: {
     createAllowance: { hash: string; explorerUrl: string };
@@ -67,7 +62,6 @@ export default function VaultPage() {
     useStellarWallet();
   const { haptic } = useTelegram();
 
-  const [vaultId, setVaultId] = useState("");
   const [events, setEvents] = useState<
     Array<{
       id: string;
@@ -78,22 +72,19 @@ export default function VaultPage() {
     }>
   >([]);
 
-  // Live on-chain policy inspector
   const [lookupSponsor, setLookupSponsor] = useState(DEFAULT_SPONSOR);
   const [lookupBeneficiary, setLookupBeneficiary] =
     useState(DEFAULT_BENEFICIARY);
   const [policy, setPolicy] = useState<AllowancePolicy | null>(null);
   const [hasPqGuardian, setHasPqGuardian] = useState(false);
 
-  // Connected-wallet interactive vault creation & management
-  const [modeTab, setModeTab] = useState<"manage" | "demo">("manage");
+  const [modeTab, setModeTab] = useState<"manage" | "simulate">("manage");
   const [beneficiaryInput, setBeneficiaryInput] = useState(DEFAULT_BENEFICIARY);
   const [merchantInput, setMerchantInput] = useState(DEFAULT_MERCHANT);
   const [weeklyCapXlm, setWeeklyCapXlm] = useState(50);
   const [fundXlm, setFundXlm] = useState(100);
   const [spendXlm, setSpendXlm] = useState(20);
 
-  // Real client/server FIPS 204 ML-DSA-65 Guardian Keypair state
   const [pqKeys, setPqKeys] = useState<{
     publicKeyHex: string;
     secretKeyHex: string;
@@ -116,7 +107,6 @@ export default function VaultPage() {
       if (beneficiary.startsWith("G")) qs.set("beneficiary", beneficiary);
       const res = await fetch(`/api/vault?${qs.toString()}`);
       const data = await res.json();
-      if (data?.vaultContractId) setVaultId(data.vaultContractId);
       if (data?.events) setEvents(data.events);
       setPolicy(data?.policy || null);
       setHasPqGuardian(Boolean(data?.hasPqGuardian));
@@ -143,7 +133,7 @@ export default function VaultPage() {
         merchantAllowlist: merchantInput.trim() ? [merchantInput.trim()] : [],
       });
       setTxNotice({
-        label: "Delegated Allowance Vault Created On-Chain",
+        label: "Family / team budget funded on Stellar Testnet.",
         hash: res.hash,
         explorerUrl: res.explorerUrl,
       });
@@ -154,7 +144,7 @@ export default function VaultPage() {
       }
       haptic("success");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Create allowance failed");
+      setError(err instanceof Error ? err.message : "Could not fund budget");
       haptic("error");
     } finally {
       setBusy(false);
@@ -173,21 +163,21 @@ export default function VaultPage() {
         frozen,
       });
       setTxNotice({
-        label: frozen ? "Vault Frozen (1-Tap)" : "Vault Unfrozen",
+        label: frozen ? "Vault frozen immediately." : "Vault reactivated.",
         hash: res.hash,
         explorerUrl: res.explorerUrl,
       });
       await loadVault();
       haptic("success");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Freeze toggle failed");
+      setError(err instanceof Error ? err.message : "Could not update vault status");
       haptic("error");
     } finally {
       setBusy(false);
     }
   };
 
-  const handleGenerateAndRegisterPq = async () => {
+  const handleBindGuardian = async () => {
     setError(null);
     setTxNotice(null);
     setBusy(true);
@@ -198,7 +188,7 @@ export default function VaultPage() {
         body: JSON.stringify({ action: "generate_pq_keys" }),
       });
       const keys = await keyRes.json();
-      if (!keyRes.ok) throw new Error(keys.error || "Keygen failed");
+      if (!keyRes.ok) throw new Error(keys.error || "Key generation failed");
       setPqKeys(keys);
 
       const tx = await executeContractCall({
@@ -206,7 +196,7 @@ export default function VaultPage() {
         mlDsa65PubkeyHex: keys.publicKeyHex,
       });
       setTxNotice({
-        label: "Real 1,952-Byte FIPS 204 ML-DSA-65 Guardian Registered!",
+        label: "Quantum-safe backup guardian key (ML-DSA-65) bound on Stellar Testnet.",
         hash: tx.hash,
         explorerUrl: tx.explorerUrl,
       });
@@ -216,14 +206,14 @@ export default function VaultPage() {
       }
       haptic("success");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "PQ guardian registration failed");
+      setError(err instanceof Error ? err.message : "Guardian setup failed");
       haptic("error");
     } finally {
       setBusy(false);
     }
   };
 
-  const handleExecuteRealPqFreeze = async () => {
+  const handleEmergencyFreeze = async () => {
     if (!pqKeys || !publicKey) return;
     setError(null);
     setTxNotice(null);
@@ -238,11 +228,11 @@ export default function VaultPage() {
           secretKeyHex: pqKeys.secretKeyHex,
           sponsor: publicKey,
           beneficiary: targetBen,
-          reason: "user-triggered-pq-freeze",
+          reason: "emergency-lock",
         }),
       });
       const signed = await signRes.json();
-      if (!signRes.ok) throw new Error(signed.error || "ML-DSA-65 sign failed");
+      if (!signRes.ok) throw new Error(signed.error || "Guardian signature failed");
 
       const tx = await executeContractCall({
         operation: "vault_pq_emergency_freeze",
@@ -252,21 +242,21 @@ export default function VaultPage() {
         signatureHex: signed.signatureHex,
       });
       setTxNotice({
-        label: "CAP-87 ML-DSA-65 Post-Quantum Emergency Freeze Confirmed On-Chain!",
+        label: "Emergency freeze verified via post-quantum guardian (ML-DSA-65).",
         hash: tx.hash,
         explorerUrl: tx.explorerUrl,
       });
       await loadVault(publicKey, targetBen);
       haptic("success");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "PQ emergency freeze failed");
+      setError(err instanceof Error ? err.message : "Emergency freeze failed");
       haptic("error");
     } finally {
       setBusy(false);
     }
   };
 
-  const runDemo = async (e: React.FormEvent) => {
+  const runSimulation = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setDemoResult(null);
@@ -284,7 +274,7 @@ export default function VaultPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data?.error || "Vault demo failed.");
+        setError(data?.error || "Testnet vault test failed.");
         haptic("error");
         return;
       }
@@ -303,151 +293,142 @@ export default function VaultPage() {
   const usedPct = maxCap > 0 ? Math.min(100, (winSpent / maxCap) * 100) : 0;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight flex items-center gap-2">
-            <ShieldCheck className="w-7 h-7 text-emerald-400" />
-            Delegated Policy Vault + Real CAP-87 ML-DSA-65 Guardian
-          </h1>
-          <p className="text-xs sm:text-sm text-zinc-400 mt-1">
-            Rolling-window family/team/agent allowances with merchant allowlists
-            and genuine <strong>NIST FIPS 204 ML-DSA-65</strong> post-quantum
-            emergency locks verified natively on Stellar Protocol 30.
-          </p>
+    <div className="space-y-8">
+      <div className="space-y-1.5">
+        <div className="mono-label text-[#34D399]">
+          Orbit Vault · Live on Stellar Testnet
         </div>
-        {vaultId && (
-          <a
-            href={stellarExpertContractUrl(vaultId)}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/[0.05] border border-white/10 text-xs font-mono text-emerald-300"
-          >
-            {shortenStellar(vaultId, 6)} <ExternalLink className="w-3.5 h-3.5" />
-          </a>
-        )}
+        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[#F3F7F5]">
+          Send money with a spending limit — and an emergency freeze.
+        </h1>
+        <p className="text-sm sm:text-base text-[#9FB3AA] max-w-2xl">
+          Fund a family member, remote teammate, or agent with a rolling weekly
+          budget and approved merchants. Pause spending in one tap — or trigger
+          an emergency lock with a post-quantum backup guardian (ML-DSA-65).
+        </p>
       </div>
 
       {error && (
-        <div className="rounded-xl bg-red-500/10 border border-red-500/30 px-4 py-3 text-xs text-red-200 flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0 text-red-400" />
+        <div className="rounded-xl bg-[#F87171]/10 border border-[#F87171]/35 px-4 py-3 text-xs text-[#F87171] flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {txNotice && (
-        <div className="rounded-xl bg-emerald-500/10 border border-emerald-400/35 px-4 py-3 text-xs text-emerald-200 flex flex-wrap items-center justify-between gap-2">
+        <div className="rounded-xl bg-[#10B981]/10 border border-[#10B981]/35 px-4 py-3 text-xs text-[#34D399] flex flex-wrap items-center justify-between gap-2">
           <span className="flex items-center gap-2 font-bold">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+            <CheckCircle2 className="w-4 h-4" />
             {txNotice.label}
           </span>
           <a
             href={txNotice.explorerUrl}
             target="_blank"
             rel="noreferrer"
-            className="text-sky-400 hover:underline font-mono inline-flex items-center gap-1"
+            className="text-[#38BDF8] hover:underline font-mono inline-flex items-center gap-1"
           >
-            {shortenStellar(txNotice.hash, 6)} <ExternalLink className="w-3 h-3" />
+            Check ledger ({shortenStellar(txNotice.hash, 5)})
+            <ExternalLink className="w-3 h-3" />
           </a>
         </div>
       )}
 
       <div className="grid lg:grid-cols-12 gap-6">
-        {/* Left: Manage With Wallet vs 1-Click 4-Tx Real ML-DSA-65 Demo */}
-        <div className="lg:col-span-7 glass-panel rounded-2xl p-6 space-y-5">
-          <div className="flex items-center gap-2 bg-black/40 p-1 rounded-xl border border-white/10">
+        {/* Left: Create Budget / Guardian Controls */}
+        <div className="lg:col-span-7 glass-panel rounded-2xl p-6 space-y-6">
+          <div className="flex items-center gap-1.5 bg-[#050908] p-1 rounded-xl border border-white/[0.08]">
             <button
               type="button"
               onClick={() => setModeTab("manage")}
-              className={`flex-1 py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+              className={`flex-1 py-2.5 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
                 modeTab === "manage"
-                  ? "bg-emerald-500 text-black"
-                  : "text-zinc-300 hover:text-white"
+                  ? "bg-[#10B981] text-[#050908]"
+                  : "text-[#9FB3AA] hover:text-[#F3F7F5]"
               }`}
             >
               <Wallet className="w-3.5 h-3.5" />
-              Manage With My Wallet
+              Set Up With My Wallet
             </button>
             <button
               type="button"
-              onClick={() => setModeTab("demo")}
-              className={`flex-1 py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
-                modeTab === "demo"
-                  ? "bg-amber-400 text-black"
-                  : "text-zinc-300 hover:text-white"
+              onClick={() => setModeTab("simulate")}
+              className={`flex-1 py-2.5 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                modeTab === "simulate"
+                  ? "bg-[#F59E0B] text-[#050908]"
+                  : "text-[#9FB3AA] hover:text-[#F3F7F5]"
               }`}
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              1-Click 4-Tx Real ML-DSA-65 Demo
+              <Play className="w-3.5 h-3.5" />
+              Run Full Testnet Walkthrough
             </button>
           </div>
 
           {modeTab === "manage" ? (
-            <div className="space-y-5">
+            <div className="space-y-6">
               {!canSign && (
-                <div className="rounded-xl bg-amber-500/10 border border-amber-400/30 p-3 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
-                  <span>
-                    Connect Freighter/xBull or create a 1-Click Testnet Signer
-                    to deploy &amp; control your own Policy Vault.
+                <div className="rounded-xl bg-[#0B1210] border border-[#F59E0B]/30 p-3.5 text-xs flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-[#9FB3AA]">
+                    Connect your Stellar wallet or start a free Testnet wallet
+                    to create and freeze your own Orbit Vault.
                   </span>
                   <button
                     type="button"
                     onClick={createDemoWallet}
-                    className="px-3 py-1.5 rounded-lg bg-amber-400 text-black font-bold text-xs cursor-pointer"
+                    className="px-3.5 py-2 rounded-lg bg-[#10B981] text-[#050908] font-bold text-xs cursor-pointer shrink-0"
                   >
-                    Create Testnet Signer
+                    Start Free Testnet Wallet
                   </button>
                 </div>
               )}
 
-              <form onSubmit={handleCreateAllowance} className="space-y-3.5">
-                <div className="grid sm:grid-cols-2 gap-3">
+              <form onSubmit={handleCreateAllowance} className="space-y-4">
+                <div className="grid sm:grid-cols-2 gap-3.5">
                   <div>
-                    <label className="block text-xs text-zinc-400 mb-1">
-                      Beneficiary (Family / Teammate / Agent `G...`)
+                    <label className="block text-xs text-[#9FB3AA] mb-1.5">
+                      Recipient Wallet (Family / Staff · G...)
                     </label>
                     <input
                       value={beneficiaryInput}
                       onChange={(e) => setBeneficiaryInput(e.target.value)}
                       required
-                      className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/10 font-mono text-xs"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.1] font-mono text-xs text-[#F3F7F5] outline-none focus:border-[#10B981]"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-zinc-400 mb-1">
-                      Allowlisted Merchant (`G...`)
+                    <label className="block text-xs text-[#9FB3AA] mb-1.5">
+                      Approved Merchant Wallet (optional · G...)
                     </label>
                     <input
                       value={merchantInput}
                       onChange={(e) => setMerchantInput(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/10 font-mono text-xs"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.1] font-mono text-xs text-[#F3F7F5] outline-none focus:border-[#10B981]"
                     />
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 gap-3.5">
                   <div>
-                    <label className="block text-xs text-zinc-400 mb-1">
-                      Initial Deposit (XLM)
+                    <label className="block text-xs text-[#9FB3AA] mb-1.5">
+                      Total Vault Deposit (XLM · Testnet)
                     </label>
                     <input
                       type="number"
                       min={1}
                       value={fundXlm}
                       onChange={(e) => setFundXlm(Number(e.target.value))}
-                      className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/10 font-mono text-sm"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.1] font-mono text-sm text-[#F3F7F5]"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-zinc-400 mb-1">
-                      7-Day Rolling Cap (XLM)
+                    <label className="block text-xs text-[#9FB3AA] mb-1.5">
+                      Weekly Spending Cap (XLM)
                     </label>
                     <input
                       type="number"
                       min={1}
                       value={weeklyCapXlm}
                       onChange={(e) => setWeeklyCapXlm(Number(e.target.value))}
-                      className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/10 font-mono text-sm"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.1] font-mono text-sm text-[#F3F7F5]"
                     />
                   </div>
                 </div>
@@ -455,69 +436,67 @@ export default function VaultPage() {
                 <button
                   disabled={busy || !canSign}
                   type="submit"
-                  className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-black font-extrabold text-sm cursor-pointer"
+                  className="w-full py-3 rounded-xl bg-[#10B981] hover:bg-[#34D399] disabled:opacity-45 text-[#050908] font-extrabold text-sm cursor-pointer transition"
                 >
-                  {busy
-                    ? "Signing create_allowance..."
-                    : "Sign & Fund Delegated Allowance Vault"}
+                  {busy ? "Funding Orbit Vault..." : "Fund Budget Vault"}
                 </button>
               </form>
 
-              {/* Real FIPS 204 ML-DSA-65 Guardian Controls */}
-              <div className="rounded-2xl bg-black/35 border border-amber-400/25 p-4 space-y-3">
+              {/* Quantum-Safe Backup Guardian (Plain English first) */}
+              <div className="rounded-2xl bg-[#050908] border border-white/[0.08] p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="font-bold text-xs text-amber-300 flex items-center gap-1.5">
-                    <KeyRound className="w-4 h-4" />
-                    CAP-87 Post-Quantum ML-DSA-65 Guardian Controls
+                  <div className="font-bold text-sm text-[#F3F7F5] flex items-center gap-2">
+                    <KeyRound className="w-4 h-4 text-[#F59E0B]" />
+                    Emergency Backup Guardian
                   </div>
-                  <span className="text-[10px] font-mono text-zinc-400">
-                    1,952B pk · 3,309B sig
+                  <span className="font-mono text-[10px] text-[#9FB3AA] uppercase tracking-wider">
+                    ML-DSA-65 (CAP-87)
                   </span>
                 </div>
+                <p className="text-xs text-[#9FB3AA] leading-relaxed">
+                  Bind a post-quantum backup key so you can lock your vault
+                  instantly even if your everyday wallet key is lost or
+                  compromised.
+                </p>
                 <div className="grid sm:grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     disabled={busy || !canSign}
-                    onClick={handleGenerateAndRegisterPq}
-                    className="py-2.5 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-black font-bold text-xs cursor-pointer"
+                    onClick={handleBindGuardian}
+                    className="py-2.5 px-3 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-[#F59E0B]/40 disabled:opacity-45 text-[#F59E0B] font-bold text-xs cursor-pointer"
                   >
-                    1. Generate &amp; Bind ML-DSA-65 Key
+                    1. Activate Backup Guardian
                   </button>
                   <button
                     type="button"
                     disabled={busy || !canSign || !pqKeys}
-                    onClick={handleExecuteRealPqFreeze}
-                    className="py-2.5 px-3 rounded-xl bg-red-500/20 hover:bg-red-500/30 border border-red-400/40 disabled:opacity-40 text-red-200 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                    onClick={handleEmergencyFreeze}
+                    className="py-2.5 px-3 rounded-xl bg-[#F87171]/15 hover:bg-[#F87171]/25 border border-[#F87171]/40 disabled:opacity-40 text-[#F87171] font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <Snowflake className="w-3.5 h-3.5" />
-                    2. Trigger Real ML-DSA-65 Freeze
+                    2. Trigger Emergency Lock
                   </button>
                 </div>
                 {pqKeys && (
-                  <div className="text-[10px] font-mono text-emerald-300 break-all bg-black/40 p-2 rounded-lg">
-                    Active FIPS 204 Pubkey ({pqKeys.publicKeyBytes}B):{" "}
-                    {pqKeys.publicKeyHex.slice(0, 48)}...
+                  <div className="font-mono text-[11px] text-[#34D399]">
+                    Backup guardian ready ({pqKeys.publicKeyBytes} bytes verified).
                   </div>
                 )}
               </div>
             </div>
           ) : (
-            <form onSubmit={runDemo} className="space-y-4">
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Executes <strong>4 REAL Stellar Testnet transactions</strong>:{" "}
-                (1) <code>create_allowance</code>, (2) beneficiary{" "}
-                <code>spend_allowance</code>, (3) <code>set_pq_guardian</code>{" "}
-                with a <strong>real 1,952-byte FIPS 204 ML-DSA-65 key</strong>,
-                and (4) <strong><code>pq_emergency_freeze</code></strong>{" "}
-                verified on-chain by Stellar Protocol 30&apos;s native{" "}
-                <code>ml_dsa_65_verify</code> host function (submitted without
-                sponsor Ed25519 signature!).
+            <form onSubmit={runSimulation} className="space-y-4">
+              <p className="text-xs sm:text-sm text-[#9FB3AA] leading-relaxed">
+                Watch the entire Orbit Vault flow settle live on Stellar Testnet
+                with zero setup: fund a weekly budget, make an approved merchant
+                purchase, bind a quantum-safe backup guardian, and lock the
+                vault using that guardian signature.
               </p>
 
               <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs text-zinc-400 mb-1">
-                    Fund (XLM)
+                  <label className="block text-xs text-[#9FB3AA] mb-1">
+                    Deposit (XLM)
                   </label>
                   <input
                     type="number"
@@ -525,11 +504,11 @@ export default function VaultPage() {
                     max={1000}
                     value={fundXlm}
                     onChange={(e) => setFundXlm(Number(e.target.value))}
-                    className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/10 font-mono text-sm"
+                    className="w-full px-3 py-2 rounded-xl bg-[#050908] border border-white/[0.1] font-mono text-sm text-[#F3F7F5]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-zinc-400 mb-1">
+                  <label className="block text-xs text-[#9FB3AA] mb-1">
                     Weekly Cap
                   </label>
                   <input
@@ -538,12 +517,12 @@ export default function VaultPage() {
                     max={500}
                     value={weeklyCapXlm}
                     onChange={(e) => setWeeklyCapXlm(Number(e.target.value))}
-                    className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/10 font-mono text-sm"
+                    className="w-full px-3 py-2 rounded-xl bg-[#050908] border border-white/[0.1] font-mono text-sm text-[#F3F7F5]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-zinc-400 mb-1">
-                    Spend (XLM)
+                  <label className="block text-xs text-[#9FB3AA] mb-1">
+                    Purchase (XLM)
                   </label>
                   <input
                     type="number"
@@ -551,7 +530,7 @@ export default function VaultPage() {
                     max={500}
                     value={spendXlm}
                     onChange={(e) => setSpendXlm(Number(e.target.value))}
-                    className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/10 font-mono text-sm"
+                    className="w-full px-3 py-2 rounded-xl bg-[#050908] border border-white/[0.1] font-mono text-sm text-[#F3F7F5]"
                   />
                 </div>
               </div>
@@ -559,49 +538,38 @@ export default function VaultPage() {
               <button
                 disabled={busy}
                 type="submit"
-                className="w-full py-3 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-black font-extrabold text-sm cursor-pointer"
+                className="w-full py-3.5 rounded-xl bg-[#F59E0B] hover:bg-[#F59E0B]/90 disabled:opacity-45 text-[#050908] font-extrabold text-sm cursor-pointer"
               >
                 {busy
-                  ? "Running 4 Live Testnet Txs incl. Real ML-DSA-65 Verify (~25s)..."
-                  : "Execute Live Delegated Vault + REAL CAP-87 ML-DSA-65 Freeze"}
+                  ? "Running 4 Live Testnet Steps (~25s)..."
+                  : "Run Live Budget + Guardian Freeze Walkthrough"}
               </button>
 
               {demoResult && (
-                <div className="rounded-2xl bg-emerald-500/10 border border-emerald-400/35 p-4 space-y-3 text-xs">
-                  <div className="flex items-center gap-2 font-bold text-emerald-300">
+                <div className="rounded-2xl bg-[#10B981]/10 border border-[#10B981]/35 p-4 space-y-3 text-xs">
+                  <div className="flex items-center gap-2 font-bold text-[#34D399]">
                     <CheckCircle2 className="w-4 h-4" />
-                    All 4 Txs Confirmed — Including Genuine FIPS 204 ML-DSA-65 Freeze!
+                    All 4 steps settled on Stellar Testnet.
                   </div>
-                  <div className="bg-black/40 rounded-lg p-2.5 font-mono text-[11px] text-amber-200 space-y-0.5">
-                    <div>
-                      Algorithm: {demoResult.pqProof.algorithm} (ctx:{" "}
-                      {demoResult.pqProof.context})
-                    </div>
-                    <div>
-                      Key: {demoResult.pqProof.publicKeyBytes}B · Sig:{" "}
-                      {demoResult.pqProof.signatureBytes}B · Pub:{" "}
-                      {demoResult.pqProof.publicKeyPreview}
-                    </div>
-                  </div>
-                  <div className="space-y-1.5 font-mono">
+                  <div className="space-y-1.5 font-mono text-[11px]">
                     {[
-                      { label: "1. create_allowance", tx: demoResult.txs.createAllowance },
-                      { label: "2. spend_allowance (beneficiary)", tx: demoResult.txs.spendAllowance },
-                      { label: "3. set_pq_guardian (1,952B FIPS 204)", tx: demoResult.txs.setPqGuardian },
-                      { label: "4. pq_emergency_freeze (3,309B ML-DSA-65!)", tx: demoResult.txs.pqEmergencyFreeze },
+                      { label: "1. Funded weekly budget", tx: demoResult.txs.createAllowance },
+                      { label: "2. Recipient paid approved merchant", tx: demoResult.txs.spendAllowance },
+                      { label: "3. Bound ML-DSA-65 backup guardian", tx: demoResult.txs.setPqGuardian },
+                      { label: "4. Locked vault via guardian signature", tx: demoResult.txs.pqEmergencyFreeze },
                     ].map((row) => (
                       <div
                         key={row.label}
-                        className="flex items-center justify-between bg-black/40 rounded-lg px-3 py-2"
+                        className="flex items-center justify-between bg-[#050908] rounded-lg px-3 py-2"
                       >
-                        <span className="text-zinc-200">{row.label}</span>
+                        <span className="text-[#F3F7F5]">{row.label}</span>
                         <a
                           href={row.tx.explorerUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="text-sky-400 hover:underline inline-flex items-center gap-1"
+                          className="text-[#38BDF8] hover:underline inline-flex items-center gap-1"
                         >
-                          {shortenStellar(row.tx.hash, 6)}
+                          {shortenStellar(row.tx.hash, 5)}
                           <ExternalLink className="w-3 h-3" />
                         </a>
                       </div>
@@ -613,82 +581,90 @@ export default function VaultPage() {
           )}
         </div>
 
-        {/* Right: Live On-Chain Policy Inspector + Decoded Vault Events */}
+        {/* Right: Active Budget Lookup & Recent Vault Receipts */}
         <div className="lg:col-span-5 space-y-5">
-          <div className="glass-panel rounded-2xl p-6 space-y-4">
-            <h3 className="font-bold text-base flex items-center gap-2">
-              <Search className="w-4 h-4 text-emerald-400" />
-              Live On-Chain Policy Inspector
-            </h3>
+          <div className="orbit-card rounded-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-bold text-base text-[#F3F7F5] flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-[#10B981]" />
+                Check an Active Budget
+              </h2>
+              <span className="mono-label text-[#9FB3AA]">LIVE STATE</span>
+            </div>
+
             <div className="space-y-2 text-xs">
               <input
                 value={lookupSponsor}
                 onChange={(e) => setLookupSponsor(e.target.value)}
-                placeholder="Sponsor G..."
-                className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/10 font-mono text-[11px]"
+                placeholder="Sponsor wallet (G...)"
+                className="w-full px-3 py-2 rounded-xl bg-[#050908] border border-white/[0.1] font-mono text-[11px] text-[#F3F7F5]"
               />
               <div className="flex gap-2">
                 <input
                   value={lookupBeneficiary}
                   onChange={(e) => setLookupBeneficiary(e.target.value)}
-                  placeholder="Beneficiary G..."
-                  className="flex-1 px-3 py-2 rounded-xl bg-black/50 border border-white/10 font-mono text-[11px]"
+                  placeholder="Recipient wallet (G...)"
+                  className="flex-1 px-3 py-2 rounded-xl bg-[#050908] border border-white/[0.1] font-mono text-[11px] text-[#F3F7F5]"
                 />
                 <button
                   type="button"
                   onClick={() => loadVault(lookupSponsor, lookupBeneficiary)}
-                  className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 font-bold cursor-pointer"
+                  className="px-3.5 py-2 rounded-xl bg-[#0B1210] border border-white/[0.12] hover:bg-white/[0.06] text-[#F3F7F5] font-bold inline-flex items-center gap-1 cursor-pointer"
                 >
-                  Inspect
+                  <Search className="w-3.5 h-3.5" />
+                  Check
                 </button>
               </div>
             </div>
 
             {policy ? (
-              <div className="rounded-xl bg-black/40 border border-white/10 p-4 space-y-3 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-white">
-                    Balance: {fromStroops(policy.balance).toFixed(2)} XLM
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    {hasPqGuardian && (
-                      <span className="px-2 py-0.5 rounded bg-amber-400/20 text-amber-300 font-mono text-[10px]">
-                        ML-DSA-65 ✓
-                      </span>
-                    )}
+              <div className="rounded-xl bg-[#050908]/85 border border-white/[0.08] p-4 space-y-3.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="mono-label text-[#9FB3AA]">
+                      Remaining Balance
+                    </div>
+                    <div className="text-xl font-extrabold font-mono text-[#F3F7F5] mt-0.5">
+                      {fromStroops(policy.balance).toFixed(2)} XLM
+                    </div>
+                  </div>
+                  <div className="flex flex-col items-end gap-1">
                     <span
-                      className={`px-2 py-0.5 rounded font-bold text-[10px] ${
+                      className={`px-2.5 py-0.5 rounded font-mono font-bold text-[10px] ${
                         policy.frozen
-                          ? "bg-red-500/20 text-red-300"
-                          : "bg-emerald-500/20 text-emerald-300"
+                          ? "bg-[#F87171]/20 text-[#F87171]"
+                          : "bg-[#10B981]/20 text-[#34D399]"
                       }`}
                     >
                       {policy.frozen ? "FROZEN" : "ACTIVE"}
                     </span>
+                    {hasPqGuardian && (
+                      <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[#F59E0B]">
+                        <Lock className="w-3 h-3" />
+                        PQ GUARDIAN ON
+                      </span>
+                    )}
                   </div>
                 </div>
 
-                <div className="space-y-1">
-                  <div className="flex justify-between font-mono text-[11px] text-zinc-400">
-                    <span>Window Spent: {winSpent.toFixed(1)} XLM</span>
+                <div className="space-y-1.5">
+                  <div className="flex justify-between font-mono text-[11px] text-[#9FB3AA]">
+                    <span>Spent this period: {winSpent.toFixed(1)} XLM</span>
                     <span>Cap: {maxCap.toFixed(1)} XLM</span>
                   </div>
-                  <div className="h-2 rounded-full bg-black/60 overflow-hidden">
+                  <div className="h-2 rounded-full bg-[#0B1210] overflow-hidden border border-white/[0.06]">
                     <div
-                      className="h-full bg-emerald-400"
+                      className="h-full bg-[#10B981]"
                       style={{ width: `${usedPct}%` }}
                     />
                   </div>
                 </div>
 
-                <div className="text-[11px] font-mono text-zinc-400">
-                  Allowlisted Merchants: {policy.merchant_allowlist?.length || 0}
-                  {policy.merchant_allowlist?.[0] && (
-                    <span className="text-zinc-300">
-                      {" "}
-                      ({shortenStellar(policy.merchant_allowlist[0], 5)})
-                    </span>
-                  )}
+                <div className="font-mono text-[11px] text-[#9FB3AA]">
+                  Approved merchants:{" "}
+                  <span className="text-[#F3F7F5]">
+                    {policy.merchant_allowlist?.length || 0}
+                  </span>
                 </div>
 
                 {canSign && publicKey === policy.sponsor && (
@@ -696,54 +672,43 @@ export default function VaultPage() {
                     type="button"
                     disabled={busy}
                     onClick={() => handleToggleFreeze(!policy.frozen)}
-                    className="w-full py-2 rounded-lg bg-white/10 hover:bg-white/15 font-bold text-xs cursor-pointer"
+                    className="w-full py-2.5 rounded-xl bg-[#0B1210] border border-white/[0.12] hover:bg-white/[0.06] font-bold text-xs text-[#F3F7F5] cursor-pointer"
                   >
-                    {policy.frozen ? "Unfreeze Vault" : "1-Tap Freeze Vault"}
+                    {policy.frozen ? "Unfreeze Budget" : "Freeze Budget Now"}
                   </button>
                 )}
               </div>
             ) : (
-              <p className="text-xs text-zinc-500">
-                No allowance policy found for this (sponsor, beneficiary) pair.
+              <p className="text-xs text-[#9FB3AA]">
+                No budget policy found for these two addresses yet.
               </p>
             )}
           </div>
 
           <div className="glass-panel rounded-2xl p-6 space-y-3">
-            <h3 className="font-bold text-sm flex items-center gap-2">
-              <Activity className="w-4 h-4 text-emerald-400" />
-              Live Vault Events (`ngpay_policy_vault`)
-            </h3>
+            <div className="mono-label text-[#9FB3AA]">
+              Recent Vault Receipts (Stellar Testnet)
+            </div>
             {events.length === 0 ? (
-              <p className="text-xs text-zinc-500">No recent vault events.</p>
+              <p className="text-xs text-[#9FB3AA]">No recent receipts yet.</p>
             ) : (
-              <div className="space-y-2 max-h-60 overflow-y-auto font-mono text-xs">
-                {events.slice(0, 8).map((ev) => (
+              <div className="space-y-2 max-h-56 overflow-y-auto font-mono text-[11px]">
+                {events.slice(0, 6).map((ev) => (
                   <div
                     key={ev.id}
-                    className="flex items-center justify-between gap-2 bg-black/40 rounded-lg px-3 py-2"
+                    className="flex items-center justify-between gap-2 bg-[#050908] rounded-lg px-3 py-2 border border-white/[0.06]"
                   >
-                    <div className="flex items-center gap-2 truncate">
-                      <span
-                        className={`px-1.5 py-0.5 rounded text-[10px] ${
-                          String(ev.topics?.[0]).includes("pq")
-                            ? "bg-amber-400/20 text-amber-300"
-                            : "bg-emerald-500/15 text-emerald-300"
-                        }`}
-                      >
-                        {String(ev.topics?.[0] || "VaultEvent")}
-                      </span>
-                      {ev.value && "amount" in ev.value && (
-                        <span className="text-zinc-300">
-                          {fromStroops(String(ev.value.amount)).toFixed(1)} XLM
-                        </span>
-                      )}
-                    </div>
+                    <span className="text-[#F3F7F5] truncate">
+                      {String(ev.topics?.[0] || "vault_event").replace(/_/g, " ")}
+                      {ev.value && "amount" in ev.value
+                        ? ` · ${fromStroops(String(ev.value.amount)).toFixed(1)} XLM`
+                        : ""}
+                    </span>
                     <a
                       href={stellarExpertTxUrl(ev.txHash)}
                       target="_blank"
                       rel="noreferrer"
-                      className="text-sky-400 hover:underline inline-flex items-center gap-1 shrink-0"
+                      className="text-[#38BDF8] hover:underline inline-flex items-center gap-1 shrink-0"
                     >
                       {shortenStellar(ev.txHash, 5)}
                       <ExternalLink className="w-3 h-3" />
@@ -752,18 +717,6 @@ export default function VaultPage() {
                 ))}
               </div>
             )}
-          </div>
-
-          <div className="glass-panel rounded-2xl p-5 text-xs text-zinc-400 space-y-1.5">
-            <div className="font-bold text-amber-300 flex items-center gap-1.5">
-              <Lock className="w-3.5 h-3.5" />
-              Verified Live Protocol 30 ML-DSA-65 Proof
-            </div>
-            <p className="leading-relaxed">
-              Native host function <code>env.crypto().ml_dsa_65_verify</code>{" "}
-              verifies real 3,309-byte FIPS 204 signatures on Stellar Testnet
-              with domain context <code>ngPAY-PQ-FREEZE-v1</code>.
-            </p>
           </div>
         </div>
       </div>

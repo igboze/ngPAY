@@ -33,18 +33,18 @@ export interface TelegramReply {
 }
 
 export const TELEGRAM_COMMANDS = [
-  { command: "start", description: "Launch ngPAY Orbit Hub & Mini App" },
+  { command: "start", description: "Open ngPAY Orbit home & Mini App" },
   { command: "wallet", description: "Create Testnet wallet or check G... balance" },
-  { command: "oracles", description: "Live Reflector FX & Dual-Oracle spread" },
-  { command: "quote", description: "Convert NGN to Stellar USDC/XLM (e.g. /quote 50000)" },
-  { command: "links", description: "List on-chain CAP-84 W... payment links" },
-  { command: "split", description: "Run live Testnet CAP-84 W... atomic 3-way split" },
+  { command: "oracles", description: "Live FX Guard rates & dual-oracle spread" },
+  { command: "quote", description: "Convert NGN to USD/XLM (e.g. /quote 50000)" },
+  { command: "links", description: "List active Orbit Links on Stellar Testnet" },
+  { command: "split", description: "Test a live 3-way auto-split on Testnet" },
   { command: "muxed", description: "Encode link ID or decode W... address" },
-  { command: "pay", description: "Pay existing link ID (e.g. /pay 1001 15)" },
-  { command: "vault", description: "Inspect Delegated Policy Vault & ML-DSA-65" },
-  { command: "pqfreeze", description: "Run live 4-tx Delegated Vault + ML-DSA-65 Freeze" },
-  { command: "sep24", description: "Launch live SEP-10 + SEP-24 deposit/withdraw ramp" },
-  { command: "bridge", description: "Circle CCTP Domain 27 & NEAR Intents quote" },
+  { command: "pay", description: "Pay an Orbit Link (e.g. /pay 1001 15)" },
+  { command: "vault", description: "Inspect an Orbit Vault weekly budget" },
+  { command: "pqfreeze", description: "Run live Orbit Vault + ML-DSA-65 freeze test" },
+  { command: "sep24", description: "Launch live Testnet SEP-24 cash ramp" },
+  { command: "bridge", description: "Preview cross-chain quote into Stellar (adapter)" },
 ];
 
 const DEFAULT_SPONSOR =
@@ -56,17 +56,19 @@ function getAppBaseUrl(override?: string): string {
   const raw =
     override ||
     process.env.NEXT_PUBLIC_APP_URL ||
-    process.env.RAILWAY_PUBLIC_DOMAIN ||
-    "http://localhost:3000";
+    "https://ngpay-orbit.igbozeigboze.workers.dev";
   if (raw.startsWith("http://") || raw.startsWith("https://")) {
     return raw.replace(/\/$/, "");
   }
   return `https://${raw.replace(/\/$/, "")}`;
 }
 
-function miniAppBtn(label: string, path: string, baseUrl: string): TelegramInlineButton {
+function miniAppBtn(
+  label: string,
+  path: string,
+  baseUrl: string
+): TelegramInlineButton {
   const full = `${baseUrl}${path}`;
-  // Telegram requires HTTPS for web_app buttons; fall back to url on localhost
   if (full.startsWith("https://")) {
     return { text: label, web_app: { url: full } };
   }
@@ -74,9 +76,11 @@ function miniAppBtn(label: string, path: string, baseUrl: string): TelegramInlin
 }
 
 /**
- * Unified command & callback dispatcher used by BOTH:
+ * Unified command & callback dispatcher shared by BOTH:
  * 1. Live Telegram Bot Webhook (`POST /api/telegram/webhook`)
- * 2. Interactive Bot Simulator on `/telegram` (100% identical responses!)
+ * 2. Interactive Bot Simulator on `/telegram`
+ * Follows BRAND.md voice: plain English first, protocol second, no emoji UI icons,
+ * explicit Live on Stellar Testnet vs. Mainnet Adapter labels.
  */
 export async function handleTelegramInput(params: {
   input: string;
@@ -90,7 +94,6 @@ export async function handleTelegramInput(params: {
   const args = parts.slice(1);
 
   try {
-    // 1. /start or /menu or /status
     if (cmd === "start" || cmd === "menu" || cmd === "help" || cmd === "status") {
       const [health, oracles, router] = await Promise.all([
         getOrbitHealth(),
@@ -98,58 +101,56 @@ export async function handleTelegramInput(params: {
         getRouterState(),
       ]);
       const ledgerStr = health.latestLedger
-        ? `Ledger #${health.latestLedger.sequence.toLocaleString()} (Protocol v${health.latestLedger.protocolVersion} "Bell")`
-        : "Stellar Testnet Protocol 30";
+        ? `Ledger #${health.latestLedger.sequence.toLocaleString()} (Protocol ${health.latestLedger.protocolVersion})`
+        : "Stellar Testnet";
 
       const spread = oracles.guardedOnChain.xlmGuard?.spread_bps;
       const text = [
-        `🪐 *ngPAY Orbit — Stellar Protocol 30 ("Bell")*`,
-        `100% Web + Telegram Parity · Zero-DB On-Chain OS`,
+        `*ngPAY Orbit — Money that routes itself.*`,
+        `One link. Every destination. (Web + Telegram · Live on Stellar Testnet)`,
         ``,
-        `📡 *Network:* ${ledgerStr}`,
-        `💱 *USD/NGN:* ${formatNgn(oracles.fx.ngnPerUsd)} · *XLM:* ${formatUsd(oracles.crypto.xlmUsd, 4)}`,
-        `🛡 *Dual-Oracle Guard:* EUR ${formatUsd(oracles.fx.eurUsd, 4)} · Spread ${spread ?? 0} bps ✓`,
-        `🔗 *Router Stats:* ${router.stats.total_links} W... Links · ${router.stats.total_deposits} Auto-Splits · ${fromStroops(router.stats.total_volume).toFixed(1)} XLM`,
+        `*Network:* ${ledgerStr}`,
+        `*FX Guard:* ${formatNgn(oracles.fx.ngnPerUsd)} / $1 USD · XLM ${formatUsd(oracles.crypto.xlmUsd, 4)} (Spread ${spread ?? 0} bps)`,
+        `*Orbit Links:* ${router.stats.total_links} active · ${router.stats.total_deposits} splits settled · ${fromStroops(router.stats.total_volume).toFixed(1)} XLM routed`,
         ``,
-        `Tap any button below or open the full *Mini App* directly inside Telegram:`,
+        `Choose an action below or open the full *ngPAY Orbit* Mini App:`,
       ].join("\n");
 
       return {
         text,
         buttons: [
-          [miniAppBtn("🚀 Open ngPAY Orbit Mini App", "/", baseUrl)],
+          [miniAppBtn("Open ngPAY Orbit Mini App", "/", baseUrl)],
           [
-            { text: "🔗 W... Links", callback_data: "links" },
-            { text: "⚡ Run Live Split", callback_data: "split 25" },
+            { text: "Orbit Links", callback_data: "links" },
+            { text: "Test 3-Way Split", callback_data: "split 25" },
           ],
           [
-            { text: "🛡 Policy Vault", callback_data: "vault" },
-            { text: "❄️ ML-DSA-65 Freeze", callback_data: "pqfreeze" },
+            { text: "Orbit Vault", callback_data: "vault" },
+            { text: "Test Guardian Freeze", callback_data: "pqfreeze" },
           ],
           [
-            { text: "💱 Live Oracles", callback_data: "oracles" },
-            { text: "🏦 Launch SEP-24", callback_data: "sep24" },
+            { text: "FX Guard Rates", callback_data: "oracles" },
+            { text: "Testnet SEP-24 Ramp", callback_data: "sep24" },
           ],
           [
-            { text: "🌉 Bridge Quote", callback_data: "bridge 25" },
-            { text: "👛 New Testnet Wallet", callback_data: "wallet new" },
+            { text: "Cross-Chain Quote", callback_data: "bridge 25" },
+            { text: "New Testnet Wallet", callback_data: "wallet new" },
           ],
         ],
       };
     }
 
-    // 2. /wallet [new | G... | fund G...]
     if (cmd === "wallet" || cmd === "fund") {
       if (cmd === "fund" && args[0]?.startsWith("G")) {
         const ok = await fundTestnetAccount(args[0]);
         const bal = await getAccountBalances(args[0]);
         return {
           text: [
-            `💧 *Friendbot Top-Up:* ${ok ? "Funded ✓" : "Already funded / busy"}`,
+            `*Stellar Testnet Top-Up:* ${ok ? "Funded" : "Already funded or busy"}`,
             `Account: \`${args[0]}\``,
-            `XLM Balance: *${bal.xlm.toFixed(2)} XLM*`,
+            `Balance: *${bal.xlm.toFixed(2)} XLM*`,
           ].join("\n"),
-          buttons: [[miniAppBtn("Open Wallet in Mini App", "/", baseUrl)]],
+          buttons: [[miniAppBtn("Open ngPAY Orbit", "/", baseUrl)]],
         };
       }
 
@@ -157,37 +158,35 @@ export async function handleTelegramInput(params: {
         const bal = await getAccountBalances(args[0]);
         return {
           text: [
-            `👛 *Stellar Testnet Wallet*`,
+            `*Stellar Testnet Wallet*`,
             `Address: \`${args[0]}\``,
-            `Status: ${bal.funded ? "Active on Testnet ✓" : "Unfunded"}`,
+            `Status: ${bal.funded ? "Active on Testnet" : "Unfunded"}`,
             `XLM: *${bal.xlm.toFixed(2)} XLM* · USDC: *${bal.usdc.toFixed(2)} USDC*`,
           ].join("\n"),
           buttons: [
-            [{ text: "💧 Fund via Friendbot", callback_data: `fund ${args[0]}` }],
-            [miniAppBtn("🚀 Open Mini App", "/", baseUrl)],
+            [{ text: "Add Free Testnet XLM", callback_data: `fund ${args[0]}` }],
+            [miniAppBtn("Open Mini App", "/", baseUrl)],
           ],
         };
       }
 
-      // Create & fund a fresh Testnet wallet
       const w = await createWalletDemo();
       return {
         text: [
-          `👛 *Fresh Stellar Testnet Wallet Funded via Friendbot!*`,
+          `*New Stellar Testnet Wallet Ready*`,
           ``,
-          `Public Key: \`${w.publicKey}\``,
-          `XLM Balance: *${w.xlm.toFixed(2)} XLM*`,
+          `Address: \`${w.publicKey}\``,
+          `Balance: *${w.xlm.toFixed(2)} XLM* (Testnet)`,
           ``,
-          `Tap *Open Mini App* to sign live Soroban txs with your built-in Testnet Signer.`,
+          `Open the Mini App to create Orbit Links, fund budgets, or pay links directly.`,
         ].join("\n"),
         buttons: [
-          [{ text: "🔄 Refresh Balance", callback_data: `wallet ${w.publicKey}` }],
-          [miniAppBtn("🚀 Open ngPAY Mini App", "/", baseUrl)],
+          [{ text: "Refresh Balance", callback_data: `wallet ${w.publicKey}` }],
+          [miniAppBtn("Open ngPAY Orbit Mini App", "/", baseUrl)],
         ],
       };
     }
 
-    // 3. /oracles or /quote <NGN>
     if (cmd === "oracles" || cmd === "quote") {
       const o = await getOracleSnapshot();
       const ngnAmt = Number(args[0] || 50000);
@@ -200,26 +199,26 @@ export async function handleTelegramInput(params: {
 
       return {
         text: [
-          `🛡 *ngpay_oracle_guard · Live Reflector SEP-40 Feeds*`,
+          `*FX Guard — Live on Stellar Testnet*`,
+          `Live USD/NGN with a dual-oracle circuit breaker. If feeds disagree, it stops.`,
           ``,
-          `• *USD / NGN:* ${formatNgn(o.fx.ngnPerUsd)} (${o.fx.source})`,
-          `• *EUR / USD:* ${formatUsd(o.fx.eurUsd, 4)} (On-chain Guard Spread: ${eurSpread} bps ✓)`,
-          `• *GBP / USD:* ${formatUsd(o.fx.gbpUsd, 4)}`,
-          `• *XLM / USD:* ${formatUsd(o.crypto.xlmUsd, 4)} (On-chain Guard Spread: ${xlmSpread} bps ✓)`,
-          `• *BTC / USD:* ${formatUsd(o.crypto.btcUsd, 0)} · *ETH:* ${formatUsd(o.crypto.ethUsd, 0)}`,
+          `- USD / NGN: *${formatNgn(o.fx.ngnPerUsd)}*`,
+          `- EUR / USD: *${formatUsd(o.fx.eurUsd, 4)}* (Guard spread: ${eurSpread} bps)`,
+          `- GBP / USD: *${formatUsd(o.fx.gbpUsd, 4)}*`,
+          `- XLM / USD: *${formatUsd(o.crypto.xlmUsd, 4)}* (Guard spread: ${xlmSpread} bps)`,
           ``,
-          `💱 *Guarded Conversion Quote:*`,
-          `${formatNgn(validNgn)} ≈ *${formatUsd(usdEq)} USDC* ≈ *${xlmEq.toFixed(1)} XLM*`,
+          `*Conversion Estimate:*`,
+          `${formatNgn(validNgn)} = *${formatUsd(usdEq)} USD* = *${xlmEq.toFixed(1)} XLM*`,
         ].join("\n"),
         buttons: [
           [
-            { text: "Quote ₦100,000", callback_data: "quote 100000" },
-            { text: "Quote ₦500,000", callback_data: "quote 500000" },
+            { text: "Quote 100,000 NGN", callback_data: "quote 100000" },
+            { text: "Quote 500,000 NGN", callback_data: "quote 500000" },
           ],
           [
-            miniAppBtn("Open Rails & Oracles", "/rails", baseUrl),
+            miniAppBtn("Open Orbit Rails", "/rails", baseUrl),
             {
-              text: "Explorer ↗",
+              text: "Verify on Ledger",
               url: stellarExpertContractUrl(STELLAR_CONFIG.contracts.oracleGuard),
             },
           ],
@@ -227,23 +226,21 @@ export async function handleTelegramInput(params: {
       };
     }
 
-    // 4. /links or /link <id>
     if (cmd === "links" || cmd === "link") {
       if (cmd === "link" && args[0]) {
         const res = await getRouterLinkById(args[0]);
         const l = res.link as Record<string, unknown>;
         return {
           text: [
-            `🔗 *CAP-84 W... Payment Link #${l.id}*`,
-            `Title: *${l.title}*`,
-            `Funded: *${fromStroops(String(l.funded_amount)).toFixed(1)} / ${fromStroops(String(l.target_amount)).toFixed(1)} XLM* (${l.contributions} deposits)`,
-            `Split: ${Number(l.split_wallet_bps) / 100}% Wallet / ${Number(l.split_yield_bps) / 100}% Yield / ${Number(l.split_spend_bps) / 100}% Spend`,
+            `*Orbit Link #${l.id} — ${l.title}*`,
+            `Received: *${fromStroops(String(l.funded_amount)).toFixed(1)} / ${fromStroops(String(l.target_amount)).toFixed(1)} XLM* (${l.contributions} payments)`,
+            `Split: *${Number(l.split_wallet_bps) / 100} WALLET · ${Number(l.split_yield_bps) / 100} YIELD · ${Number(l.split_spend_bps) / 100} SPEND*`,
             `W... Address: \`${res.muxedAddress}\``,
           ].join("\n"),
           buttons: [
             [
-              miniAppBtn(`💳 Open Checkout #${l.id}`, `/pay/${l.id}`, baseUrl),
-              { text: "⚡ Pay 15 XLM (Testnet)", callback_data: `pay ${l.id} 15` },
+              miniAppBtn(`Open Checkout #${l.id}`, `/pay/${l.id}`, baseUrl),
+              { text: "Test Pay 15 XLM", callback_data: `pay ${l.id} 15` },
             ],
           ],
         };
@@ -252,91 +249,84 @@ export async function handleTelegramInput(params: {
       const state = await getRouterState();
       const lines = state.links.slice(0, 5).map((rawLink) => {
         const l = rawLink as Record<string, unknown>;
-        return `• *#${l.id}* ${l.title} — ${fromStroops(String(l.funded_amount)).toFixed(1)} XLM (${Number(l.split_wallet_bps) / 100}/${Number(l.split_yield_bps) / 100}/${Number(l.split_spend_bps) / 100}%)`;
+        return `- *#${l.id}* ${l.title} — ${fromStroops(String(l.funded_amount)).toFixed(1)} XLM (${Number(l.split_wallet_bps) / 100}/${Number(l.split_yield_bps) / 100}/${Number(l.split_spend_bps) / 100})`;
       });
 
       return {
         text: [
-          `🔗 *CAP-84 W... Muxed Payment Links*`,
-          `Total Links: *${state.stats.total_links}* · Deposits: *${state.stats.total_deposits}* · Volume: *${fromStroops(state.stats.total_volume).toFixed(1)} XLM*`,
+          `*Orbit Links — Live on Stellar Testnet*`,
+          `Active: *${state.stats.total_links}* · Settled splits: *${state.stats.total_deposits}* · Volume: *${fromStroops(state.stats.total_volume).toFixed(1)} XLM*`,
           ``,
-          ...(lines.length ? lines : ["No links registered yet."]),
+          ...(lines.length ? lines : ["No links created yet."]),
           ``,
-          `Use \`/link 1001\`, \`/pay 1001 15\`, or \`/split 25\` to execute live on Stellar Testnet.`,
+          `Use \`/link 1001\`, \`/pay 1001 15\`, or \`/split 25\` to route a payment now.`,
         ].join("\n"),
         buttons: [
           [
-            { text: "⚡ Run Live Split (25 XLM)", callback_data: "split 25" },
-            { text: "🔍 Inspect #1001", callback_data: "link 1001" },
+            { text: "Test 25 XLM Auto-Split", callback_data: "split 25" },
+            { text: "Inspect Link #1001", callback_data: "link 1001" },
           ],
-          [miniAppBtn("Open W... Links in Mini App", "/links", baseUrl)],
+          [miniAppBtn("Open Orbit Links", "/links", baseUrl)],
         ],
       };
     }
 
-    // 5. /muxed <id | W...>
     if (cmd === "muxed") {
       const target = args[0] || "1001";
       if (target.startsWith("W")) {
         const dec = encodeOrDecodeMuxed("decode", { wAddress: target });
         return {
           text: [
-            `🧩 *Decoded CAP-84 W... Address*`,
+            `*Decoded CAP-84 W... Payment Address*`,
             `Contract: \`${dec.contractId}\``,
-            `Muxed Link ID: *#${dec.muxedId}*`,
+            `Orbit Link ID: *#${dec.muxedId}*`,
           ].join("\n"),
           buttons: [
-            [miniAppBtn(`Open Link #${dec.muxedId}`, `/pay/${dec.muxedId}`, baseUrl)],
+            [miniAppBtn(`Open Checkout #${dec.muxedId}`, `/pay/${dec.muxedId}`, baseUrl)],
           ],
         };
       }
       const enc = encodeOrDecodeMuxed("encode", { muxedId: target });
       return {
         text: [
-          `🧩 *Encoded CAP-84 W... Muxed Contract Address*`,
-          `Contract: \`${enc.contractId}\``,
-          `Muxed ID: *#${enc.muxedId}*`,
+          `*Encoded CAP-84 W... Payment Address*`,
+          `Orbit Link ID: *#${enc.muxedId}*`,
           `W... Address: \`${enc.wAddress}\``,
         ].join("\n"),
-        buttons: [
-          [miniAppBtn("Open Workbench in Mini App", "/links", baseUrl)],
-        ],
+        buttons: [[miniAppBtn("Open Orbit Links", "/links", baseUrl)]],
       };
     }
 
-    // 6. /split [amountXlm]
     if (cmd === "split" || cmd === "newlink") {
       const amount = Math.min(200, Math.max(1, Number(args[0] || 25)));
       const res = await runRouterDemoSplit({
-        title: "Telegram CAP-84 Auto-Split",
+        title: "Telegram Auto-Split Link",
         mode: "FreelancerInvoice",
         depositXlm: amount,
-        splitWalletBps: 5000,
-        splitYieldBps: 3000,
-        splitSpendBps: 2000,
+        splitWalletBps: 6000,
+        splitYieldBps: 2500,
+        splitSpendBps: 1500,
       });
       const split = res.split as Record<string, string>;
       return {
         text: [
-          `✅ *Live CAP-84 W... Atomic Split Confirmed on Stellar Testnet!*`,
+          `*Settled on Stellar Testnet — Orbit Link #${res.linkId}*`,
+          `Don't trust the screenshot. Check the ledger.`,
           ``,
-          `Link ID: *#${res.linkId}*`,
+          `Payment: *${amount} XLM*`,
+          `Split: *${fromStroops(split.to_wallet || "0").toFixed(2)} WALLET · ${fromStroops(split.to_yield || "0").toFixed(2)} YIELD · ${fromStroops(split.to_spend || "0").toFixed(2)} SPEND*`,
           `W... Address: \`${res.muxedAddress}\``,
-          `Split (${amount} XLM): *${fromStroops(split.to_wallet || "0").toFixed(2)} Wallet* · *${fromStroops(split.to_yield || "0").toFixed(2)} Yield* · *${fromStroops(split.to_spend || "0").toFixed(2)} Spend*`,
-          `Register Tx: \`${shortenStellar(res.registerTx.hash, 6)}\``,
-          `Deposit Tx: \`${shortenStellar(res.depositMuxedTx.hash, 6)}\``,
+          `Receipt: \`${shortenStellar(res.depositMuxedTx.hash, 6)}\``,
         ].join("\n"),
         buttons: [
           [
-            { text: "Tx 1 (Register) ↗", url: res.registerTx.explorerUrl },
-            { text: "Tx 2 (W... Split) ↗", url: res.depositMuxedTx.explorerUrl },
+            { text: "Verify Split on Ledger", url: res.depositMuxedTx.explorerUrl },
+            miniAppBtn(`Open Checkout #${res.linkId}`, `/pay/${res.linkId}`, baseUrl),
           ],
-          [miniAppBtn(`💳 Open Checkout #${res.linkId}`, `/pay/${res.linkId}`, baseUrl)],
         ],
       };
     }
 
-    // 7. /pay <linkId> [amountXlm]
     if (cmd === "pay") {
       const linkId = args[0] || "1001";
       const amount = Math.min(200, Math.max(1, Number(args[1] || 15)));
@@ -347,21 +337,20 @@ export async function handleTelegramInput(params: {
       const split = res.split as Record<string, string>;
       return {
         text: [
-          `✅ *Paid Link #${res.linkId} via CAP-84 W... Address!*`,
+          `*Paid Orbit Link #${res.linkId} on Stellar Testnet*`,
           `Amount: *${amount} XLM*`,
-          `Split: *${fromStroops(split.to_wallet || "0").toFixed(2)} Wallet* · *${fromStroops(split.to_yield || "0").toFixed(2)} Yield* · *${fromStroops(split.to_spend || "0").toFixed(2)} Spend*`,
-          `Tx: \`${shortenStellar(res.tx.hash, 6)}\``,
+          `Split: *${fromStroops(split.to_wallet || "0").toFixed(2)} WALLET · ${fromStroops(split.to_yield || "0").toFixed(2)} YIELD · ${fromStroops(split.to_spend || "0").toFixed(2)} SPEND*`,
+          `Receipt: \`${shortenStellar(res.tx.hash, 6)}\``,
         ].join("\n"),
         buttons: [
           [
-            { text: "View on Stellar Expert ↗", url: res.tx.explorerUrl },
-            miniAppBtn(`Open /pay/${res.linkId}`, `/pay/${res.linkId}`, baseUrl),
+            { text: "Check Ledger", url: res.tx.explorerUrl },
+            miniAppBtn(`Open Checkout #${res.linkId}`, `/pay/${res.linkId}`, baseUrl),
           ],
         ],
       };
     }
 
-    // 8. /vault [sponsor] [beneficiary]
     if (cmd === "vault") {
       const sponsor = args[0]?.startsWith("G") ? args[0] : DEFAULT_SPONSOR;
       const beneficiary = args[1]?.startsWith("G")
@@ -373,33 +362,31 @@ export async function handleTelegramInput(params: {
       if (!p) {
         return {
           text: [
-            `🛡 *Delegated Policy Vault (` + shortenStellar(state.vaultContractId || "", 5) + `)*`,
-            `No policy found for (${shortenStellar(sponsor, 4)}, ${shortenStellar(beneficiary, 4)}).`,
-            `Run \`/pqfreeze\` to deploy a live Delegated Vault + real FIPS 204 ML-DSA-65 Freeze on Testnet!`,
+            `*Orbit Vault — Live on Stellar Testnet*`,
+            `No budget found for (${shortenStellar(sponsor, 4)}, ${shortenStellar(beneficiary, 4)}).`,
+            `Run \`/pqfreeze\` to test a full budget + post-quantum emergency lock walkthrough on Testnet.`,
           ].join("\n"),
           buttons: [
-            [{ text: "❄️ Run Live ML-DSA-65 Lifecycle", callback_data: "pqfreeze" }],
-            [miniAppBtn("Open Policy Vault", "/vault", baseUrl)],
+            [{ text: "Run Guardian Freeze Test", callback_data: "pqfreeze" }],
+            [miniAppBtn("Open Orbit Vault", "/vault", baseUrl)],
           ],
         };
       }
 
       return {
         text: [
-          `🛡 *Delegated Policy Vault · Live On-Chain State*`,
-          `Sponsor: \`${shortenStellar(sponsor, 5)}\` → Beneficiary: \`${shortenStellar(beneficiary, 5)}\``,
+          `*Orbit Vault — Active Budget (Stellar Testnet)*`,
           `Balance: *${fromStroops(String(p.balance)).toFixed(2)} XLM*`,
-          `Rolling Window: *${fromStroops(String(p.window_spent)).toFixed(1)} / ${fromStroops(String(p.max_per_period)).toFixed(1)} XLM*`,
-          `Status: *${p.frozen ? "❄️ FROZEN" : "✅ ACTIVE"}* · CAP-87 ML-DSA-65 Guardian: *${state.hasPqGuardian ? "BOUND ✓" : "NOT SET"}*`,
+          `Period Spend: *${fromStroops(String(p.window_spent)).toFixed(1)} / ${fromStroops(String(p.max_per_period)).toFixed(1)} XLM*`,
+          `Status: *${p.frozen ? "FROZEN" : "ACTIVE"}* · Backup Guardian (ML-DSA-65): *${state.hasPqGuardian ? "ON" : "OFF"}*`,
         ].join("\n"),
         buttons: [
-          [{ text: "❄️ Execute Real ML-DSA-65 Freeze Demo", callback_data: "pqfreeze" }],
-          [miniAppBtn("Manage Vault in Mini App", "/vault", baseUrl)],
+          [{ text: "Run Guardian Freeze Test", callback_data: "pqfreeze" }],
+          [miniAppBtn("Manage in Orbit Vault", "/vault", baseUrl)],
         ],
       };
     }
 
-    // 9. /pqfreeze or /vaultdemo (REAL 4-tx Delegated Vault + FIPS 204 ML-DSA-65 Freeze!)
     if (cmd === "pqfreeze" || cmd === "vaultdemo") {
       const res = await runVaultDemoLifecycle({
         fundXlm: 100,
@@ -408,26 +395,23 @@ export async function handleTelegramInput(params: {
       });
       return {
         text: [
-          `❄️ *4-Tx Delegated Vault + REAL CAP-87 ML-DSA-65 Freeze Confirmed!*`,
+          `*Orbit Vault + Backup Guardian Lock Settled (Stellar Testnet)*`,
+          `Don't trust the screenshot. Check the ledger.`,
           ``,
-          `• *Algorithm:* ${res.pqProof.algorithm} (ctx: \`${res.pqProof.context}\`)`,
-          `• *Verified On-Chain:* ${res.pqProof.publicKeyBytes}B pubkey · ${res.pqProof.signatureBytes}B signature`,
-          `1. create_allowance: \`${shortenStellar(res.txs.createAllowance.hash, 6)}\``,
-          `2. spend_allowance: \`${shortenStellar(res.txs.spendAllowance.hash, 6)}\``,
-          `3. set_pq_guardian: \`${shortenStellar(res.txs.setPqGuardian.hash, 6)}\``,
-          `4. pq_emergency_freeze: \`${shortenStellar(res.txs.pqEmergencyFreeze.hash, 6)}\``,
+          `1. Weekly budget funded: \`${shortenStellar(res.txs.createAllowance.hash, 6)}\``,
+          `2. Approved merchant purchase: \`${shortenStellar(res.txs.spendAllowance.hash, 6)}\``,
+          `3. Backup guardian bound (ML-DSA-65, 1,952B): \`${shortenStellar(res.txs.setPqGuardian.hash, 6)}\``,
+          `4. Emergency lock verified on-chain (3,309B sig): \`${shortenStellar(res.txs.pqEmergencyFreeze.hash, 6)}\``,
         ].join("\n"),
         buttons: [
           [
-            { text: "PQ Freeze Tx ↗", url: res.txs.pqEmergencyFreeze.explorerUrl },
-            { text: "Allowance Tx ↗", url: res.txs.createAllowance.explorerUrl },
+            { text: "Verify Guardian Lock", url: res.txs.pqEmergencyFreeze.explorerUrl },
+            miniAppBtn("Open Orbit Vault", "/vault", baseUrl),
           ],
-          [miniAppBtn("Inspect Vault in Mini App", "/vault", baseUrl)],
         ],
       };
     }
 
-    // 10. /sep24, /deposit [asset], /withdraw [asset]
     if (cmd === "sep24" || cmd === "deposit" || cmd === "withdraw") {
       if (cmd === "deposit" || cmd === "withdraw") {
         const asset = (args[0] || "SRT").toUpperCase();
@@ -437,57 +421,56 @@ export async function handleTelegramInput(params: {
         });
         return {
           text: [
-            `🏦 *Live SEP-10 Authenticated & SEP-24 ${cmd.toUpperCase()} Ready!*`,
-            `Anchor: \`${session.domain}\` · Asset: *${session.assetCode}*`,
-            `Tx ID: \`${session.transactionId}\``,
-            `Tap below to open the anchor's real interactive KYC/ramp flow:`,
+            `*Testnet SEP-24 ${cmd.toUpperCase()} Ready (${session.assetCode})*`,
+            `Anchor: \`${session.domain}\` (Stellar Testnet reference anchor)`,
+            `Session ID: \`${session.transactionId}\``,
+            `Open the interactive page below to complete the test flow.`,
           ].join("\n"),
           buttons: [
-            [{ text: `🌐 Open ${session.domain} ${cmd.toUpperCase()} ↗`, url: session.interactiveUrl }],
-            [miniAppBtn("Open Rails in Mini App", "/rails", baseUrl)],
+            [{ text: `Open ${session.domain} ${cmd}`, url: session.interactiveUrl }],
+            [miniAppBtn("Open Orbit Rails", "/rails", baseUrl)],
           ],
         };
       }
 
       const snap = await getSep24Snapshot();
-      const assets = Object.keys(snap.anchor.depositAssets).join(", ") || "SRT, USDC, native";
+      const assets =
+        Object.keys(snap.anchor.depositAssets).join(", ") || "SRT, USDC, native";
       return {
         text: [
-          `🏦 *SEP-1 / SEP-24 Interactive Anchors*`,
-          `Live Testnet Anchor: \`${snap.anchor.domain}\` (${snap.anchor.live ? "ONLINE ✓" : "OFFLINE"})`,
-          `Assets: *${assets}*`,
-          `Mainnet Africa Corridors: LinkIO (NGNC), Yellow Card, MoneyGram Access`,
+          `*Orbit Rails — Cash-In & Cash-Out (SEP-24)*`,
+          `- Live on Testnet: \`${snap.anchor.domain}\` (${assets})`,
+          `- Mainnet Adapters (not live yet): LinkIO (NGNC), Yellow Card, MoneyGram`,
           ``,
-          `Tap below to authenticate via SEP-10 and open a live interactive ramp session:`,
+          `Launch a live Testnet deposit or withdrawal session below:`,
         ].join("\n"),
         buttons: [
           [
-            { text: "⬇️ Deposit SRT (Live)", callback_data: "deposit SRT" },
-            { text: "⬆️ Withdraw SRT (Live)", callback_data: "withdraw SRT" },
+            { text: "Testnet Deposit SRT", callback_data: "deposit SRT" },
+            { text: "Testnet Withdraw SRT", callback_data: "withdraw SRT" },
           ],
-          [miniAppBtn("Open Rails in Mini App", "/rails", baseUrl)],
+          [miniAppBtn("Open Orbit Rails", "/rails", baseUrl)],
         ],
       };
     }
 
-    // 11. /bridge [usdAmount] or /cctp <domain> <txHash>
     if (cmd === "bridge" || cmd === "cctp") {
       if (cmd === "cctp" && args[1]) {
         const dom = Number(args[0] || 0);
         const res = await lookupCctpAttestation(dom, args[1]);
         return {
           text: [
-            `🔵 *Circle CCTP v2 Iris Attestation Check (Domain ${dom})*`,
-            `HTTP Status: ${res.status}`,
+            `*Circle CCTP v2 Sandbox Lookup (Domain ${dom})*`,
+            `HTTP ${res.status}`,
             `\`${JSON.stringify(res.data).slice(0, 260)}\``,
           ].join("\n"),
-          buttons: [[miniAppBtn("Open Rails in Mini App", "/rails", baseUrl)]],
+          buttons: [[miniAppBtn("Open Orbit Rails", "/rails", baseUrl)]],
         };
       }
 
       const snap = await getBridgeSnapshot();
       const usd = Number(args[0] || 25);
-      let quoteLine = `Live NEAR Intents origins: *${snap.nearIntents.origins.length}* tokens → Stellar USDC/XLM`;
+      let quoteLine = `Live solver quote origins: *${snap.nearIntents.origins.length}* tokens -> Stellar`;
 
       const origin = snap.nearIntents.origins[0];
       const dest =
@@ -497,7 +480,7 @@ export async function handleTelegramInput(params: {
 
       if (origin && dest) {
         try {
-          const q = await quoteAnyChainToStellar({
+          const q = (await quoteAnyChainToStellar({
             originAsset: origin.assetId,
             destinationAsset: dest.assetId,
             destinationDecimals: dest.decimals,
@@ -505,14 +488,19 @@ export async function handleTelegramInput(params: {
             recipientStellarAddress: DEFAULT_SPONSOR,
             refundAddress: "0x000000000000000000000000000000000000dEaD",
             dry: true,
-          });
-          const qObj = (q.quote || q) as {
+          })) as {
+            quote?: {
+              amountInFormatted?: string;
+              amountOutFormatted?: string;
+              timeEstimate?: number;
+            };
             amountInFormatted?: string;
             amountOutFormatted?: string;
             timeEstimate?: number;
           };
+          const qObj = q.quote || q;
           if (qObj.amountInFormatted) {
-            quoteLine = `💱 *Live Quote (${origin.chainLabel} ${origin.symbol} → Stellar ${dest.symbol}):*\nSend *${qObj.amountInFormatted}* → Receive *${qObj.amountOutFormatted}* (~${qObj.timeEstimate || 15}s)`;
+            quoteLine = `*Live Quote Preview (${origin.chainLabel} ${origin.symbol} -> Stellar ${dest.symbol}):*\nSend *${qObj.amountInFormatted}* -> Receive *${qObj.amountOutFormatted}* (~${qObj.timeEstimate || 15}s)`;
           }
         } catch {
           // keep summary line
@@ -521,32 +509,30 @@ export async function handleTelegramInput(params: {
 
       return {
         text: [
-          `🌉 *Cross-Chain Liquidity → Stellar*`,
-          ``,
-          `🔵 *Circle CCTP v2 (Stellar Domain ${snap.cctp.stellarDomain}):*`,
-          `TokenMessenger: \`${shortenStellar(snap.cctp.tokenMessengerMinter, 6)}\``,
-          `CctpForwarder: \`${shortenStellar(snap.cctp.cctpForwarder, 6)}\``,
+          `*Orbit Rails — Cross-Chain Quotes (Mainnet Adapter Stage)*`,
           ``,
           quoteLine,
+          ``,
+          `Circle CCTP v2 Stellar Domain ${snap.cctp.stellarDomain} sandbox attestation lookup is available via \`/cctp <domain> <txHash>\`.`,
         ].join("\n"),
         buttons: [
           [
-            { text: "Quote $50 → Stellar", callback_data: "bridge 50" },
-            { text: "Quote $250 → Stellar", callback_data: "bridge 250" },
+            { text: "Preview $50 Quote", callback_data: "bridge 50" },
+            { text: "Preview $250 Quote", callback_data: "bridge 250" },
           ],
-          [miniAppBtn("Open Bridge & CCTP in Mini App", "/rails", baseUrl)],
+          [miniAppBtn("Open Orbit Rails", "/rails", baseUrl)],
         ],
       };
     }
 
     return {
-      text: `Unknown command \`/${cmd}\`. Send \`/start\` to open the ngPAY Orbit menu.`,
-      buttons: [[{ text: "🪐 Open Main Menu", callback_data: "start" }]],
+      text: `Unknown command \`/${cmd}\`. Send \`/start\` to open *ngPAY Orbit*.`,
+      buttons: [[{ text: "Open ngPAY Orbit Menu", callback_data: "start" }]],
     };
   } catch (err) {
     return {
-      text: `⚠️ Action failed: ${err instanceof Error ? err.message : "Unknown error"}`,
-      buttons: [[{ text: "🪐 Main Menu", callback_data: "start" }]],
+      text: `Request failed: ${err instanceof Error ? err.message : "Unknown error"}`,
+      buttons: [[{ text: "Back to Menu", callback_data: "start" }]],
     };
   }
 }

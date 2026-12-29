@@ -11,20 +11,20 @@ import {
   Send,
   Wallet,
   LogOut,
-  Sparkles,
-  Radio,
   Droplets,
+  Radio,
 } from "lucide-react";
+import { BrandMark } from "./BrandMark";
 import { useStellarWallet } from "./WalletProvider";
 import { useTelegram } from "./TelegramProvider";
 import { shortenStellar } from "@/lib/format";
 
 const NAV_ITEMS = [
   { href: "/", label: "Overview", mobileLabel: "Home", icon: LayoutDashboard },
-  { href: "/links", label: "W... Links", mobileLabel: "Links", icon: Link2 },
-  { href: "/vault", label: "Policy Vault", mobileLabel: "Vault", icon: ShieldCheck },
-  { href: "/rails", label: "FX & Rails", mobileLabel: "Rails", icon: Globe },
-  { href: "/telegram", label: "Telegram Bot", mobileLabel: "Bot", icon: Send },
+  { href: "/links", label: "Orbit Links", mobileLabel: "Links", icon: Link2 },
+  { href: "/vault", label: "Orbit Vault", mobileLabel: "Vault", icon: ShieldCheck },
+  { href: "/rails", label: "Orbit Rails", mobileLabel: "Rails", icon: Globe },
+  { href: "/telegram", label: "Telegram", mobileLabel: "Telegram", icon: Send },
 ];
 
 export function OrbitShell({ children }: { children: React.ReactNode }) {
@@ -57,52 +57,47 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <div className="min-h-screen flex flex-col pb-20 md:pb-0">
-      {/* Protocol 30 Bell Status Strip */}
-      <div className="bg-emerald-950/70 border-b border-emerald-500/20 px-4 py-1.5 text-xs text-emerald-200 flex items-center justify-center gap-3 flex-wrap">
-        <span className="inline-flex items-center gap-1.5">
-          <Radio className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
-          <strong>Stellar Protocol {ledger?.protocolVersion ?? 30} &quot;Bell&quot;</strong>{" "}
-          (Testnet)
+    <div className="min-h-screen flex flex-col bg-[#050908] text-[#F3F7F5] pb-20 md:pb-0">
+      {/* Calm Orbital Status Strip */}
+      <div className="bg-[#0B1210] border-b border-white/[0.08] px-4 py-1.5 text-[11px] font-mono text-[#9FB3AA] flex items-center justify-center gap-3 flex-wrap">
+        <span className="inline-flex items-center gap-1.5 text-[#34D399]">
+          <Radio className="w-3 h-3 text-[#10B981]" />
+          LIVE ON STELLAR TESTNET
         </span>
         {ledger && (
-          <span className="font-mono text-emerald-300/90">
-            Ledger #{ledger.sequence.toLocaleString()}
+          <span>
+            LEDGER #{ledger.sequence.toLocaleString()} · P{ledger.protocolVersion}
           </span>
         )}
-        {isTelegram ? (
-          <span className="px-2 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/35 text-sky-200 font-semibold">
-            Telegram Mini App{tgUser?.username ? ` · @${tgUser.username}` : ""}
-          </span>
-        ) : (
-          <>
-            <span className="text-zinc-400 hidden sm:inline">·</span>
-            <span className="text-amber-300 font-medium hidden sm:inline">
-              CAP-84 W... · CAP-87 ML-DSA-65 · Reflector SEP-40 · Telegram Bot + Mini App
-            </span>
-          </>
-        )}
+        <span className="hidden sm:inline text-white/20">|</span>
+        <span className="hidden sm:inline text-[#F3F7F5]/80">
+          {isTelegram
+            ? `TELEGRAM MINI APP${tgUser?.username ? ` · @${tgUser.username}` : ""}`
+            : "WEB APP + TELEGRAM BOT & MINI APP"}
+        </span>
       </div>
 
       {/* Main Header */}
-      <header className="sticky top-0 z-40 backdrop-blur-xl bg-[#050908]/85 border-b border-white/[0.08]">
+      <header className="sticky top-0 z-40 backdrop-blur-xl bg-[#050908]/90 border-b border-white/[0.08]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          <Link href="/" className="flex items-center gap-2.5 group shrink-0">
-            <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-400/35 flex items-center justify-center font-extrabold text-sm text-emerald-400">
-              ng<span className="text-white">P</span>
-            </div>
+          <Link href="/" className="flex items-center gap-2.5 shrink-0">
+            <BrandMark className="w-9 h-9 shrink-0" />
             <div>
-              <div className="font-extrabold text-lg leading-none tracking-tight">
-                ng<span className="text-emerald-400">PAY</span>{" "}
-                <span className="text-xs font-mono text-amber-400">ORBIT</span>
+              <div className="font-extrabold text-lg leading-none tracking-tight flex items-baseline gap-1.5">
+                <span className="text-[#F3F7F5]">
+                  ng<span className="text-[#10B981]">PAY</span>
+                </span>
+                <span className="font-mono text-[11px] font-semibold tracking-[0.16em] text-[#F59E0B]">
+                  ORBIT
+                </span>
               </div>
-              <div className="text-[10px] text-emerald-300/75 font-medium uppercase tracking-wider">
-                Web + Telegram · Stellar P30
+              <div className="text-[10px] font-mono tracking-[0.1em] uppercase text-[#9FB3AA] mt-0.5">
+                Built on Stellar
               </div>
             </div>
           </Link>
 
-          <nav className="hidden md:flex items-center gap-1 bg-white/[0.03] border border-white/[0.06] rounded-xl p-1">
+          <nav className="hidden md:flex items-center gap-1 bg-[#0B1210] border border-white/[0.08] rounded-xl p-1">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active =
@@ -116,11 +111,11 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
                   onClick={() => haptic("light")}
                   className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs lg:text-sm font-medium transition ${
                     active
-                      ? "bg-emerald-500 text-black font-semibold"
-                      : "text-zinc-300 hover:text-white hover:bg-white/[0.05]"
+                      ? "bg-[#10B981] text-[#050908] font-bold"
+                      : "text-[#9FB3AA] hover:text-[#F3F7F5] hover:bg-white/[0.04]"
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
+                  <Icon className="w-4 h-4" strokeWidth={1.75} />
                   {item.label}
                 </Link>
               );
@@ -133,20 +128,19 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
                 <div
                   title={
                     canSign
-                      ? `Active ${walletMode === "demo" ? "Testnet Signer" : "Stellar Wallet"} (can sign live Testnet txs)`
-                      : "Read-only wallet"
+                      ? `Connected ${walletMode === "demo" ? "Testnet Account" : "Stellar Wallet"}`
+                      : "Read-only account"
                   }
-                  className="px-2.5 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs font-mono flex items-center gap-2"
+                  className="px-2.5 py-1.5 rounded-xl bg-[#0B1210] border border-[#10B981]/30 text-xs font-mono flex items-center gap-2"
                 >
                   <span
-                    className={`w-2 h-2 rounded-full ${
-                      canSign ? "bg-emerald-400" : "bg-amber-400"
-                    }`}
+                    className="w-2 h-2 rounded-full"
+                    style={{ backgroundColor: canSign ? "#10B981" : "#F59E0B" }}
                   />
-                  <span className="text-emerald-300">
+                  <span className="text-[#F3F7F5]">
                     {shortenStellar(publicKey, 4)}
                   </span>
-                  <span className="text-zinc-400 hidden sm:inline">
+                  <span className="text-[#34D399] hidden sm:inline">
                     {xlmBalance.toFixed(1)} XLM
                   </span>
                 </div>
@@ -156,10 +150,10 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
                     haptic("light");
                     fundWithFriendbot();
                   }}
-                  title="Top up Testnet XLM via Friendbot"
-                  className="p-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-sky-400 cursor-pointer"
+                  title="Add free Testnet XLM"
+                  className="p-2 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.08] text-[#34D399] cursor-pointer"
                 >
-                  <Droplets className="w-4 h-4" />
+                  <Droplets className="w-4 h-4" strokeWidth={1.75} />
                 </button>
                 <button
                   onClick={() => {
@@ -167,9 +161,9 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
                     disconnect();
                   }}
                   title="Disconnect"
-                  className="p-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-zinc-400 hover:text-white cursor-pointer"
+                  className="p-2 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.08] text-[#9FB3AA] hover:text-[#F3F7F5] cursor-pointer"
                 >
-                  <LogOut className="w-4 h-4" />
+                  <LogOut className="w-4 h-4" strokeWidth={1.75} />
                 </button>
               </div>
             ) : (
@@ -180,18 +174,17 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
                     haptic("medium");
                     createDemoWallet();
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/35 text-xs font-semibold text-amber-300 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.12] text-xs font-semibold text-[#F3F7F5] cursor-pointer"
                 >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>{isTelegram ? "Testnet Signer" : "1-Click Signer"}</span>
+                  <span>{isTelegram ? "Start Testnet Wallet" : "Try Free Wallet"}</span>
                 </button>
                 {!isTelegram && (
                   <button
                     disabled={connecting}
                     onClick={connectKitWallet}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs sm:text-sm cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#10B981] hover:bg-[#34D399] text-[#050908] font-bold text-xs sm:text-sm cursor-pointer transition"
                   >
-                    <Wallet className="w-4 h-4" />
+                    <Wallet className="w-4 h-4" strokeWidth={2} />
                     <span className="hidden sm:inline">Connect Wallet</span>
                     <span className="sm:hidden">Wallet</span>
                   </button>
@@ -202,43 +195,37 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-10">
         {children}
       </main>
 
-      <footer className="hidden md:block border-t border-white/[0.06] py-6 mt-12">
-        <div className="max-w-7xl mx-auto px-6 flex flex-wrap items-center justify-between gap-4 text-xs text-zinc-500">
-          <span>
-            <strong>ngPAY Orbit</strong> · 100% Web + Telegram Parity on{" "}
-            <strong>Stellar Protocol 30 &quot;Bell&quot;</strong> · Soroban Rust SDK
-            30.0.0 · FIPS 204 ML-DSA-65
-          </span>
-          <div className="flex items-center gap-4">
-            <Link href="/telegram" className="hover:text-emerald-400">
-              Telegram Bot &amp; Mini App
+      <footer className="hidden md:block border-t border-white/[0.08] py-6 mt-12">
+        <div className="max-w-7xl mx-auto px-6 flex flex-wrap items-center justify-between gap-4 text-xs text-[#9FB3AA]">
+          <div className="flex items-center gap-2.5">
+            <BrandMark className="w-5 h-5 shrink-0" />
+            <span>
+              <strong className="text-[#F3F7F5]">ngPAY Orbit</strong> — Money that
+              routes itself. Africa-to-global programmable money, built on Stellar.
+            </span>
+          </div>
+          <div className="flex items-center gap-4 font-mono text-[11px]">
+            <Link href="/telegram" className="hover:text-[#34D399]">
+              Web + Telegram
             </Link>
             <a
-              href="https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail"
+              href="https://stellar.expert/explorer/testnet"
               target="_blank"
               rel="noreferrer"
-              className="hover:text-emerald-400"
+              className="text-[#38BDF8] hover:underline"
             >
-              Stellar Hacks: Full Orbit
-            </a>
-            <a
-              href="https://lab.stellar.org"
-              target="_blank"
-              rel="noreferrer"
-              className="hover:text-emerald-400"
-            >
-              Stellar Lab
+              Stellar Testnet Explorer
             </a>
           </div>
         </div>
       </footer>
 
-      {/* Mobile / Telegram Mini App Bottom Dock (5 tabs) */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-50 bg-[#060b09]/95 backdrop-blur-xl border-t border-white/[0.08] px-1.5 py-2 grid grid-cols-5 gap-1">
+      {/* Mobile / Telegram Mini App Bottom Dock */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-50 bg-[#050908]/95 backdrop-blur-xl border-t border-white/[0.08] px-1.5 py-2 grid grid-cols-5 gap-1">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active =
@@ -251,10 +238,12 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
               href={item.href}
               onClick={() => haptic("light")}
               className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[10px] font-medium ${
-                active ? "bg-emerald-500/15 text-emerald-400" : "text-zinc-400"
+                active
+                  ? "bg-[#10B981]/15 text-[#34D399]"
+                  : "text-[#9FB3AA]"
               }`}
             >
-              <Icon className="w-4 h-4" />
+              <Icon className="w-4 h-4" strokeWidth={1.75} />
               <span>{item.mobileLabel}</span>
             </Link>
           );

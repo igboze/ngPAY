@@ -53,3 +53,12 @@ npm run dev
 - **Never commit secret keys (`S...`), bot tokens, `.env`, or `.env.local` files.**
 - **Use native `@stellar/stellar-sdk` v17.5+ CAP-84 codecs** (`StrKey.encodeMuxedContract` / `decodeMuxedContract` with 40-byte payload, `Address.fromString(W...)`).
 - **Keep the repo 100% Stellar-native:** No non-Stellar wallet providers or unrelated chain SDKs.
+
+## Brand Identity (mandatory for all user-facing work)
+
+- **Read [`BRAND.md`](./BRAND.md) before creating or changing any user-facing surface** — Web UI, Telegram Bot/Mini App copy, `/pay/[id]` checkout, README, icons, social/pitch/marketing assets, or generated images. Its rules are mandatory unless the repository owner explicitly overrides them in the task.
+- **Logo:** the selected identity is **"Orbit Split"** (three arcs — wallet/yield/spend — orbiting one core). Use only the approved files in `public/brand/` (`logo-dark.svg`, `logo-light.svg`, `mark.svg`, mono marks, `app-icon.svg`, `stacked-dark.svg`, `og.svg`), `public/icon.svg` for the favicon, and `<BrandMark />` (`src/components/BrandMark.tsx`) in React UI. Never redraw, restyle, recolour, or AI-generate a replacement logo, and never paste new logo SVG paths into components.
+- **Name/casing:** always **ngPAY Orbit** (`ng` lowercase, `PAY` uppercase, `ORBIT` tracked-out mono suffix). Tagline: "Money that routes itself. One link. Every destination."
+- **Tokens:** Orbit Black `#050908`, Console `#0B1210`, Signal Emerald `#10B981`, Mint `#34D399`, Solar Amber `#F59E0B`, Paper `#F3F7F5`. Type: Plus Jakarta Sans for humans, JetBrains Mono for anything verifiable (addresses, amounts, rates, ledger numbers). Do not introduce other fonts or accent colours.
+- **Claims honesty:** label every capability **live on Stellar Testnet** vs. **mainnet adapter** (anchors, CCTP execution, NEAR swaps). Never advertise adapter-stage features as usable today, and keep Web ↔ Telegram parity in copy as well as code — never describe ngPAY Orbit as web-only or Telegram-only.
+- Before shipping a user-facing change, run the checklist in `BRAND.md` §8.

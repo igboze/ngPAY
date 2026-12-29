@@ -73,7 +73,7 @@ export async function POST(req: NextRequest) {
       baseUrl: origin,
     });
 
-    await sendTelegramApi("sendMessage", {
+    const sendRes = await sendTelegramApi("sendMessage", {
       chat_id: chatId,
       text: reply.text,
       parse_mode: "Markdown",
@@ -82,6 +82,17 @@ export async function POST(req: NextRequest) {
         ? { reply_markup: { inline_keyboard: reply.buttons } }
         : {}),
     });
+
+    if (!sendRes.ok) {
+      await sendTelegramApi("sendMessage", {
+        chat_id: chatId,
+        text: reply.text.replace(/[*`]/g, ""),
+        disable_web_page_preview: true,
+        ...(reply.buttons?.length
+          ? { reply_markup: { inline_keyboard: reply.buttons } }
+          : {}),
+      });
+    }
 
     return NextResponse.json({ ok: true });
   } catch (err) {
