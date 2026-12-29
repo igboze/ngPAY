@@ -14,7 +14,7 @@ import {
   Split,
 } from "lucide-react";
 import { SplitBar } from "@/components/SplitBar";
-import { formatNgn, formatUsd, fromStroops, shortenStellar } from "@/lib/format";
+import { formatNgn, formatUsd, fromStroops, shortenStellar, bpsPlain } from "@/lib/format";
 import { stellarExpertContractUrl, stellarExpertTxUrl } from "@/lib/stellar-config";
 
 interface HealthResponse {
@@ -67,7 +67,7 @@ function describeReceipt(ev: RouterEvent): string {
     const w = fromStroops(String(v.to_wallet || "0")).toFixed(1);
     const y = fromStroops(String(v.to_yield || "0")).toFixed(1);
     const s = fromStroops(String(v.to_spend || "0")).toFixed(1);
-    return `Paid ${total} XLM — routed ${w} Wallet · ${y} Yield · ${s} Spend`;
+    return `Paid ${total} XLM — routed ${w} Wallet · ${y} Savings · ${s} Spend`;
   }
   if ("target_amount" in v) {
     return `Created Orbit Link — split ${Number(v.split_wallet_bps || 0) / 100}% / ${Number(v.split_yield_bps || 0) / 100}% / ${Number(v.split_spend_bps || 0) / 100}%`;
@@ -148,8 +148,8 @@ export default function HomePage() {
             <p className="text-[#9FB3AA] text-base sm:text-lg max-w-2xl leading-relaxed">
               Share one payment link with any client or family member abroad.
               Every incoming dollar splits automatically across your{" "}
-              <strong className="text-[#F3F7F5]">wallet, yield, and spend</strong>{" "}
-              — with guarded Naira FX rates, budgeted family allowances, and
+              <strong className="text-[#F3F7F5]">wallet (spendable), savings, and spend</strong>{" "}
+              — with safety-checked Naira exchange rates, budgeted family allowances, and
               identical access on the{" "}
               <strong className="text-[#F3F7F5]">
                 Web App and Telegram (Bot + Mini App)
@@ -188,7 +188,7 @@ export default function HomePage() {
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <div className="mono-label text-[#34D399]">
-                    Live FX Guard · USD / NGN
+                    Live exchange rate · USD / NGN (safety-checked)
                   </div>
                   <div className="text-3xl font-extrabold font-mono text-[#F3F7F5] mt-1">
                     {formatNgn(ngnRate)}
@@ -199,7 +199,7 @@ export default function HomePage() {
                   </div>
                 </div>
                 <span className="px-2.5 py-1 rounded-lg bg-[#050908]/70 border border-[#10B981]/30 text-[#34D399] font-mono text-[11px]">
-                  {xlmSpread !== undefined ? `SPREAD ${xlmSpread} BPS` : "FX GUARD ON"}
+                  {xlmSpread !== undefined ? bpsPlain(xlmSpread).toUpperCase() : "RATE SAFETY CHECK ON"}
                 </span>
               </div>
 
@@ -256,10 +256,10 @@ export default function HomePage() {
                   href="/pay/1001"
                   className="text-[#34D399] hover:text-[#10B981] font-semibold inline-flex items-center gap-1"
                 >
-                  Try Live Checkout #1001 <ArrowRight className="w-3.5 h-3.5" />
+                  Try the test checkout #1001 <ArrowRight className="w-3.5 h-3.5" />
                 </Link>
                 <span className="font-mono text-[11px] text-[#9FB3AA]">
-                  {routerData?.stats?.total_deposits ?? "0"} SPLITS SETTLED
+                  {routerData ? `${routerData.stats?.total_deposits ?? 0} TEST SPLITS SETTLED` : "LOADING TESTNET ACTIVITY…"}
                 </span>
               </div>
             </div>
@@ -298,7 +298,7 @@ export default function HomePage() {
               title: "Automatic 3-Way Split",
               status: "LIVE ON TESTNET",
               statusTone: "emerald",
-              desc: "Every invoice or diaspora transfer divides instantly into Wallet, Yield, and Spend destinations in one settlement.",
+              desc: "Every invoice or diaspora transfer divides instantly into wallet, savings, and spend destinations in one settlement.",
               cta: "Inspect live checkout",
               href: "/pay/1001",
               icon: Split,
@@ -308,7 +308,7 @@ export default function HomePage() {
               title: "Orbit Vault",
               status: "LIVE ON TESTNET",
               statusTone: "emerald",
-              desc: "Give family, staff, or agents a weekly spending cap with approved merchants, 1-tap freeze, and a quantum-safe emergency lock.",
+              desc: "Give family, staff, or agents a weekly spending cap with approved merchants, one-tap pause, and an emergency backup lock (post-quantum guardian).",
               cta: "Manage budgets",
               href: "/vault",
               icon: ShieldCheck,
@@ -318,7 +318,7 @@ export default function HomePage() {
               title: "Orbit Rails & FX Guard",
               status: "TESTNET + MAINNET ADAPTERS",
               statusTone: "amber",
-              desc: "Guarded USD/NGN rates that halt if feeds disagree, live Testnet SEP-24 ramp, plus mainnet African anchor & bridge adapters.",
+              desc: "Safety-checked USD/NGN rates that pause if price feeds disagree, a live Testnet cash-in/out test ramp (SEP-24), plus mainnet African cash partners still in adapter stage — not live yet.",
               cta: "Check rates & rails",
               href: "/rails",
               icon: Globe,

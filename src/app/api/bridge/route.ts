@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { humanizeError } from "@/lib/human-error";
 import { z } from "zod";
 import {
   getBridgeSnapshot,
@@ -23,7 +24,7 @@ export async function GET() {
           liveDepositEnabled: false,
         },
         error:
-          err instanceof Error ? err.message : "Could not load bridge tokens",
+          humanizeError(err),
       },
       { status: 200 }
     );
@@ -72,7 +73,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(data);
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Bridge request failed" },
+      { error: humanizeError(err) },
       { status: 400 }
     );
   }

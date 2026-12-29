@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { humanizeError } from "@/lib/human-error";
 import {
   createWalletDemo,
   fundTestnetAccount,
@@ -47,7 +48,7 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Friendbot funding failed" },
+      { error: humanizeError(err) },
       { status: 500 }
     );
   }

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { humanizeError } from "@/lib/human-error";
 import { z } from "zod";
 import {
   getSep24Snapshot,
@@ -76,7 +77,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          err instanceof Error ? err.message : "SEP-24 interactive request failed",
+          humanizeError(err),
       },
       { status: 400 }
     );

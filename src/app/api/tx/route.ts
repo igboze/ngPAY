@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { humanizeError } from "@/lib/human-error";
 import { nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { z } from "zod";
 import {
@@ -279,7 +280,7 @@ export async function POST(req: NextRequest) {
     }
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Transaction build/submit failed" },
+      { error: humanizeError(err) },
       { status: 400 }
     );
   }

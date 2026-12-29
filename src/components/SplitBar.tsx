@@ -39,7 +39,7 @@ export function SplitBar({
           compact ? "h-2" : "h-3"
         }`}
         role="img"
-        aria-label={`Split: ${w}% Wallet, ${y}% Yield, ${s}% Spend`}
+        aria-label={`Split: ${w}% Wallet, ${y}% Savings, ${s}% Spend`}
       >
         {w > 0 && (
           <div
@@ -77,7 +77,7 @@ export function SplitBar({
             style={{ backgroundColor: "#34D399" }}
           />
           <span>
-            {y} YIELD{amounts?.yield ? ` · ${amounts.yield}` : ""}
+            {y} SAVINGS{amounts?.yield ? ` · ${amounts.yield}` : ""}
           </span>
         </span>
         <span className="inline-flex items-center gap-1.5 text-[#F59E0B]">
