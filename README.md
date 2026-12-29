@@ -137,3 +137,13 @@ flowchart LR
 ## License
 
 MIT — Open-source submission for **Stellar Hacks: Full Orbit**.
+
+## Agent Payments: x402 + MCP (Stellar Testnet prototype)
+
+ngPAY Orbit is operable by AI agents, with guardrails. **Testnet prototype — no real funds move; mainnet is refused in code.**
+
+- **x402 paywall:** `GET /api/x402/pay/[linkId]` and `/api/x402/resource` implement the x402 v2 `exact` scheme on `stellar:testnet`. Unpaid requests get HTTP 402 with payment requirements addressed to the Orbit Link's `W...` muxed address; paid requests are verified/settled via the Built on Stellar facilitator (or a clearly-labelled mock verifier when no facilitator key is configured) and return a receipt with the wallet/savings/spend split. Replay of a payment proof is rejected.
+- **MCP server:** `npm run mcp` (stdio) or `POST /api/mcp` (JSON-RPC) exposes `fx_guard_status`, `quote_fx`, `list_links`, `get_link`, `create_payment_link`, `pay_link`, `get_balance`, `inspect_vault`, `set_budget` — the same `orbit-service` engine behind Web + Telegram parity.
+- **Guardrails:** per-call/daily USD caps, allowlists, human-confirmation threshold, testnet-only enforcement. AI proposes, policy constrains, human owns.
+
+Full guide: [docs/x402-mcp.md](docs/x402-mcp.md). Tests: `npm run test:agent`.
