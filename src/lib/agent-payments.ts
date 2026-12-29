@@ -24,6 +24,7 @@ export interface AgentPaymentConfig {
   maxPerCallUsd: number;
   maxDailyUsd: number;
   confirmThresholdUsd: number;
+  maxBudgetProposalUsd: number; // proposal-only ceiling, separate from payment caps
   allowlistedLinkIds: string[]; // empty = any testnet link
   allowlistedRecipients: string[]; // empty = any
 }
@@ -52,6 +53,7 @@ export function loadAgentPaymentConfig(
     maxPerCallUsd: num(env.AGENT_MAX_PER_CALL_USD, 5),
     maxDailyUsd: num(env.AGENT_MAX_DAILY_USD, 25),
     confirmThresholdUsd: num(env.AGENT_CONFIRM_THRESHOLD_USD, 1),
+    maxBudgetProposalUsd: num(env.AGENT_MAX_BUDGET_PROPOSAL_USD, 10_000),
     allowlistedLinkIds: list(env.AGENT_ALLOWLIST_LINK_IDS),
     allowlistedRecipients: list(env.AGENT_ALLOWLIST_RECIPIENTS),
   };
@@ -158,6 +160,65 @@ export function checkSpendGuardrails(
   }
 }
 
+/**
+ * Guardrails for budget *proposals* (set_budget). A proposal moves no funds —
+ * a human executes it in Web/Telegram — so it gets its own ceiling instead of
+ * the $5 payment cap, while keeping testnet, allowlist and confirm rules.
+ */
+export function checkBudgetProposalGuardrails(
+  cfg: AgentPaymentConfig,
+  req: SpendRequest
+): void {
+  assertTestnet(cfg);
+  if (!Number.isFinite(req.amountUsd) || req.amountUsd <= 0) {
+    throw new GuardrailError("invalid_amount", "Weekly budget cap must be a positive USD value.");
+  }
+  if (req.amountUsd > cfg.maxBudgetProposalUsd) {
+    throw new GuardrailError(
+      "budget_proposal_cap",
+      `Proposed weekly cap $${req.amountUsd.toFixed(2)} exceeds the budget-proposal ceiling of $${cfg.maxBudgetProposalUsd.toFixed(2)}. A human must raise AGENT_MAX_BUDGET_PROPOSAL_USD or set the budget manually.`
+    );
+  }
+  if (
+    cfg.allowlistedRecipients.length &&
+    req.recipient &&
+    !cfg.allowlistedRecipients.includes(req.recipient)
+  ) {
+    throw new GuardrailError(
+      "recipient_not_allowlisted",
+      "Recipient is not on the agent allowlist."
+    );
+  }
+  if (req.amountUsd > cfg.confirmThresholdUsd && !req.humanConfirmed) {
+    throw new GuardrailError(
+      "human_confirmation_required",
+      `Proposed weekly cap $${req.amountUsd.toFixed(2)} is above the $${cfg.confirmThresholdUsd.toFixed(2)} confirm threshold. Re-call with humanConfirmed=true only after a human approves this exact budget.`
+    );
+  }
+}
+
+/** Validate quote_fx tool input; throws GuardrailError with a human message. */
+export function validateQuoteFxInput(args: Record<string, unknown>): {
+  amount: number;
+  from: "NGN" | "USD" | "XLM";
+} {
+  const amount = Number(args.amount);
+  const from = String(args.from ?? "").toUpperCase();
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new GuardrailError(
+      "invalid_quote_input",
+      'quote_fx needs a positive numeric amount, e.g. amount=100000, from=NGN.'
+    );
+  }
+  if (from !== "NGN" && from !== "USD" && from !== "XLM") {
+    throw new GuardrailError(
+      "invalid_quote_input",
+      'quote_fx from must be one of NGN, USD, XLM, e.g. amount=100000, from=NGN.'
+    );
+  }
+  return { amount, from };
+}
+
 /* ------------------------------ x402 ------------------------------------ */
 export interface PaymentRequirements {
   scheme: "exact";
@@ -166,7 +227,15 @@ export interface PaymentRequirements {
   asset: string;
   payTo: string;
   maxTimeoutSeconds: number;
-  extra: { areFeesSponsored: boolean; ngpayLinkId?: string; description: string };
+  extra: {
+    areFeesSponsored: boolean;
+    ngpayLinkId?: string;
+    /** Link's CAP-84 W... muxed address (attribution; settlement payTo is the router). */
+    ngpayLinkAddress?: string;
+    /** How settlement is attributed when payTo is the router contract. */
+    ngpaySettlement?: "router_attributed_to_link";
+    description: string;
+  };
 }
 
 export function usdToAtomic(amountUsd: number, decimals = 7): string {
@@ -175,7 +244,13 @@ export function usdToAtomic(amountUsd: number, decimals = 7): string {
 
 export function buildPaymentRequirements(
   cfg: AgentPaymentConfig,
-  opts: { payTo: string; linkId?: string; priceUsd?: number; resource: string }
+  opts: {
+    payTo: string;
+    linkId?: string;
+    linkAddress?: string;
+    priceUsd?: number;
+    resource: string;
+  }
 ): { x402Version: 2; accepts: PaymentRequirements[]; resource: string; error: string } {
   assertTestnet(cfg);
   const price = opts.priceUsd ?? cfg.priceUsd;
@@ -194,7 +269,11 @@ export function buildPaymentRequirements(
         extra: {
           areFeesSponsored: true,
           ngpayLinkId: opts.linkId,
-          description: `ngPAY Orbit testnet payment${opts.linkId ? ` to Orbit Link #${opts.linkId}` : ""} — $${price.toFixed(2)} (testnet, no real funds). Revenue auto-splits wallet/savings/spend on the link.`,
+          ngpayLinkAddress: opts.linkAddress,
+          ngpaySettlement: opts.linkId ? "router_attributed_to_link" : undefined,
+          description: opts.linkId
+            ? `ngPAY Orbit testnet payment for Orbit Link #${opts.linkId} — $${price.toFixed(2)} (testnet, no real funds). Settles to the ngPAY router contract and is attributed to link #${opts.linkId}; receipt shows the wallet/savings/spend allocation.`
+            : `ngPAY Orbit testnet payment — $${price.toFixed(2)} (testnet, no real funds).`,
         },
       },
     ],

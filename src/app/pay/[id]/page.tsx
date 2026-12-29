@@ -67,23 +67,30 @@ export default function PayLinkCheckoutPage() {
   const loadData = useCallback(async () => {
     setError(null);
     setLoading(true);
-    const [linkRes, oracleRes] = await Promise.all([
-      fetch(`/api/router?linkId=${encodeURIComponent(id)}`),
-      fetch("/api/oracles"),
-    ]);
-    const linkJson = await linkRes.json().catch(() => null);
-    if (!linkRes.ok || !linkJson?.link) {
+    try {
+      const [linkRes, oracleRes] = await Promise.all([
+        fetch(`/api/router?linkId=${encodeURIComponent(id)}`),
+        fetch("/api/oracles"),
+      ]);
+      const linkJson = await linkRes.json().catch(() => null);
+      if (!linkRes.ok || !linkJson?.link) {
+        // Invoice-specific not-found state (not the generic 404).
+        setNotFound(true);
+        setData(null);
+      } else {
+        setNotFound(false);
+        setData(linkJson);
+      }
+      if (oracleRes.ok) {
+        const o = await oracleRes.json();
+        if (o?.fx?.ngnPerUsd) setNgnPerUsd(o.fx.ngnPerUsd);
+        if (o?.crypto?.xlmUsd) setXlmUsd(o.crypto.xlmUsd);
+      }
+    } catch {
       setNotFound(true);
       setData(null);
-    } else {
-      setNotFound(false);
-      setData(linkJson);
-    }
-    setLoading(false);
-    if (oracleRes.ok) {
-      const o = await oracleRes.json();
-      if (o?.fx?.ngnPerUsd) setNgnPerUsd(o.fx.ngnPerUsd);
-      if (o?.crypto?.xlmUsd) setXlmUsd(o.crypto.xlmUsd);
+    } finally {
+      setLoading(false);
     }
   }, [id]);
 
