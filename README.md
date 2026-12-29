@@ -2,6 +2,10 @@
 
 **100% Native Stellar Protocol 30 ("Bell") · Full Web App + Telegram Bot & Mini App Parity · Built for [Stellar Hacks: Full Orbit](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail).**
 
+- **Live Production App (Cloudflare Workers):** https://ngpay-orbit.igbozeigboze.workers.dev
+- **Shareable CAP-84 `W...` Live Checkout:** https://ngpay-orbit.igbozeigboze.workers.dev/pay/1001
+- **Interactive Telegram Bot Simulator & Webhook:** https://ngpay-orbit.igbozeigboze.workers.dev/telegram
+
 ngPAY Orbit turns Stellar into a unified, self-custodial dollar, Naira FX, yield, and programmable spend operating system for African freelancers, diaspora families, SMEs, and cross-border teams — accessible identically from **Web** and directly inside **Telegram (Telegram Mini App + Bot commands)**.
 
 ---
