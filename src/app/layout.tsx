@@ -3,6 +3,7 @@ import Script from "next/script";
 import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { TelegramProvider } from "@/components/TelegramProvider";
+import { PwaProvider } from "@/components/PwaManager";
 import { WalletProvider } from "@/components/WalletProvider";
 import { OrbitShell } from "@/components/OrbitShell";
 
@@ -22,8 +23,14 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://ngpay-orbit.igbozeigboze.workers.dev"),
   title: "ngPAY Orbit — Money That Routes Itself",
   description:
-    "One link. Every destination. Africa-to-global programmable money on Stellar (Web + Telegram Bot + Mini App): W... muxed payment links that auto-split wallet / yield / spend, dual-oracle FX guard, delegated policy vault with post-quantum guardian.",
+    "One link. Every destination. Africa-to-global programmable money on Stellar (Web App, Mobile PWA, and Telegram Bot + Mini App).",
+  manifest: "/manifest.webmanifest",
   icons: { icon: "/icon.svg", apple: "/brand/app-icon.svg" },
+  appleWebApp: {
+    capable: true,
+    title: "ngPAY Orbit",
+    statusBarStyle: "black-translucent",
+  },
   openGraph: {
     title: "ngPAY Orbit — Money That Routes Itself",
     description:
@@ -43,6 +50,8 @@ export const viewport: Viewport = {
   themeColor: "#050908",
   width: "device-width",
   initialScale: 1,
+  maximumScale: 1,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({
@@ -52,15 +61,17 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className={`dark ${jakarta.variable} ${jetbrains.variable}`}>
-      <body className="min-h-screen bg-[#050908] text-[#F3F7F5] antialiased selection:bg-emerald-500/30">
+      <body className="min-h-screen bg-[#050908] text-[#F3F7F5] antialiased selection:bg-[#10B981]/30">
         <Script
           src="https://telegram.org/js/telegram-web-app.js"
           strategy="beforeInteractive"
         />
         <TelegramProvider>
-          <WalletProvider>
-            <OrbitShell>{children}</OrbitShell>
-          </WalletProvider>
+          <PwaProvider>
+            <WalletProvider>
+              <OrbitShell>{children}</OrbitShell>
+            </WalletProvider>
+          </PwaProvider>
         </TelegramProvider>
       </body>
     </html>

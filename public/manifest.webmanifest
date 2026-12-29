@@ -1,0 +1,48 @@
+{
+  "name": "ngPAY Orbit",
+  "short_name": "ngPAY Orbit",
+  "description": "Money that routes itself. One link. Every destination. Africa-to-global programmable money, built on Stellar.",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#050908",
+  "theme_color": "#050908",
+  "categories": ["finance", "business", "productivity"],
+  "icons": [
+    {
+      "src": "/brand/app-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Create Payment Link",
+      "short_name": "Create Link",
+      "url": "/links"
+    },
+    {
+      "name": "Orbit Vault Budgets",
+      "short_name": "Vault",
+      "url": "/vault"
+    },
+    {
+      "name": "FX Guard & Rails",
+      "short_name": "FX & Rails",
+      "url": "/rails"
+    },
+    {
+      "name": "Telegram Bot",
+      "short_name": "Telegram",
+      "url": "/telegram"
+    }
+  ]
+}

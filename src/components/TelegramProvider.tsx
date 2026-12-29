@@ -134,6 +134,7 @@ export function TelegramProvider({ children }: { children: React.ReactNode }) {
 
   const haptic = useCallback(
     (type: "light" | "medium" | "success" | "error" = "light") => {
+      if (!isTelegram) return;
       const wa = getWebApp();
       if (!wa?.HapticFeedback) return;
       if (type === "success" || type === "error") {
@@ -142,7 +143,7 @@ export function TelegramProvider({ children }: { children: React.ReactNode }) {
         wa.HapticFeedback.impactOccurred?.(type);
       }
     },
-    []
+    [isTelegram]
   );
 
   const openExternalUrl = useCallback((url: string) => {

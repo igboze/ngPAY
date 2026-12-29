@@ -13,6 +13,7 @@ import {
   ArrowUpRight,
   ChevronDown,
   Play,
+  Share2,
 } from "lucide-react";
 import { SplitBar } from "@/components/SplitBar";
 import { fromStroops, shortenStellar } from "@/lib/format";
@@ -47,13 +48,13 @@ interface DemoResult {
 }
 
 const PRESETS = [
-  { label: "Freelancer (60 / 25 / 15)", w: 60, y: 25, s: 15 },
-  { label: "Balanced (50 / 30 / 20)", w: 50, y: 30, s: 20 },
-  { label: "Savings First (30 / 50 / 20)", w: 30, y: 50, s: 20 },
+  { label: "Freelancer", w: 60, y: 25, s: 15 },
+  { label: "Balanced", w: 50, y: 30, s: 20 },
+  { label: "Save More", w: 30, y: 50, s: 20 },
 ];
 
 export default function LinksPage() {
-  const { publicKey, canSign, createDemoWallet, executeContractCall } =
+  const { publicKey, canSign, openWalletModal, executeContractCall } =
     useStellarWallet();
   const { haptic } = useTelegram();
 
@@ -87,7 +88,6 @@ export default function LinksPage() {
   } | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
 
-  // Advanced address inspector state (collapsed by default)
   const [muxedIdInput, setMuxedIdInput] = useState("1001");
   const [encodedW, setEncodedW] = useState<{ wAddress: string; qrDataUrl?: string } | null>(null);
   const [decodeInput, setDecodeInput] = useState("");
@@ -114,16 +114,39 @@ export default function LinksPage() {
     setTimeout(() => setCopied(null), 1500);
   };
 
+  const shareLink = async (linkId: string, linkTitle: string) => {
+    const url = `${window.location.origin}/pay/${linkId}`;
+    if (typeof navigator !== "undefined" && navigator.share) {
+      try {
+        await navigator.share({
+          title: `Pay ${linkTitle} — ngPAY Orbit`,
+          text: `Pay "${linkTitle}" via ngPAY Orbit`,
+          url,
+        });
+        return;
+      } catch {
+        // fallback to clipboard copy
+      }
+    }
+    copy(`share-${linkId}`, url);
+  };
+
   const splitSum = walletPct + yieldPct + spendPct;
 
   const handleWalletCreateLink = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setWalletTxResult(null);
+
+    if (!canSign) {
+      openWalletModal();
+      return;
+    }
     if (splitSum !== 100) {
       setError("Your Wallet, Yield, and Spend percentages must total 100%.");
       return;
     }
+
     setBusy(true);
     try {
       const res = await executeContractCall({
@@ -224,23 +247,18 @@ export default function LinksPage() {
   };
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="space-y-1.5">
-          <div className="mono-label text-[#34D399]">
-            Orbit Links · Live on Stellar Testnet
-          </div>
-          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[#F3F7F5]">
-            One payment link that splits itself.
-          </h1>
-          <p className="text-sm sm:text-base text-[#9FB3AA] max-w-2xl">
-            Send one link to any client or family member. When they pay, the
-            transfer automatically splits into your wallet, yield, and spending
-            destinations in one settlement — powered by Stellar&apos;s{" "}
-            <span className="font-mono text-[#F3F7F5]">W...</span> muxed
-            addresses (CAP-84).
-          </p>
+    <div className="space-y-7">
+      <div className="space-y-1.5">
+        <div className="mono-label text-[#34D399]">
+          Orbit Links · Live on Stellar Testnet
         </div>
+        <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-[#F3F7F5]">
+          Create a payment link in seconds.
+        </h1>
+        <p className="text-sm sm:text-base text-[#9FB3AA] max-w-2xl">
+          Share one link with any client or family member. Every payment splits
+          automatically into your wallet, yield, and spend destinations.
+        </p>
       </div>
 
       {error && (
@@ -251,8 +269,8 @@ export default function LinksPage() {
       )}
 
       <div className="grid lg:grid-cols-12 gap-6">
-        {/* Left: Create & Route Form */}
-        <div className="lg:col-span-7 glass-panel rounded-2xl p-6 space-y-6">
+        {/* Left: Easy Link Creator */}
+        <div className="lg:col-span-7 glass-panel rounded-2xl p-5 sm:p-6 space-y-5">
           <div className="flex items-center gap-1.5 bg-[#050908] p-1 rounded-xl border border-white/[0.08]">
             <button
               type="button"
@@ -264,7 +282,7 @@ export default function LinksPage() {
               }`}
             >
               <Wallet className="w-3.5 h-3.5" />
-              Create With My Wallet
+              Create Payment Link
             </button>
             <button
               type="button"
@@ -276,7 +294,7 @@ export default function LinksPage() {
               }`}
             >
               <Play className="w-3.5 h-3.5" />
-              Instant Testnet Payment Test
+              Quick Split Test
             </button>
           </div>
 
@@ -286,26 +304,10 @@ export default function LinksPage() {
             }
             className="space-y-5"
           >
-            {tab === "wallet" && !canSign && (
-              <div className="rounded-xl bg-[#0B1210] border border-[#F59E0B]/30 p-3.5 text-xs text-[#F3F7F5] flex flex-wrap items-center justify-between gap-3">
-                <span className="text-[#9FB3AA]">
-                  Connect your Stellar wallet or spin up a free Testnet wallet
-                  to create links under your own address.
-                </span>
-                <button
-                  type="button"
-                  onClick={createDemoWallet}
-                  className="px-3.5 py-2 rounded-lg bg-[#10B981] text-[#050908] font-bold text-xs cursor-pointer shrink-0"
-                >
-                  Start Free Testnet Wallet
-                </button>
-              </div>
-            )}
-
             <div className="grid sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-[#9FB3AA] mb-1.5">
-                  What is this payment for?
+                  Payment title
                 </label>
                 <input
                   value={title}
@@ -313,13 +315,13 @@ export default function LinksPage() {
                   required
                   maxLength={60}
                   placeholder="e.g. Lagos Design Invoice"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.1] text-sm text-[#F3F7F5] outline-none focus:border-[#10B981]"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.1] text-sm text-[#F3F7F5] outline-none focus:border-[#10B981]"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-[#9FB3AA] mb-1.5">
-                  Link Type
+                  Purpose
                 </label>
                 <select
                   value={mode}
@@ -331,10 +333,10 @@ export default function LinksPage() {
                         | "GroupPool"
                     )
                   }
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.1] text-sm text-[#F3F7F5] outline-none focus:border-[#10B981]"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.1] text-sm text-[#F3F7F5] outline-none focus:border-[#10B981]"
                 >
                   <option value="FreelancerInvoice">Freelancer Invoice</option>
-                  <option value="PayForMe">Pay-for-Me / Diaspora Request</option>
+                  <option value="PayForMe">Pay-for-Me / Family Request</option>
                   <option value="GroupPool">Group Pool</option>
                 </select>
               </div>
@@ -343,8 +345,8 @@ export default function LinksPage() {
             <div>
               <label className="block text-xs font-medium text-[#9FB3AA] mb-1.5">
                 {tab === "wallet"
-                  ? "Target Amount (XLM · Stellar Testnet)"
-                  : "Simulated Payment Amount (XLM · Stellar Testnet)"}
+                  ? "Target amount (XLM · Testnet)"
+                  : "Test payment amount (XLM · Testnet)"}
               </label>
               <input
                 type="number"
@@ -356,15 +358,15 @@ export default function LinksPage() {
                     ? setTargetXlm(Number(e.target.value))
                     : setDepositXlm(Number(e.target.value))
                 }
-                className="w-full sm:w-56 px-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.1] font-mono text-sm text-[#F3F7F5] outline-none focus:border-[#10B981]"
+                className="w-full sm:w-56 min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.1] font-mono text-sm text-[#F3F7F5] outline-none focus:border-[#10B981]"
               />
             </div>
 
-            {/* Signature Split Bar Editor */}
+            {/* Split Bar Editor */}
             <div className="rounded-2xl bg-[#050908] border border-white/[0.08] p-4 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="mono-label text-[#F3F7F5]">
-                  Auto-Split Rules
+                  How Payments Split
                 </span>
                 <div className="flex flex-wrap gap-1.5">
                   {PRESETS.map((p) => (
@@ -376,9 +378,13 @@ export default function LinksPage() {
                         setYieldPct(p.y);
                         setSpendPct(p.s);
                       }}
-                      className="px-2 py-1 rounded-md bg-[#0B1210] hover:bg-white/[0.08] border border-white/[0.08] font-mono text-[10px] text-[#9FB3AA] hover:text-[#F3F7F5] cursor-pointer"
+                      className={`px-2.5 py-1 rounded-lg border font-mono text-[10px] cursor-pointer transition ${
+                        walletPct === p.w && yieldPct === p.y && spendPct === p.s
+                          ? "bg-[#10B981]/15 border-[#10B981]/40 text-[#34D399]"
+                          : "bg-[#0B1210] border-white/[0.08] text-[#9FB3AA] hover:text-[#F3F7F5]"
+                      }`}
                     >
-                      {p.w}/{p.y}/{p.s}
+                      {p.label} ({p.w}/{p.y}/{p.s})
                     </button>
                   ))}
                 </div>
@@ -401,7 +407,7 @@ export default function LinksPage() {
                     max={100}
                     value={walletPct}
                     onChange={(e) => setWalletPct(Number(e.target.value))}
-                    className="w-full px-2.5 py-2 rounded-lg bg-[#0B1210] border border-white/[0.1] font-mono text-sm text-[#F3F7F5]"
+                    className="w-full min-h-[40px] px-2.5 py-2 rounded-lg bg-[#0B1210] border border-white/[0.1] font-mono text-sm text-[#F3F7F5]"
                   />
                 </div>
                 <div>
@@ -414,7 +420,7 @@ export default function LinksPage() {
                     max={100}
                     value={yieldPct}
                     onChange={(e) => setYieldPct(Number(e.target.value))}
-                    className="w-full px-2.5 py-2 rounded-lg bg-[#0B1210] border border-white/[0.1] font-mono text-sm text-[#F3F7F5]"
+                    className="w-full min-h-[40px] px-2.5 py-2 rounded-lg bg-[#0B1210] border border-white/[0.1] font-mono text-sm text-[#F3F7F5]"
                   />
                 </div>
                 <div>
@@ -427,7 +433,7 @@ export default function LinksPage() {
                     max={100}
                     value={spendPct}
                     onChange={(e) => setSpendPct(Number(e.target.value))}
-                    className="w-full px-2.5 py-2 rounded-lg bg-[#0B1210] border border-white/[0.1] font-mono text-sm text-[#F3F7F5]"
+                    className="w-full min-h-[40px] px-2.5 py-2 rounded-lg bg-[#0B1210] border border-white/[0.1] font-mono text-sm text-[#F3F7F5]"
                   />
                 </div>
               </div>
@@ -473,9 +479,9 @@ export default function LinksPage() {
             )}
 
             <button
-              disabled={busy || splitSum !== 100 || (tab === "wallet" && !canSign)}
+              disabled={busy || splitSum !== 100}
               type="submit"
-              className={`w-full py-3.5 rounded-xl disabled:opacity-45 font-extrabold text-sm cursor-pointer transition ${
+              className={`w-full min-h-[48px] py-3.5 rounded-xl disabled:opacity-45 font-extrabold text-sm cursor-pointer transition ${
                 tab === "wallet"
                   ? "bg-[#10B981] hover:bg-[#34D399] text-[#050908]"
                   : "bg-[#F59E0B] hover:bg-[#F59E0B]/90 text-[#050908]"
@@ -483,34 +489,46 @@ export default function LinksPage() {
             >
               {busy
                 ? tab === "wallet"
-                  ? "Creating Orbit Link on Stellar Testnet..."
-                  : "Creating Link & Routing Live Testnet Payment (~15s)..."
+                  ? "Creating Payment Link..."
+                  : "Creating Link & Testing Split (~15s)..."
                 : tab === "wallet"
-                ? `Create Orbit Link${publicKey ? ` · ${shortenStellar(publicKey, 4)}` : ""}`
-                : `Test Live ${depositXlm} XLM Split on Stellar Testnet`}
+                ? canSign
+                  ? `Create Payment Link · ${shortenStellar(publicKey || "", 4)}`
+                  : "Connect Wallet & Create Link"
+                : `Test Live ${depositXlm} XLM Split`}
             </button>
 
             {walletTxResult && (
               <div className="rounded-2xl bg-[#10B981]/10 border border-[#10B981]/35 p-4 space-y-3 text-xs">
                 <div className="flex items-center gap-2 font-bold text-[#34D399]">
                   <CheckCircle2 className="w-4 h-4" />
-                  Orbit Link #{walletTxResult.linkId} is live on Stellar Testnet.
+                  Payment Link #{walletTxResult.linkId} is ready to share!
                 </div>
-                <div className="flex flex-wrap gap-3">
+                <div className="flex flex-wrap gap-2.5">
                   <Link
                     href={`/pay/${walletTxResult.linkId}`}
                     className="px-3.5 py-2 rounded-lg bg-[#10B981] text-[#050908] font-bold inline-flex items-center gap-1"
                   >
-                    Open Shareable Checkout (/pay/{walletTxResult.linkId})
+                    Open Checkout
                     <ArrowUpRight className="w-3.5 h-3.5" />
                   </Link>
+                  <button
+                    type="button"
+                    onClick={() => shareLink(walletTxResult.linkId, title)}
+                    className="px-3.5 py-2 rounded-lg bg-[#050908] border border-white/[0.12] text-[#F3F7F5] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Share2 className="w-3.5 h-3.5 text-[#34D399]" />
+                    {copied === `share-${walletTxResult.linkId}`
+                      ? "Link Copied"
+                      : "Share Link"}
+                  </button>
                   <a
                     href={walletTxResult.explorerUrl}
                     target="_blank"
                     rel="noreferrer"
                     className="px-3 py-2 rounded-lg bg-[#050908] text-[#38BDF8] hover:underline font-mono inline-flex items-center gap-1"
                   >
-                    Verify on ledger ({shortenStellar(walletTxResult.hash, 5)})
+                    Ledger ({shortenStellar(walletTxResult.hash, 5)})
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 </div>
@@ -570,21 +588,21 @@ export default function LinksPage() {
 
         {/* Right: Active Shareable Orbit Links */}
         <div className="lg:col-span-5 space-y-5">
-          <div className="glass-panel rounded-2xl p-6 space-y-4">
+          <div className="glass-panel rounded-2xl p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-base text-[#F3F7F5] flex items-center gap-2">
                 <Link2 className="w-4 h-4 text-[#10B981]" />
-                Active Orbit Links
+                Your Shareable Links
               </h2>
               <span className="font-mono text-[11px] text-[#9FB3AA]">
-                {links.length} ON LEDGER
+                {links.length} ACTIVE
               </span>
             </div>
 
             {links.length === 0 ? (
               <p className="text-xs text-[#9FB3AA]">
-                Create your first Orbit Link on the left to generate a shareable
-                checkout page and QR code.
+                Create your first link on the left to get a shareable checkout
+                page and QR code.
               </p>
             ) : (
               <div className="space-y-3 max-h-[460px] overflow-y-auto pr-1">
@@ -622,20 +640,15 @@ export default function LinksPage() {
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06] text-xs">
                       <button
                         type="button"
-                        onClick={() =>
-                          copy(
-                            `url-${l.id}`,
-                            `${window.location.origin}/pay/${l.id}`
-                          )
-                        }
+                        onClick={() => shareLink(l.id, l.title)}
                         className="inline-flex items-center gap-1.5 text-[#9FB3AA] hover:text-[#F3F7F5] cursor-pointer"
                       >
-                        {copied === `url-${l.id}` ? (
+                        {copied === `share-${l.id}` ? (
                           <Check className="w-3.5 h-3.5 text-[#10B981]" />
                         ) : (
                           <Copy className="w-3.5 h-3.5" />
                         )}
-                        {copied === `url-${l.id}` ? "Copied link" : "Copy checkout URL"}
+                        {copied === `share-${l.id}` ? "Copied link" : "Share / Copy"}
                       </button>
                       <Link
                         href={`/pay/${l.id}`}
@@ -650,11 +663,10 @@ export default function LinksPage() {
             )}
           </div>
 
-          {/* Collapsible Advanced W... Address Inspector (keeps main view clean) */}
           <details className="glass-panel rounded-2xl p-5 group">
             <summary className="list-none cursor-pointer flex items-center justify-between text-xs text-[#9FB3AA] hover:text-[#F3F7F5]">
               <span className="mono-label">
-                Advanced: Inspect / Decode W... Address (CAP-84)
+                Advanced: Inspect / Decode W... Address
               </span>
               <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" />
             </summary>
@@ -671,7 +683,7 @@ export default function LinksPage() {
                   onClick={handleEncode}
                   className="px-3.5 py-2 rounded-xl bg-[#10B981] text-[#050908] font-bold text-xs cursor-pointer"
                 >
-                  Encode W...
+                  Encode
                 </button>
               </div>
               {encodedW && (

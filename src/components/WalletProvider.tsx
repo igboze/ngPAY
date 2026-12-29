@@ -385,6 +385,21 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         window.localStorage.removeItem(STORAGE_DEMO_SECRET);
 
         setWalletModalOpen(false);
+
+        // If connecting a brand-new 0 XLM Testnet wallet, auto-activate it via Friendbot seamlessly
+        const balRes = await fetch(
+          `/api/wallet?publicKey=${encodeURIComponent(address)}`
+        );
+        if (balRes.ok) {
+          const balData = await balRes.json();
+          if (!balData.funded) {
+            await fetch("/api/wallet", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ publicKey: address }),
+            }).catch(() => {});
+          }
+        }
         await refreshBalanceFor(address);
       } catch (err) {
         setWalletError(extractWalletError(err));
@@ -495,12 +510,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         throw new Error("Connect a Stellar wallet first.");
       }
 
-      if (balanceLoaded && !funded) {
-        throw new Error(
-          "Your Stellar Testnet account has 0 XLM and is not activated yet. Click 'Activate Free (+10,000 Testnet XLM)' in the top banner first."
-        );
-      }
-
+      // Server-side `prepare` auto-activates unfunded 0 XLM Testnet wallets via Friendbot seamlessly
       const prepRes = await fetch("/api/tx", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

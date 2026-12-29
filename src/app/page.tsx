@@ -12,13 +12,17 @@ import {
   CheckCircle2,
   ChevronDown,
   Split,
+  Smartphone,
+  Wallet,
+  QrCode,
 } from "lucide-react";
 import { SplitBar } from "@/components/SplitBar";
+import { useStellarWallet } from "@/components/WalletProvider";
+import { usePwa } from "@/components/PwaManager";
 import { formatNgn, formatUsd, fromStroops, shortenStellar } from "@/lib/format";
 import { stellarExpertContractUrl, stellarExpertTxUrl } from "@/lib/stellar-config";
 
 interface HealthResponse {
-  latestLedger: { sequence: number; protocolVersion: number } | null;
   contracts: {
     router: string;
     oracleGuard: string;
@@ -29,16 +33,12 @@ interface HealthResponse {
 interface OracleResponse {
   fx: {
     ngnPerUsd: number;
-    eurUsd: number | null;
-    gbpUsd: number | null;
-    source: string;
   };
   crypto: {
     xlmUsd: number | null;
   };
   guardedOnChain?: {
     xlmGuard?: { spread_bps?: number } | null;
-    eurGuard?: { spread_bps?: number } | null;
   };
 }
 
@@ -46,22 +46,19 @@ interface RouterEvent {
   id: string;
   ledger: number;
   txHash: string;
-  topics: unknown[];
   value?: Record<string, unknown> | null;
 }
 
 interface RouterResponse {
   stats: {
-    total_links: string;
     total_deposits: string;
-    total_volume: string;
   };
   events: RouterEvent[];
 }
 
 function describeReceipt(ev: RouterEvent): string {
   const v = ev.value && typeof ev.value === "object" ? ev.value : null;
-  if (!v) return "On-chain payment event";
+  if (!v) return "Verified payment event";
   if ("total_amount" in v) {
     const total = fromStroops(String(v.total_amount)).toFixed(1);
     const w = fromStroops(String(v.to_wallet || "0")).toFixed(1);
@@ -72,10 +69,12 @@ function describeReceipt(ev: RouterEvent): string {
   if ("target_amount" in v) {
     return `Created Orbit Link — split ${Number(v.split_wallet_bps || 0) / 100}% / ${Number(v.split_yield_bps || 0) / 100}% / ${Number(v.split_spend_bps || 0) / 100}%`;
   }
-  return "Verified Stellar ledger update";
+  return "Verified ledger activity";
 }
 
 export default function HomePage() {
+  const { publicKey, xlmBalance, openWalletModal } = useStellarWallet();
+  const { canInstall, openInstallSheet } = usePwa();
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [oracles, setOracles] = useState<OracleResponse | null>(null);
   const [routerData, setRouterData] = useState<RouterResponse | null>(null);
@@ -88,14 +87,99 @@ export default function HomePage() {
   }, []);
 
   const ngnRate = oracles?.fx?.ngnPerUsd ?? 1400;
+  const xlmUsd = oracles?.crypto?.xlmUsd ?? 0.11;
   const xlmSpread = oracles?.guardedOnChain?.xlmGuard?.spread_bps;
   const ngnTotal = previewUsd * ngnRate;
+  const walletUsdValue = xlmBalance * xlmUsd;
+  const walletNgnValue = walletUsdValue * ngnRate;
 
   return (
-    <div className="space-y-10">
-      {/* User-Centric Hero with Orbit Rings Backdrop */}
+    <div className="space-y-8 sm:space-y-10">
+      {/* Mobile-App First Balance & Quick Actions Dashboard (Mobile View) */}
+      <section className="md:hidden orbit-card rounded-3xl p-5 space-y-5">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="mono-label text-[#34D399]">
+              {publicKey ? "Your Testnet Balance" : "ngPAY Orbit Mobile"}
+            </div>
+            {publicKey ? (
+              <>
+                <div className="text-3xl font-extrabold font-mono text-[#F3F7F5] mt-1">
+                  {formatNgn(walletNgnValue)}
+                </div>
+                <div className="text-xs font-mono text-[#9FB3AA] mt-0.5">
+                  {formatUsd(walletUsdValue)} · {xlmBalance.toFixed(1)} XLM
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="text-2xl font-extrabold text-[#F3F7F5] mt-1">
+                  Money that routes itself.
+                </div>
+                <div className="text-xs text-[#9FB3AA] mt-0.5">
+                  Connect or create a free wallet to start in 5 seconds.
+                </div>
+              </>
+            )}
+          </div>
+          {canInstall && (
+            <button
+              type="button"
+              onClick={openInstallSheet}
+              className="px-2.5 py-1.5 rounded-xl bg-[#050908]/80 border border-white/[0.12] text-[11px] font-semibold text-[#34D399] inline-flex items-center gap-1 shrink-0 cursor-pointer"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              Install
+            </button>
+          )}
+        </div>
+
+        {!publicKey && (
+          <button
+            type="button"
+            onClick={openWalletModal}
+            className="w-full py-3 rounded-xl bg-[#10B981] text-[#050908] font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Wallet className="w-4 h-4" />
+            Connect or Start Free Wallet
+          </button>
+        )}
+
+        {/* Thumb-Friendly Quick Actions */}
+        <div className="grid grid-cols-4 gap-2 pt-1">
+          {[
+            { label: "New Link", href: "/links", icon: Link2, accent: true },
+            { label: "Pay #1001", href: "/pay/1001", icon: QrCode, accent: false },
+            { label: "Budget", href: "/vault", icon: ShieldCheck, accent: false },
+            { label: "FX Rates", href: "/rails", icon: Globe, accent: false },
+          ].map((a) => {
+            const Icon = a.icon;
+            return (
+              <Link
+                key={a.label}
+                href={a.href}
+                className="flex flex-col items-center gap-1.5 py-2.5 px-1 rounded-2xl bg-[#050908]/75 border border-white/[0.08] active:scale-95 transition"
+              >
+                <span
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                    a.accent
+                      ? "bg-[#10B981] text-[#050908]"
+                      : "bg-[#0B1210] text-[#34D399]"
+                  }`}
+                >
+                  <Icon className="w-4 h-4" strokeWidth={2} />
+                </span>
+                <span className="text-[11px] font-semibold text-[#F3F7F5]">
+                  {a.label}
+                </span>
+              </Link>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Main Hero + Interactive Split Preview */}
       <section className="relative overflow-hidden rounded-3xl glass-panel p-6 sm:p-10">
-        {/* Subtle concentric orbit rings + one Solar Amber satellite dot (BRAND.md §5) */}
         <svg
           aria-hidden="true"
           viewBox="0 0 600 600"
@@ -133,26 +217,20 @@ export default function HomePage() {
 
         <div className="relative grid lg:grid-cols-12 gap-8 items-center">
           <div className="lg:col-span-7 space-y-5">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0B1210] border border-[#10B981]/30 text-[#34D399] mono-label">
-              <span>Live on Stellar Testnet</span>
-              <span className="text-white/20">·</span>
-              <span className="text-[#F3F7F5]">Web + Telegram</span>
-            </div>
-
-            <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight leading-[1.06] text-[#F3F7F5]">
+            <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-[1.06] text-[#F3F7F5]">
               Money that routes itself.{" "}
               <span className="text-[#10B981]">One link.</span>{" "}
               <span className="text-[#F59E0B]">Every destination.</span>
             </h1>
 
-            <p className="text-[#9FB3AA] text-base sm:text-lg max-w-2xl leading-relaxed">
+            <p className="text-[#9FB3AA] text-sm sm:text-lg max-w-2xl leading-relaxed">
               Share one payment link with any client or family member abroad.
-              Every incoming dollar splits automatically across your{" "}
+              Every payment splits automatically across your{" "}
               <strong className="text-[#F3F7F5]">wallet, yield, and spend</strong>{" "}
               — with guarded Naira FX rates, budgeted family allowances, and
-              identical access on the{" "}
+              identical access on{" "}
               <strong className="text-[#F3F7F5]">
-                Web App and Telegram (Bot + Mini App)
+                Web, Mobile App, and Telegram
               </strong>
               .
             </p>
@@ -177,12 +255,12 @@ export default function HomePage() {
                 className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.08] text-[#9FB3AA] hover:text-[#F3F7F5] font-semibold text-sm transition"
               >
                 <Send className="w-4 h-4 text-[#F59E0B]" strokeWidth={1.75} />
-                Open in Telegram
+                Use in Telegram
               </Link>
             </div>
           </div>
 
-          {/* Interactive User Outcome Preview Card */}
+          {/* Interactive Incoming Payment Simulator */}
           <div className="lg:col-span-5">
             <div className="orbit-card rounded-2xl p-6 space-y-5">
               <div className="flex items-start justify-between gap-3">
@@ -203,22 +281,18 @@ export default function HomePage() {
                 </span>
               </div>
 
-              {/* Interactive Incoming Payment Simulator */}
               <div className="space-y-3 pt-4 border-t border-white/[0.08]">
                 <div className="flex items-center justify-between gap-3">
-                  <label
-                    htmlFor="preview-usd"
-                    className="text-xs text-[#9FB3AA]"
-                  >
+                  <span className="text-xs text-[#9FB3AA]">
                     When a client pays you
-                  </label>
+                  </span>
                   <div className="flex items-center gap-1.5">
                     {[100, 500, 2000].map((amt) => (
                       <button
                         key={amt}
                         type="button"
                         onClick={() => setPreviewUsd(amt)}
-                        className={`px-2 py-1 rounded-lg font-mono text-[11px] cursor-pointer transition ${
+                        className={`px-2.5 py-1 rounded-lg font-mono text-[11px] cursor-pointer transition ${
                           previewUsd === amt
                             ? "bg-[#10B981] text-[#050908] font-bold"
                             : "bg-[#050908]/70 text-[#9FB3AA] hover:text-[#F3F7F5]"
@@ -267,7 +341,7 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Four Plain-English User Outcomes (Route · Split · Guard · Prove) */}
+      {/* Four Plain-English User Outcomes */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
@@ -276,9 +350,16 @@ export default function HomePage() {
               Built for how cross-border money actually moves
             </h2>
           </div>
-          <p className="text-xs font-mono text-[#9FB3AA]">
-            SAME ACTIONS ON WEB &amp; TELEGRAM
-          </p>
+          {canInstall && (
+            <button
+              type="button"
+              onClick={openInstallSheet}
+              className="text-xs font-semibold text-[#34D399] hover:underline inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              Install Mobile App
+            </button>
+          )}
         </div>
 
         <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -288,7 +369,7 @@ export default function HomePage() {
               title: "Orbit Links",
               status: "LIVE ON TESTNET",
               statusTone: "emerald",
-              desc: "Share one payment link or QR code. Clients pay once — funds settle straight to your rules without manual forwarding.",
+              desc: "Share one payment link or QR code. Clients pay once — funds route straight to your rules automatically.",
               cta: "Create a link",
               href: "/links",
               icon: Link2,
@@ -299,7 +380,7 @@ export default function HomePage() {
               status: "LIVE ON TESTNET",
               statusTone: "emerald",
               desc: "Every invoice or diaspora transfer divides instantly into Wallet, Yield, and Spend destinations in one settlement.",
-              cta: "Inspect live checkout",
+              cta: "Try live checkout",
               href: "/pay/1001",
               icon: Split,
             },
@@ -308,7 +389,7 @@ export default function HomePage() {
               title: "Orbit Vault",
               status: "LIVE ON TESTNET",
               statusTone: "emerald",
-              desc: "Give family, staff, or agents a weekly spending cap with approved merchants, 1-tap freeze, and a quantum-safe emergency lock.",
+              desc: "Give family, staff, or agents a weekly spending cap with approved merchants, 1-tap freeze, and a quantum-safe backup lock.",
               cta: "Manage budgets",
               href: "/vault",
               icon: ShieldCheck,
@@ -318,7 +399,7 @@ export default function HomePage() {
               title: "Orbit Rails & FX Guard",
               status: "TESTNET + MAINNET ADAPTERS",
               statusTone: "amber",
-              desc: "Guarded USD/NGN rates that halt if feeds disagree, live Testnet SEP-24 ramp, plus mainnet African anchor & bridge adapters.",
+              desc: "Guarded USD/NGN rates that halt if feeds disagree, live Testnet SEP-24 ramp, plus mainnet African anchor adapters.",
               cta: "Check rates & rails",
               href: "/rails",
               icon: Globe,
@@ -349,7 +430,7 @@ export default function HomePage() {
                   </p>
                 </div>
 
-                <div className="space-y-2.5 pt-2 border-t border-white/[0.06]">
+                <div className="space-y-2 pt-2 border-t border-white/[0.06]">
                   <div
                     className={`font-mono text-[10px] tracking-[0.1em] uppercase ${
                       card.statusTone === "amber"
@@ -360,7 +441,8 @@ export default function HomePage() {
                     {card.status}
                   </div>
                   <div className="text-xs font-semibold text-[#F3F7F5] inline-flex items-center gap-1 group-hover:gap-1.5 transition-all">
-                    {card.cta} <ArrowRight className="w-3.5 h-3.5 text-[#10B981]" />
+                    {card.cta}{" "}
+                    <ArrowRight className="w-3.5 h-3.5 text-[#10B981]" />
                   </div>
                 </div>
               </Link>
@@ -369,7 +451,7 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Pillar 4: Prove — Calm Verifiable Ledger Activity + Collapsible Contract Proof */}
+      {/* Recent Verified Activity + Quiet Ledger Verification Drawer */}
       <section className="glass-panel rounded-2xl p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -377,7 +459,7 @@ export default function HomePage() {
               Don&apos;t trust the screenshot. Check the ledger.
             </div>
             <h2 className="text-lg font-bold text-[#F3F7F5] mt-1">
-              Recent Verified Activity on Stellar Testnet
+              Recent Verified Activity
             </h2>
           </div>
           <Link
@@ -401,9 +483,6 @@ export default function HomePage() {
                     strokeWidth={1.75}
                   />
                   <span className="text-[#F3F7F5]">{describeReceipt(ev)}</span>
-                  <span className="font-mono text-[11px] text-[#9FB3AA]">
-                    L#{ev.ledger}
-                  </span>
                 </div>
                 <a
                   href={stellarExpertTxUrl(ev.txHash)}
@@ -419,16 +498,14 @@ export default function HomePage() {
           </div>
         ) : (
           <p className="text-xs text-[#9FB3AA]">
-            No recent Testnet receipts yet — create or pay an Orbit Link to record
-            a live receipt on Stellar Testnet.
+            Create or pay an Orbit Link to see live verified receipts here.
           </p>
         )}
 
-        {/* Quiet, collapsible ledger proof for auditors & judges (hidden by default so users stay focused) */}
         <details className="pt-3 border-t border-white/[0.06] group">
           <summary className="list-none cursor-pointer flex items-center justify-between text-xs text-[#9FB3AA] hover:text-[#F3F7F5]">
             <span className="mono-label">
-              Verify On-Chain Contracts &amp; Protocol Details (Stellar Testnet)
+              Verify On-Chain Contracts (Stellar Testnet)
             </span>
             <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" />
           </summary>
