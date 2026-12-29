@@ -1,4 +1,9 @@
+<p align="center"><img src="public/brand/logo-on-black.svg" alt="ngPAY Orbit" width="420" /></p>
+
 # ngPAY Orbit — Africa-to-Global Programmable Money OS on Stellar (Protocol 30 "Bell")
+
+> **Money that routes itself. One link. Every destination.**
+> Brand identity, logo files, tokens, and claim rules: [`BRAND.md`](./BRAND.md) (mandatory for contributors and AI agents).
 
 **100% Native Stellar Protocol 30 ("Bell") · Full Web App + Telegram Bot & Mini App Parity · Built for [Stellar Hacks: Full Orbit](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail).**
 

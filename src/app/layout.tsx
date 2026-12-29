@@ -19,10 +19,24 @@ const jetbrains = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "ngPAY Orbit — Africa-to-Global Programmable Dollar OS on Stellar",
+  metadataBase: new URL("https://ngpay-orbit.igbozeigboze.workers.dev"),
+  title: "ngPAY Orbit — Money That Routes Itself",
   description:
-    "Built on Stellar Protocol 30 'Bell' (Web + Telegram Bot + Mini App): CAP-84 W... Muxed Contract Payment & Auto-Split Router, Dual-Oracle NGN/USD Circuit Breaker (Reflector), Delegated Spending Vaults + CAP-87 Post-Quantum ML-DSA-65 Guardian, Circle CCTP & SEP-24 Anchors.",
-  icons: { icon: "/icon.svg" },
+    "One link. Every destination. Africa-to-global programmable money on Stellar (Web + Telegram Bot + Mini App): W... muxed payment links that auto-split wallet / yield / spend, dual-oracle FX guard, delegated policy vault with post-quantum guardian.",
+  icons: { icon: "/icon.svg", apple: "/brand/app-icon.svg" },
+  openGraph: {
+    title: "ngPAY Orbit — Money That Routes Itself",
+    description:
+      "One link. Every destination. Africa-to-global programmable money, built on Stellar.",
+    images: [{ url: "/brand/og.svg", width: 1200, height: 630, alt: "ngPAY Orbit" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "ngPAY Orbit — Money That Routes Itself",
+    description:
+      "One link. Every destination. Africa-to-global programmable money, built on Stellar.",
+    images: ["/brand/og.svg"],
+  },
 };
 
 export const viewport: Viewport = {

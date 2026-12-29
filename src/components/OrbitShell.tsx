@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { BrandMark } from "./BrandMark";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -88,9 +89,7 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
       <header className="sticky top-0 z-40 backdrop-blur-xl bg-[#050908]/85 border-b border-white/[0.08]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <Link href="/" className="flex items-center gap-2.5 group shrink-0">
-            <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-400/35 flex items-center justify-center font-extrabold text-sm text-emerald-400">
-              ng<span className="text-white">P</span>
-            </div>
+            <BrandMark className="w-9 h-9 shrink-0" />
             <div>
               <div className="font-extrabold text-lg leading-none tracking-tight">
                 ng<span className="text-emerald-400">PAY</span>{" "}
