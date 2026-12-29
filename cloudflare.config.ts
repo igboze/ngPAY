@@ -19,6 +19,10 @@ export default defineConfig({
     },
     env: {
       ASSETS: bindings.assets(),
+      // Durable replay + daily-spend store for agent payments.
+      // Create once: npx wrangler kv namespace create AGENT_STORE
+      // then set the returned id here / in wrangler config (docs/x402-mcp.md).
+      AGENT_STORE: bindings.kv(),
     },
   }),
 });
