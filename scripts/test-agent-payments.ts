@@ -7,6 +7,7 @@ import {
   _resetReplayForTests,
   _resetSpendForTests,
   buildPaymentRequirements,
+  checkBudgetProposalGuardrails,
   checkSpendGuardrails,
   claimProofId,
   decodeHeader,
@@ -18,6 +19,7 @@ import {
   recordSpendUsd,
   splitAtomic,
   usdToAtomic,
+  validateQuoteFxInput,
   verifyMockPayment,
 } from "../src/lib/agent-payments";
 
@@ -146,6 +148,55 @@ await ok("facilitator without key refuses with guidance", async () => {
     () => facilitatorVerifyAndSettle(noKey, {}, req),
     (e: unknown) => e instanceof GuardrailError && e.code === "facilitator_key_missing"
   );
+});
+
+await ok("link challenge: payTo is router, attribution in extra", () => {
+  const router = "CBDIAK7ZDLEA2QN2S542TXWICKL73KSBC4FYC7B2KKD547ASSDE5VK7L";
+  const w = "WBDIAK7ZDLEA2QN2S542TXWICKL73KSBC4FYC7B2KKD547ASSDE5UAAAAAAAAAAD5FGYI";
+  const c = buildPaymentRequirements(cfg, {
+    payTo: router,
+    linkId: "1001",
+    linkAddress: w,
+    resource: "/api/x402/pay/1001",
+  });
+  const a = c.accepts[0];
+  assert.equal(a.payTo, router);
+  assert.ok(!a.payTo.startsWith("W"), "payTo must not be the muxed W... address");
+  assert.equal(a.extra.ngpayLinkId, "1001");
+  assert.equal(a.extra.ngpayLinkAddress, w);
+  assert.equal(a.extra.ngpaySettlement, "router_attributed_to_link");
+  assert.match(a.extra.description, /attributed to link #1001/);
+});
+
+await ok("quote_fx input validation", () => {
+  assert.deepEqual(validateQuoteFxInput({ amount: 100000, from: "NGN" }), {
+    amount: 100000,
+    from: "NGN",
+  });
+  assert.deepEqual(validateQuoteFxInput({ amount: "50", from: "usd" }), {
+    amount: 50,
+    from: "USD",
+  });
+  throwsCode(() => validateQuoteFxInput({ amount: "abc" }), "invalid_quote_input");
+  throwsCode(() => validateQuoteFxInput({ amount: 100 }), "invalid_quote_input");
+  throwsCode(() => validateQuoteFxInput({ amount: -5, from: "USD" }), "invalid_quote_input");
+  throwsCode(() => validateQuoteFxInput({ amount: 100, from: "EUR" }), "invalid_quote_input");
+});
+
+await ok("budget proposal ceiling separate from payment cap", () => {
+  _resetSpendForTests();
+  // $100/week proposal: above $5 payment cap, allowed as proposal with confirm.
+  checkBudgetProposalGuardrails(cfg, { amountUsd: 100, humanConfirmed: true });
+  throwsCode(
+    () => checkBudgetProposalGuardrails(cfg, { amountUsd: 100 }),
+    "human_confirmation_required"
+  );
+  throwsCode(
+    () => checkBudgetProposalGuardrails(cfg, { amountUsd: 20_000, humanConfirmed: true }),
+    "budget_proposal_cap"
+  );
+  // Payment cap unchanged.
+  throwsCode(() => checkSpendGuardrails(cfg, { amountUsd: 100, humanConfirmed: true }), "per_call_cap");
 });
 
 console.log(`\n${passed} agent-payment tests passed`);

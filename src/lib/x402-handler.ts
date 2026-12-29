@@ -7,11 +7,15 @@
  *     (or labelled mock verifier when no facilitator key is configured),
  *     replay-check the proof, then deliver the resource with a receipt.
  *
- * Honest status: facilitator settlement is a SEP-41 transfer to the link's
- * W... muxed address. The router's auto-split executes in deposit_muxed;
- * until the router also splits on plain SAC transfers (or settlement targets
- * a deposit_muxed invocation), the split in the receipt is the link's
- * configured allocation of the settled amount, labelled as such.
+ * Settlement design: payTo is always the router contract C... address.
+ * Settling directly to a link's CAP-84 W... muxed address was rejected by
+ * the facilitator's event validation
+ * (invalid_exact_stellar_payload_event_not_transfer, live test 2026-12-30),
+ * so link payments settle to the router and are attributed to the link via
+ * challenge metadata (ngpayLinkId + ngpayLinkAddress) and the receipt.
+ * Honest status: the router's auto-split executes in deposit_muxed; until
+ * settlement targets a deposit_muxed invocation, the split in the receipt
+ * is the link's configured allocation of the settled amount, labelled as such.
  */
 import { NextRequest, NextResponse } from "next/server";
 import {
@@ -38,13 +42,15 @@ export async function handleX402Resource(
   const cfg = loadAgentPaymentConfig();
   const resource = req.nextUrl.pathname;
   try {
-    // Resolve payTo: the Orbit Link's W... muxed address when a link is
-    // named, otherwise the router contract itself.
-    let payTo: string = STELLAR_CONFIG.contracts.router;
+    // payTo is always the router contract: facilitator settlement to a
+    // link's W... muxed address fails event validation (see header). The
+    // link's W... address travels as attribution metadata instead.
+    const payTo: string = STELLAR_CONFIG.contracts.router;
+    let linkAddress: string | undefined;
     let splitBps = { wallet: 6000, savings: 2500, spend: 1500 };
     if (opts.linkId) {
       const data = await getRouterLinkById(opts.linkId);
-      payTo = data.muxedAddress;
+      linkAddress = data.muxedAddress;
       const link = data.link as Record<string, unknown>;
       const w = Number(link.split_wallet_bps);
       const y = Number(link.split_yield_bps);
@@ -55,6 +61,7 @@ export async function handleX402Resource(
     const challenge = buildPaymentRequirements(cfg, {
       payTo,
       linkId: opts.linkId,
+      linkAddress,
       resource,
     });
     const requirements = challenge.accepts[0];
@@ -83,7 +90,7 @@ export async function handleX402Resource(
     checkSpendGuardrails(cfg, {
       amountUsd: cfg.priceUsd,
       linkId: opts.linkId,
-      recipient: payTo,
+      recipient: linkAddress || payTo,
       humanConfirmed: req.headers.get("x-human-confirmed") === "true",
     });
 
@@ -141,6 +148,9 @@ export async function handleX402Resource(
       mode: cfg.mode,
       network: "stellar:testnet",
       linkId: opts.linkId || null,
+      linkAddress: linkAddress || null,
+      settledTo: payTo,
+      settlement: opts.linkId ? "router_attributed_to_link" : "router",
       payTo,
       payer,
       amountUsd: cfg.priceUsd,
@@ -155,7 +165,7 @@ export async function handleX402Resource(
         note:
           cfg.mode === "mock"
             ? "Simulated allocation (mock mode). No funds moved."
-            : "Link allocation of the settled amount; router split executes via deposit_muxed (see docs/x402-mcp.md).",
+            : "Settled to the ngPAY router contract and attributed to this link; this is the link allocation of the settled amount. On-chain split execution via deposit_muxed is the long-term path (see docs/x402-mcp.md).",
       },
       txHash,
       explorerUrl: txHash ? stellarExpertTxUrl(txHash) : null,
