@@ -1,5 +1,5 @@
+import { Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import {
-  createWalletDemo,
   encodeOrDecodeMuxed,
   fundTestnetAccount,
   getAccountBalances,
@@ -15,11 +15,37 @@ import {
   runRouterDemoPayExistingLink,
   runRouterDemoSplit,
   runVaultDemoLifecycle,
+  serializeBigInts,
   startDemoSep24Session,
 } from "./orbit-service";
-import { bpsPlain, formatNgn, formatUsd, fromStroops, shortenStellar, xlmFiatEquivalent } from "./format";
-import { humanizeError } from "./human-error";
-import { STELLAR_CONFIG, stellarExpertContractUrl } from "./stellar-config";
+import {
+  addressScVal,
+  i128ScVal,
+  invokeContractWithKeypair,
+  linkModeScVal,
+  u32ScVal,
+  u64ScVal,
+} from "./soroban-client";
+import { encodeMuxedContractAddress, muxedContractToScVal } from "./muxed";
+import { launchSep24WithKeypair } from "./sep24";
+import { getOrProvisionTelegramWallet } from "./telegram-wallet";
+import {
+  formatFiatFirstFromXlm,
+  formatNgn,
+  formatSpreadPercent,
+  formatUsd,
+  fromStroops,
+  shortenStellar,
+  toStroops,
+} from "./format";
+import { formatHumanErrorForBot } from "./human-errors";
+import {
+  STELLAR_CONFIG,
+  stellarExpertAccountUrl,
+  stellarExpertContractUrl,
+  stellarExpertTxUrl,
+  validateStellarAddress,
+} from "./stellar-config";
 
 export interface TelegramInlineButton {
   text: string;
@@ -33,43 +59,110 @@ export interface TelegramReply {
   buttons?: TelegramInlineButton[][];
 }
 
-export const TELEGRAM_COMMANDS = [
-  { command: "start", description: "Get paid, pay someone, check my money" },
-  { command: "help", description: "How ngPAY Orbit works, with examples" },
-  { command: "wallet", description: "My money — balance in $ / ₦ / XLM (Testnet)" },
-  { command: "links", description: "Payment links — get paid and auto-split" },
-  { command: "pay", description: "Pay a payment link (asks to confirm first)" },
-  { command: "quote", description: "Convert Naira to dollars (e.g. /quote 50000)" },
-  { command: "vault", description: "Family / team budget with a weekly limit" },
-  { command: "advanced", description: "Network stats and protocol tests (advanced)" },
-];
+export type BotCurrency = "USD" | "NGN";
 
-const DEFAULT_SPONSOR =
-  "GBEUAHGH7F3M5EDAAM6FDOD3HQ4XYYN4656LEKPEP6NCKCPLEZU3N3GJ";
-const DEFAULT_BENEFICIARY =
-  "GBBSC4T3VKGNWOZEJKTM56GHDQEUYTDD27WI5FIR4FOCYHGH3CO7YWTT";
+interface UserBotMemory {
+  currency: BotCurrency;
+  walletAddress?: string;
+  recentLinkIds: string[];
+  lastVaultBeneficiary?: string;
+  seenBefore: boolean;
+  wizard?:
+    | {
+        kind: "create_link";
+        step: "purpose" | "split" | "custom_split" | "target" | "confirm";
+        mode: "FreelancerInvoice" | "PayForMe" | "GroupPool";
+        walletPct: number;
+        savingsPct: number;
+        spendPct: number;
+        title: string;
+        targetUsd: number;
+      }
+    | {
+        kind: "create_budget";
+        step: "cap" | "recipient" | "confirm";
+        weeklyCapUsd: number;
+        depositUsd: number;
+        beneficiary: string;
+      };
+}
 
 /**
- * Best-effort per-Telegram-user memory (wallet address only, never keys).
- * NOTE: in-process map — resets when the worker restarts. Durable per-user
- * storage is an owner/architecture decision (zero-database invariant in
- * AGENTS.md); see PR notes. Custody is unchanged: demo wallets are
- * Testnet-only and created by the existing demo flow.
+ * In-process per-user session preferences & recent memory.
+ * Note: Core wallet identity is deterministically derived from `userId` and links
+ * live on-chain, so returning users ALWAYS keep the exact same wallet & links
+ * even across serverless cold starts.
  */
-const rememberedWallets = new Map<string, string>();
+const userMemoryStore = new Map<string, UserBotMemory>();
 
-function suggestCommand(cmd: string): string | null {
-  const known = ["start","help","wallet","links","pay","quote","vault","advanced","link"];
-  let best: string | null = null; let bestScore = 3;
-  for (const k of known) {
-    const dp = Array.from({length: cmd.length+1},(_,i)=>i);
-    for (let j=1;j<=k.length;j++){ let prev=dp[0]; dp[0]=j;
-      for (let i=1;i<=cmd.length;i++){ const tmp=dp[i];
-        dp[i]=Math.min(dp[i]+1, dp[i-1]+1, prev+(cmd[i-1]===k[j-1]?0:1)); prev=tmp; } }
-    if (dp[cmd.length] < bestScore) { bestScore = dp[cmd.length]; best = k; }
+function getUserMemory(userId: string): UserBotMemory {
+  let mem = userMemoryStore.get(userId);
+  if (!mem) {
+    mem = { currency: "USD", recentLinkIds: [], seenBefore: false };
+    userMemoryStore.set(userId, mem);
   }
-  return best;
+  return mem;
 }
+
+export const TELEGRAM_COMMANDS = [
+  { command: "start", description: "Open ngPAY Orbit home menu" },
+  { command: "newlink", description: "Get paid — create a payment link" },
+  { command: "pay", description: "Pay someone (e.g. /pay 1001 $5)" },
+  { command: "wallet", description: "My money — balance & my links" },
+  { command: "budget", description: "Family & team weekly budgets" },
+  { command: "rates", description: "Check protected USD/NGN exchange rates" },
+  { command: "cashout", description: "Cash-in / cash-out partners (Testnet demo)" },
+  { command: "help", description: "Examples & safety guide" },
+  { command: "advanced", description: "Ledger proof, W... tools & protocol tests" },
+];
+
+const ALL_KNOWN_COMMANDS = [
+  "start",
+  "menu",
+  "help",
+  "wallet",
+  "fund",
+  "newlink",
+  "newbudget",
+  "links",
+  "link",
+  "pay",
+  "budget",
+  "vault",
+  "rates",
+  "quote",
+  "cashout",
+  "currency",
+  "advanced",
+  "oracles",
+  "muxed",
+  "split",
+  "pqfreeze",
+  "sep24",
+  "deposit",
+  "withdraw",
+  "bridge",
+  "cctp",
+];
+
+const COMMAND_ALIASES: Record<string, string> = {
+  bal: "wallet",
+  balance: "wallet",
+  money: "wallet",
+  send: "pay",
+  invoice: "newlink",
+  create: "newlink",
+  fx: "rates",
+  convert: "quote",
+  family: "budget",
+  allowance: "budget",
+  ramp: "cashout",
+};
+
+const EXAMPLE_SPONSOR =
+  "GBEUAHGH7F3M5EDAAM6FDOD3HQ4XYYN4656LEKPEP6NCKCPLEZU3N3GJ";
+const EXAMPLE_BENEFICIARY =
+  "GBBSC4T3VKGNWOZEJKTM56GHDQEUYTDD27WI5FIR4FOCYHGH3CO7YWTT";
 
 function getAppBaseUrl(override?: string): string {
   const raw =
@@ -94,17 +187,106 @@ function miniAppBtn(
   return { text: label, url: full };
 }
 
+function levenshtein(a: string, b: string): number {
+  const dp: number[][] = Array.from({ length: a.length + 1 }, () =>
+    new Array(b.length + 1).fill(0)
+  );
+  for (let i = 0; i <= a.length; i++) dp[i][0] = i;
+  for (let j = 0; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(
+        dp[i - 1][j] + 1,
+        dp[i][j - 1] + 1,
+        dp[i - 1][j - 1] + cost
+      );
+    }
+  }
+  return dp[a.length][b.length];
+}
+
+function suggestClosestCommand(unknownCmd: string): string {
+  if (COMMAND_ALIASES[unknownCmd]) return COMMAND_ALIASES[unknownCmd];
+  let best = "help";
+  let bestDist = Infinity;
+  for (const candidate of ALL_KNOWN_COMMANDS) {
+    const d = levenshtein(unknownCmd, candidate);
+    if (d < bestDist) {
+      bestDist = d;
+      best = candidate;
+    }
+  }
+  return bestDist <= 3 ? best : "help";
+}
+
+function testnetLine(): string {
+  return STELLAR_CONFIG.isTestnet
+    ? `_Testnet demo — no real funds move._`
+    : `_Stellar Mainnet_`;
+}
+
+/**
+ * Parses a user-entered payment amount in USD (`$5`, `5USD`), NGN (`₦5000`, `5000NGN`),
+ * or XLM (`15`, `15XLM`) and returns the normalized XLM amount.
+ */
+function parseFlexibleAmountToXlm(
+  rawArg: string | undefined,
+  rates: { ngnPerUsd: number; xlmUsd: number },
+  preferred: BotCurrency
+): { xlm: number; label: string } {
+  const token = (rawArg || "").trim();
+  if (!token) {
+    const defaultUsd = 2;
+    return {
+      xlm: Math.max(1, Number((defaultUsd / rates.xlmUsd).toFixed(2))),
+      label: formatUsd(defaultUsd),
+    };
+  }
+  const upper = token.toUpperCase();
+  const num = Number(upper.replace(/[^0-9.]/g, ""));
+  if (!Number.isFinite(num) || num <= 0) {
+    const defaultUsd = 2;
+    return {
+      xlm: Math.max(1, Number((defaultUsd / rates.xlmUsd).toFixed(2))),
+      label: formatUsd(defaultUsd),
+    };
+  }
+  if (upper.includes("₦") || upper.includes("NGN")) {
+    const usd = num / rates.ngnPerUsd;
+    return {
+      xlm: Math.min(500, Math.max(0.5, Number((usd / rates.xlmUsd).toFixed(2)))),
+      label: formatNgn(num),
+    };
+  }
+  if (upper.includes("$") || upper.includes("USD")) {
+    return {
+      xlm: Math.min(500, Math.max(0.5, Number((num / rates.xlmUsd).toFixed(2)))),
+      label: formatUsd(num),
+    };
+  }
+  if (upper.includes("XLM")) {
+    return {
+      xlm: Math.min(500, Math.max(0.5, Number(num.toFixed(2)))),
+      label: `${num.toFixed(2)} XLM`,
+    };
+  }
+  // Bare number: treat as XLM if <= 500 when explicit XLM syntax used, or USD/NGN if user typed fiat?
+  // Keep numeric `/pay 1001 15` predictable as XLM while displaying fiat first so legacy scripts still work!
+  const xlm = Math.min(500, Math.max(0.5, Number(num.toFixed(2))));
+  const f = formatFiatFirstFromXlm(xlm, rates, preferred);
+  return { xlm, label: f.primaryFiat };
+}
+
 /**
  * Unified command & callback dispatcher shared by BOTH:
  * 1. Live Telegram Bot Webhook (`POST /api/telegram/webhook`)
- * 2. Interactive Bot Simulator on `/telegram`
- * Follows BRAND.md voice: plain English first, protocol second, no emoji UI icons,
- * explicit Live on Stellar Testnet vs. Mainnet Adapter labels.
+ * 2. Interactive Web Simulator on `/telegram`
  */
 export async function handleTelegramInput(params: {
   input: string;
   baseUrl?: string;
-  userId?: string;
+  userId?: string | number;
 }): Promise<TelegramReply> {
   const baseUrl = getAppBaseUrl(params.baseUrl);
   const raw = params.input.trim();
@@ -112,457 +294,1530 @@ export async function handleTelegramInput(params: {
   const parts = normalized.split(/\s+/);
   const cmd = (parts[0] || "start").toLowerCase().split("@")[0];
   const args = parts.slice(1);
+  const effectiveUserId = params.userId ? String(params.userId) : "web-sim-guest";
+  const mem = getUserMemory(effectiveUserId);
+
+  const getRates = async () => {
+    const o = await getOracleSnapshot();
+    return {
+      oracle: o,
+      ngnPerUsd: o.fx.ngnPerUsd || 1400,
+      xlmUsd: o.crypto.xlmUsd || 0.11,
+    };
+  };
 
   try {
-    if (cmd === "start" || cmd === "menu") {
-      const remembered = params.userId ? rememberedWallets.get(params.userId) : undefined;
+    // 0. Cancel any pending confirmation or guided wizard cleanly
+    if (cmd === "cancel" || cmd === "cancel_action") {
+      mem.wizard = undefined;
       return {
         text: [
-          `*ngPAY Orbit — Money that routes itself.*`,
-          `One link. Every destination. Same features on Web and Telegram.`,
-          ``,
-          `*Testnet demo — no real funds move.* Balances here are test money.`,
-          ``,
-          `What would you like to do?`,
-          remembered ? `Your Testnet wallet: \`${shortenStellar(remembered, 6)}\` — tap *My money* for your balance.` : `New here? Tap *My money* to start a free Testnet wallet (about 30 seconds, no sign-up).`,
-          ``,
-          `Stay safe: we will *never* ask for your seed phrase or private key.`,
+          `*Action cancelled — no funds moved.*`,
+          `Choose what you want to do next:`,
         ].join("\n"),
         buttons: [
           [
-            { text: "Get paid — payment links", callback_data: "links" },
-            { text: "Pay someone", callback_data: "payhelp" },
+            { text: "My money", callback_data: "wallet" },
+            { text: "Home menu", callback_data: "start" },
+          ],
+        ],
+      };
+    }
+
+    // Free-text handling when a guided in-chat wizard is awaiting user input
+    if (
+      mem.wizard &&
+      !raw.startsWith("/") &&
+      !cmd.startsWith("wiz_") &&
+      !ALL_KNOWN_COMMANDS.includes(cmd) &&
+      cmd !== "paymenu" &&
+      cmd !== "confirm_pay" &&
+      cmd !== "confirm_split"
+    ) {
+      if (mem.wizard.kind === "create_link" && mem.wizard.step === "custom_split") {
+        const nums = raw
+          .split(/[\s,\/-]+/)
+          .map((x) => Number(x.replace("%", "")))
+          .filter((n) => Number.isFinite(n));
+        if (nums.length !== 3 || nums[0] + nums[1] + nums[2] !== 100 || nums.some((n) => n < 0)) {
+          return {
+            text: [
+              `Those three percentages don't add up to 100%.`,
+              `Reply with three numbers like \`70/20/10\` (Wallet / Savings / Spend), or pick a preset below:`,
+            ].join("\n"),
+            buttons: [
+              [
+                { text: "60 / 25 / 15", callback_data: "wiz_link_split 60 25 15" },
+                { text: "50 / 30 / 20", callback_data: "wiz_link_split 50 30 20" },
+              ],
+              [{ text: "Cancel", callback_data: "cancel" }],
+            ],
+          };
+        }
+        mem.wizard.walletPct = nums[0];
+        mem.wizard.savingsPct = nums[1];
+        mem.wizard.spendPct = nums[2];
+        mem.wizard.step = "target";
+        return {
+          text: [
+            `*Step 3 of 3 — Set Target Amount*`,
+            `Split set to *${nums[0]}% Wallet · ${nums[1]}% Savings · ${nums[2]}% Spend*.`,
+            ``,
+            `Pick a target amount below, or reply with a custom title & amount (e.g. \`Logo Design $150\`):`,
+          ].join("\n"),
+          buttons: [
+            [
+              { text: "$25 Target", callback_data: "wiz_link_amt 25" },
+              { text: "$100 Target", callback_data: "wiz_link_amt 100" },
+              { text: "$500 Target", callback_data: "wiz_link_amt 500" },
+            ],
+            [{ text: "Cancel", callback_data: "cancel" }],
+          ],
+        };
+      }
+
+      if (mem.wizard.kind === "create_link" && mem.wizard.step === "target") {
+        const { ngnPerUsd, xlmUsd } = await getRates();
+        const matchAmt = raw.match(/(\$|₦)?\s*([0-9]+(?:\.[0-9]+)?)\s*(USD|NGN)?/i);
+        let targetUsd = 100;
+        let customTitle = raw.trim();
+        if (matchAmt) {
+          const val = Number(matchAmt[2]);
+          const isNgn =
+            matchAmt[1] === "₦" ||
+            (matchAmt[3] || "").toUpperCase() === "NGN" ||
+            (mem.currency === "NGN" && !matchAmt[1] && !matchAmt[3]);
+          if (Number.isFinite(val) && val > 0) {
+            targetUsd = isNgn ? Math.max(1, val / ngnPerUsd) : val;
+          }
+          customTitle = raw.replace(matchAmt[0], "").trim() || mem.wizard.title;
+        }
+        mem.wizard.title = customTitle.slice(0, 56) || "Payment Link";
+        mem.wizard.targetUsd = Math.min(50000, Math.max(1, targetUsd));
+        mem.wizard.step = "confirm";
+
+        const targetXlm = Math.max(1, Number((mem.wizard.targetUsd / xlmUsd).toFixed(2)));
+        const tFmt = formatFiatFirstFromXlm(targetXlm, { ngnPerUsd, xlmUsd }, mem.currency);
+        const feeFmt = formatFiatFirstFromXlm(STELLAR_CONFIG.estimatedFeeXlm, { ngnPerUsd, xlmUsd }, mem.currency);
+        const userWallet = await getOrProvisionTelegramWallet(effectiveUserId);
+
+        return {
+          text: [
+            `*Confirm New Payment Link*`,
+            testnetLine(),
+            ``,
+            `Title: *${mem.wizard.title}*`,
+            `Target: *${tFmt.primaryFiat}* (${tFmt.secondaryFiat} · ${tFmt.xlmText})`,
+            `Split: *${mem.wizard.walletPct}% Wallet · ${mem.wizard.savingsPct}% Savings · ${mem.wizard.spendPct}% Spend*`,
+            `Destination wallet: \`${shortenStellar(userWallet.publicKey, 6)}\` (your Testnet wallet)`,
+            `Network fee: ${feeFmt.primaryFiat} (${feeFmt.xlmText}) · ngPAY fee: $0`,
+          ].join("\n"),
+          buttons: [
+            [
+              { text: "Confirm & Create Link", callback_data: "wiz_link_confirm" },
+              { text: "Cancel", callback_data: "cancel" },
+            ],
+          ],
+        };
+      }
+
+      if (mem.wizard.kind === "create_budget" && mem.wizard.step === "recipient") {
+        const addr = raw.trim();
+        const errMsg = validateStellarAddress(addr, "Recipient wallet");
+        if (errMsg) {
+          return {
+            text: [
+              `${errMsg}`,
+              `Paste a valid 56-character Stellar address starting with \`G\`, or tap *Use Sample Testnet Recipient* below:`,
+            ].join("\n"),
+            buttons: [
+              [
+                {
+                  text: "Use Sample Testnet Recipient",
+                  callback_data: `wiz_budget_ben ${EXAMPLE_BENEFICIARY}`,
+                },
+              ],
+              [{ text: "Cancel", callback_data: "cancel" }],
+            ],
+          };
+        }
+        return handleTelegramInput({
+          input: `wiz_budget_ben ${addr}`,
+          baseUrl,
+          userId: effectiveUserId,
+        });
+      }
+    }
+
+    // Currency preference toggle (`/currency NGN` or `/currency USD`)
+    if (cmd === "currency") {
+      const choice = (args[0] || "").toUpperCase();
+      if (choice === "NGN" || choice === "USD") {
+        mem.currency = choice;
+      } else {
+        mem.currency = mem.currency === "USD" ? "NGN" : "USD";
+      }
+      return {
+        text: [
+          `*Display currency updated to ${mem.currency}.*`,
+          `All balances, invoices, and payment confirmations will now show ${mem.currency} first (with equivalent XLM underneath).`,
+        ].join("\n"),
+        buttons: [
+          [
+            { text: "My money", callback_data: "wallet" },
+            { text: "Home menu", callback_data: "start" },
+          ],
+        ],
+      };
+    }
+
+    // 1. /start — Task-first, plain English, zero ledger/protocol jargon, pinned anti-phishing trust
+    if (cmd === "start" || cmd === "menu") {
+      const [userWallet, { ngnPerUsd, xlmUsd }] = await Promise.all([
+        getOrProvisionTelegramWallet(effectiveUserId),
+        getRates(),
+      ]);
+
+      const returning = !userWallet.newlyCreated || mem.seenBefore;
+      mem.walletAddress = userWallet.publicKey;
+      mem.seenBefore = true;
+
+      const balFmt = formatFiatFirstFromXlm(
+        userWallet.xlm,
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
+
+      const text = [
+        `*ngPAY Orbit — Money that routes itself.*`,
+        testnetLine(),
+        ``,
+        returning
+          ? `Welcome back! Your balance: *${balFmt.primaryFiat}* (${balFmt.secondaryFiat} · ${balFmt.xlmText})`
+          : `Your personal Testnet demo wallet is ready with *${balFmt.primaryFiat}* (${balFmt.secondaryFiat} · ${balFmt.xlmText}) to test everything free.`,
+        ``,
+        `Official bot: \`@${STELLAR_CONFIG.officialTelegramHandle}\` — we will *never* ask for your recovery phrase or secret key.`,
+        `What would you like to do?`,
+      ].join("\n");
+
+      return {
+        text,
+        buttons: [
+          [
+            { text: "Get paid — create a link", callback_data: "newlink" },
+            { text: "Pay someone", callback_data: "paymenu" },
           ],
           [
             { text: "My money", callback_data: "wallet" },
-            { text: "Family budget", callback_data: "vault" },
+            { text: "Family budget", callback_data: "budget" },
           ],
+          [miniAppBtn("Open ngPAY Orbit App", "/", baseUrl)],
           [
-            { text: "Convert Naira", callback_data: "quote 50000" },
-            { text: "Help", callback_data: "help" },
+            { text: "Help & examples", callback_data: "help" },
+            { text: "Advanced", callback_data: "advanced" },
           ],
-          [miniAppBtn("Open ngPAY Orbit Mini App", "/", baseUrl)],
         ],
       };
     }
 
+    // 2. /help — Plain-English commands & real examples
     if (cmd === "help") {
       return {
         text: [
-          `*How ngPAY Orbit works*`,
+          `*ngPAY Orbit Help*`,
+          testnetLine(),
           ``,
-          `1. *Get paid:* share one payment link. When someone pays, it splits automatically — wallet (spendable), savings, spend. Try \`/links\`.`,
-          `2. *Pay someone:* \`/pay 1001 15\` pays link #1001. We always ask you to confirm the $ / ₦ total first.`,
-          `3. *My money:* \`/wallet\` shows your balance in dollars, Naira, and XLM.`,
-          `4. *Convert:* \`/quote 50000\` converts ₦50,000 at the safety-checked rate.`,
-          `5. *Family budget:* \`/vault\` — weekly spending limit you can pause instantly.`,
+          `*Everyday actions:*`,
+          `- \`/newlink\` — Create a shareable payment link that auto-splits`,
+          `- \`/pay 1001 $5\` — Review & pay an invoice (you always confirm first)`,
+          `- \`/wallet\` — See your balance in ${mem.currency} & your links`,
+          `- \`/budget\` — Set or check a weekly family/team spending limit`,
+          `- \`/rates\` or \`/quote 50000\` — Check protected USD/NGN exchange rates`,
+          `- \`/cashout\` — Try Testnet cash-in/cash-out partners`,
+          `- \`/currency NGN\` or \`/currency USD\` — Switch your primary currency`,
           ``,
-          `This is a Stellar Testnet demo: no real funds move. We will never ask for your seed phrase.`,
-        ].join("\n"),
-        buttons: [
-          [{ text: "Back to menu", callback_data: "start" }],
-          [miniAppBtn("Open ngPAY Orbit Mini App", "/", baseUrl)],
-        ],
-      };
-    }
-
-    if (cmd === "payhelp") {
-      return {
-        text: [
-          `*Pay someone*`,
-          `Send \`/pay <link number> <amount in XLM>\` — for example \`/pay 1001 15\`.`,
-          `We will show the dollar and Naira total and ask you to confirm before anything moves.`,
-          `Or open the checkout link the sender gave you in the Mini App.`,
-        ].join("\n"),
-        buttons: [
-          [{ text: "See payment links", callback_data: "links" }],
-          [{ text: "Back to menu", callback_data: "start" }],
-        ],
-      };
-    }
-
-    if (cmd === "advanced" || cmd === "status") {
-      const [health, oracles, router] = await Promise.all([
-        getOrbitHealth(), getOracleSnapshot(), getRouterState(),
-      ]);
-      const ledgerStr = health.latestLedger
-        ? `Ledger #${health.latestLedger.sequence.toLocaleString()} (Protocol ${health.latestLedger.protocolVersion})`
-        : "Stellar Testnet";
-      const spread = oracles.guardedOnChain.xlmGuard?.spread_bps;
-      return {
-        text: [
-          `*Advanced — network and protocol (Stellar Testnet)*`,
-          `Network: ${ledgerStr}`,
-          `Rate safety check: ${formatNgn(oracles.fx.ngnPerUsd)} / $1 · XLM ${formatUsd((oracles.crypto.xlmUsd ?? 0), 4)} (${bpsPlain(spread)})`,
-          `Payment links: ${router.stats.total_links} active · ${router.stats.total_deposits} splits settled · ${fromStroops(router.stats.total_volume).toFixed(1)} XLM routed (${xlmFiatEquivalent(fromStroops(router.stats.total_volume), (oracles.crypto.xlmUsd ?? 0), oracles.fx.ngnPerUsd)})`,
-          ``,
-          `Protocol tests below move Testnet test money only.`,
+          `*Security:* Official handle is \`@${STELLAR_CONFIG.officialTelegramHandle}\`. We never ask for your recovery phrase or secret key.`,
+          `Need ledger proof, contract IDs, or developer tools? Tap *Advanced* below.`,
         ].join("\n"),
         buttons: [
           [
-            { text: "Test auto-split", callback_data: "split 25" },
-            { text: "Emergency lock test", callback_data: "pqfreeze" },
+            { text: "Get paid — create a link", callback_data: "newlink" },
+            { text: "Pay someone", callback_data: "paymenu" },
           ],
           [
-            { text: "Cash in/out test (SEP-24)", callback_data: "sep24" },
-            { text: "Cross-chain quote (adapter)", callback_data: "bridge 25" },
-          ],
-          [
-            { text: "Rate details", callback_data: "oracles" },
-            { text: "Back to menu", callback_data: "start" },
+            { text: "My money", callback_data: "wallet" },
+            { text: "Advanced", callback_data: "advanced" },
           ],
         ],
       };
     }
 
+    // 3. /wallet ("My money") — Personal fiat + XLM balance, own links, & plain custody statement
     if (cmd === "wallet" || cmd === "fund") {
-      if (cmd === "fund" && args[0]?.startsWith("G")) {
-        const ok = await fundTestnetAccount(args[0]);
-        const bal = await getAccountBalances(args[0]);
-        return {
-          text: [
-            `*Stellar Testnet Top-Up:* ${ok ? "Funded" : "Already funded or busy"}`,
-            `Account: \`${args[0]}\``,
-            `Balance: *${bal.xlm.toFixed(2)} XLM* (Testnet test money)`,
-          ].join("\n"),
-          buttons: [[miniAppBtn("Open ngPAY Orbit", "/", baseUrl)]],
-        };
-      }
+      const { ngnPerUsd, xlmUsd } = await getRates();
 
-      const rememberedAddr =
-        params.userId && args[0] !== "new"
-          ? rememberedWallets.get(params.userId)
-          : undefined;
-      const lookupAddr = args[0]?.startsWith("G") ? args[0] : rememberedAddr;
-      if (lookupAddr) {
-        if (params.userId) rememberedWallets.set(params.userId, lookupAddr);
-        const [bal, o] = await Promise.all([
-          getAccountBalances(lookupAddr), getOracleSnapshot(),
-        ]);
+      if (cmd === "fund") {
+        const targetAddr = args[0]?.startsWith("G")
+          ? args[0]
+          : (await getOrProvisionTelegramWallet(effectiveUserId)).publicKey;
+        const badAddr = validateStellarAddress(targetAddr);
+        if (badAddr) {
+          return {
+            text: `${badAddr}\nTap *My money* to top up your own Testnet wallet instead.`,
+            buttons: [[{ text: "My money", callback_data: "wallet" }]],
+          };
+        }
+        const ok = await fundTestnetAccount(targetAddr);
+        const bal = await getAccountBalances(targetAddr);
+        const balFmt = formatFiatFirstFromXlm(
+          bal.xlm,
+          { ngnPerUsd, xlmUsd },
+          mem.currency
+        );
         return {
           text: [
-            `*My money (Stellar Testnet demo)*`,
-            `Balance: *${formatUsd(bal.xlm * (o.crypto.xlmUsd ?? 0))} · ${formatNgn(bal.xlm * (o.crypto.xlmUsd ?? 0) * o.fx.ngnPerUsd)}* (${bal.xlm.toFixed(2)} XLM test money)`,
-            `USDC: *${formatUsd(bal.usdc)}* (${bal.usdc.toFixed(2)} USDC)`,
-            `Wallet: \`${lookupAddr}\``,
-            bal.funded ? `Status: active on Testnet.` : `Status: not funded yet — tap below for free Testnet XLM.`,
+            `*Testnet Top-Up:* ${ok ? "Added free Testnet play tokens" : "Wallet already funded (or faucet busy — retry in 10s)"}`,
+            `Balance: *${balFmt.primaryFiat}* (${balFmt.secondaryFiat} · ${balFmt.xlmText})`,
+            `Wallet: \`${targetAddr}\``,
           ].join("\n"),
           buttons: [
-            [{ text: "Add free Testnet XLM", callback_data: `fund ${lookupAddr}` }],
-            [miniAppBtn("Open Mini App", "/", baseUrl)],
+            [{ text: "My money", callback_data: "wallet" }],
+            [miniAppBtn("Open ngPAY Orbit App", "/", baseUrl)],
           ],
         };
       }
 
-      const w = await createWalletDemo();
-      if (params.userId) rememberedWallets.set(params.userId, w.publicKey);
-      const o = await getOracleSnapshot();
+      if (args[0]?.startsWith("G")) {
+        const badAddr = validateStellarAddress(args[0]);
+        if (badAddr) {
+          return {
+            text: `${badAddr}\nPaste a full 56-character Stellar address starting with G.`,
+            buttons: [[{ text: "My money", callback_data: "wallet" }]],
+          };
+        }
+        const bal = await getAccountBalances(args[0]);
+        const balFmt = formatFiatFirstFromXlm(
+          bal.xlm,
+          { ngnPerUsd, xlmUsd },
+          mem.currency
+        );
+        return {
+          text: [
+            `*Stellar Testnet Account Lookup*`,
+            `Wallet: \`${args[0]}\``,
+            `Status: ${bal.funded ? "Active on Testnet" : "Not activated yet"}`,
+            `Balance: *${balFmt.primaryFiat}* (${balFmt.secondaryFiat} · ${balFmt.xlmText})`,
+          ].join("\n"),
+          buttons: [
+            [{ text: "Add Free Testnet Tokens", callback_data: `fund ${args[0]}` }],
+            [{ text: "Verify on Ledger", url: stellarExpertAccountUrl(args[0]) }],
+          ],
+        };
+      }
+
+      const w = await getOrProvisionTelegramWallet(effectiveUserId);
+      mem.walletAddress = w.publicKey;
+      mem.seenBefore = true;
+
+      const myLinksState = await getRouterState({ owner: w.publicKey }).catch(
+        () => ({ links: [] as Array<Record<string, unknown>> })
+      );
+      const balFmt = formatFiatFirstFromXlm(
+        w.xlm,
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
+
+      const myLinkLines = myLinksState.links.slice(0, 3).map((rawLink) => {
+        const l = rawLink as Record<string, unknown>;
+        const recXlm = fromStroops(String(l.funded_amount || "0"));
+        const recFmt = formatFiatFirstFromXlm(
+          recXlm,
+          { ngnPerUsd, xlmUsd },
+          mem.currency
+        );
+        return `- *#${l.id}* ${l.title} — ${recFmt.primaryFiat} (${recFmt.xlmText})`;
+      });
+
+      const otherCur: BotCurrency = mem.currency === "USD" ? "NGN" : "USD";
+
       return {
         text: [
-          `*Your free Testnet wallet is ready*`,
+          `*My Money (Stellar Testnet)*`,
+          testnetLine(),
           ``,
-          `Balance: *${formatUsd(w.xlm * (o.crypto.xlmUsd ?? 0))} · ${formatNgn(w.xlm * (o.crypto.xlmUsd ?? 0) * o.fx.ngnPerUsd)}* (${w.xlm.toFixed(2)} XLM test money — no real value)`,
-          `Wallet: \`${w.publicKey}\``,
+          `Balance: *${balFmt.primaryFiat}*`,
+          `Equivalent: ${balFmt.secondaryFiat} · ${balFmt.xlmText}`,
+          `Your wallet address: \`${w.publicKey}\``,
           ``,
-          `We will remember this wallet for you here. It is a demo wallet for test money only — never send real funds to it, and never share a seed phrase with anyone.`,
-          `Next: tap *Get paid* to share a payment link, or open the Mini App.`,
+          `*Your Payment Links (${myLinksState.links.length}):*`,
+          ...(myLinkLines.length
+            ? myLinkLines
+            : ["None yet — tap *Get paid — create a link* to make your first one."]),
+          ``,
+          `_Custody note: This Testnet demo wallet is linked consistently to your Telegram account so you never lose it while testing. Never send real mainnet money here._`,
         ].join("\n"),
         buttons: [
-          [{ text: "Refresh Balance", callback_data: `wallet ${w.publicKey}` }],
-          [miniAppBtn("Open ngPAY Orbit Mini App", "/", baseUrl)],
+          [
+            { text: "Get paid — create a link", callback_data: "newlink" },
+            { text: `Switch to ${otherCur}`, callback_data: `currency ${otherCur}` },
+          ],
+          [
+            { text: "Refresh balance", callback_data: "wallet" },
+            { text: "Top up Testnet tokens", callback_data: `fund ${w.publicKey}` },
+          ],
+          [
+            { text: "Verify on Ledger", url: stellarExpertAccountUrl(w.publicKey) },
+            miniAppBtn("Open App", "/", baseUrl),
+          ],
         ],
       };
     }
 
-    if (cmd === "oracles" || cmd === "quote") {
-      const o = await getOracleSnapshot();
-      const ngnAmt = Number(args[0] || 50000);
-      const validNgn = Number.isFinite(ngnAmt) && ngnAmt > 0 ? ngnAmt : 50000;
-      const usdEq = validNgn / o.fx.ngnPerUsd;
-      const xlmEq = (o.crypto.xlmUsd ?? 0) ? usdEq / (o.crypto.xlmUsd ?? 0) : 0;
-
-      const xlmSpread = o.guardedOnChain.xlmGuard?.spread_bps ?? 0;
-      const eurSpread = o.guardedOnChain.eurGuard?.spread_bps ?? 0;
+    // 4. /paymenu — Friendly entry point for "Pay someone"
+    if (cmd === "paymenu") {
+      const [{ ngnPerUsd, xlmUsd }, state] = await Promise.all([
+        getRates(),
+        getRouterState(),
+      ]);
+      const sample = (state.links[0] as Record<string, unknown> | undefined) || null;
+      const sampleId = sample ? String(sample.id) : "1001";
+      const sampleTitle = sample ? String(sample.title) : "Sample Invoice";
+      const twoUsdFmt = formatFiatFirstFromXlm(
+        2 / xlmUsd,
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
 
       return {
         text: [
-          `*Exchange rates — live on Stellar Testnet*`,
-          `Live USD/NGN with a safety check: two price feeds must agree, or it pauses instead of guessing.`,
+          `*Pay Someone (Stellar Testnet)*`,
+          testnetLine(),
           ``,
-          `- USD / NGN: *${formatNgn(o.fx.ngnPerUsd)}*`,
-          `- EUR / USD: *${formatUsd(o.fx.eurUsd, 4)}* (${bpsPlain(eurSpread)})`,
-          `- GBP / USD: *${formatUsd(o.fx.gbpUsd, 4)}*`,
-          `- XLM / USD: *${formatUsd((o.crypto.xlmUsd ?? 0), 4)}* (${bpsPlain(xlmSpread)})`,
+          `Send \`/pay <linkId> <amount>\` to review any invoice before paying — for example:`,
+          `- \`/pay ${sampleId} $5\` (in US dollars)`,
+          `- \`/pay ${sampleId} 5000NGN\` (in Naira)`,
           ``,
-          `*Conversion Estimate:*`,
-          `${formatNgn(validNgn)} = *${formatUsd(usdEq)} USD* = *${xlmEq.toFixed(1)} XLM*`,
+          `You will always see the exact fiat total, recipient, and network fee and tap *Confirm* before any funds move.`,
+          `Or try the sample invoice *#${sampleId}* (${sampleTitle}) for ${twoUsdFmt.primaryFiat}:`,
         ].join("\n"),
         buttons: [
           [
-            { text: "Quote 100,000 NGN", callback_data: "quote 100000" },
-            { text: "Quote 500,000 NGN", callback_data: "quote 500000" },
+            { text: `Review #${sampleId} ($2)`, callback_data: `pay ${sampleId} $2` },
+            { text: `Review #${sampleId} ($5)`, callback_data: `pay ${sampleId} $5` },
           ],
           [
-            miniAppBtn("Open Orbit Rails", "/rails", baseUrl),
+            miniAppBtn(`Open Checkout #${sampleId}`, `/pay/${sampleId}`, baseUrl),
+            { text: "Home menu", callback_data: "start" },
+          ],
+        ],
+      };
+    }
+
+    // 5. /pay <linkId> [amount] — ALWAYS asks confirmation with fiat + XLM + fee + total before executing!
+    if (cmd === "pay") {
+      const linkId = (args[0] || "").trim();
+      if (!linkId) {
+        return handleTelegramInput({
+          input: "/paymenu",
+          baseUrl,
+          userId: effectiveUserId,
+        });
+      }
+      if (!/^\d+$/.test(linkId)) {
+        return {
+          text: [
+            `That doesn't look like an invoice link number.`,
+            `Try \`/pay 1001 $5\` — the link number comes right after \`/pay\`.`,
+          ].join("\n"),
+          buttons: [
+            [{ text: "Review Sample #1001 ($2)", callback_data: "pay 1001 $2" }],
+            [{ text: "Home menu", callback_data: "start" }],
+          ],
+        };
+      }
+
+      const [{ ngnPerUsd, xlmUsd }, linkRes, userWallet] = await Promise.all([
+        getRates(),
+        getRouterLinkById(linkId),
+        getOrProvisionTelegramWallet(effectiveUserId),
+      ]);
+      const l = linkRes.link as Record<string, unknown>;
+      const parsed = parseFlexibleAmountToXlm(
+        args[1],
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
+      const feeXlm = STELLAR_CONFIG.estimatedFeeXlm;
+      const amtFmt = formatFiatFirstFromXlm(
+        parsed.xlm,
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
+      const feeFmt = formatFiatFirstFromXlm(
+        feeXlm,
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
+      const totalFmt = formatFiatFirstFromXlm(
+        parsed.xlm + feeXlm,
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
+
+      const ownerStr = String(l.owner || "");
+      return {
+        text: [
+          `*Confirm Payment — Review Before Sending*`,
+          testnetLine(),
+          ``,
+          `Invoice: *#${l.id} — ${l.title}*`,
+          `Recipient: \`${shortenStellar(ownerStr, 6)}\` (unverified Testnet sender)`,
+          `Paying from: \`${shortenStellar(userWallet.publicKey, 5)}\``,
+          ``,
+          `Amount: *${amtFmt.primaryFiat}* (${amtFmt.secondaryFiat} · ${amtFmt.xlmText})`,
+          `Network fee: ${feeFmt.primaryFiat} (${feeFmt.xlmText}) · ngPAY fee: $0`,
+          `*Total: ${totalFmt.primaryFiat}* (${totalFmt.secondaryFiat} · ${totalFmt.xlmText})`,
+          ``,
+          `Auto-split: ${Number(l.split_wallet_bps) / 100}% Wallet · ${Number(l.split_yield_bps) / 100}% Savings · ${Number(l.split_spend_bps) / 100}% Spend`,
+          ``,
+          `Tap *Confirm & Pay* below to send on Stellar Testnet, or *Cancel*.`,
+        ].join("\n"),
+        buttons: [
+          [
             {
-              text: "Verify on Ledger",
-              url: stellarExpertContractUrl(STELLAR_CONFIG.contracts.oracleGuard),
+              text: `Confirm & Pay ${amtFmt.primaryFiat}`,
+              callback_data: `confirm_pay ${l.id} ${parsed.xlm}`,
+            },
+            { text: "Cancel", callback_data: "cancel" },
+          ],
+          [miniAppBtn(`Inspect Checkout #${l.id}`, `/pay/${l.id}`, baseUrl)],
+        ],
+      };
+    }
+
+    // 5b. confirm_pay <linkId> <amountXlm> — Executes ONLY after explicit user confirmation!
+    if (cmd === "confirm_pay") {
+      const linkId = (args[0] || "1001").trim();
+      const amount = Math.min(500, Math.max(0.5, Number(args[1] || 15)));
+      const routerId = STELLAR_CONFIG.contracts.router;
+      const [{ ngnPerUsd, xlmUsd }, userWallet] = await Promise.all([
+        getRates(),
+        getOrProvisionTelegramWallet(effectiveUserId),
+      ]);
+
+      let txHash = "";
+      let explorerUrl = "";
+      let split: Record<string, string> = {};
+
+      if (userWallet.funded && routerId) {
+        const idBig = BigInt(linkId);
+        const dep = await invokeContractWithKeypair({
+          keypair: userWallet.keypair,
+          contractId: routerId,
+          method: "deposit_muxed",
+          args: [
+            addressScVal(userWallet.publicKey),
+            muxedContractToScVal(routerId, idBig),
+            addressScVal(STELLAR_CONFIG.assets.xlmSac),
+            i128ScVal(toStroops(amount)),
+          ],
+        });
+        txHash = dep.hash;
+        explorerUrl = stellarExpertTxUrl(dep.hash);
+        split = serializeBigInts(dep.returnValue) as Record<string, string>;
+      } else {
+        const res = await runRouterDemoPayExistingLink({
+          linkId,
+          amountXlm: amount,
+        });
+        txHash = res.tx.hash;
+        explorerUrl = res.tx.explorerUrl;
+        split = res.split as Record<string, string>;
+      }
+
+      const paidFmt = formatFiatFirstFromXlm(
+        amount,
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
+      const wFmt = formatFiatFirstFromXlm(
+        fromStroops(split.to_wallet || "0"),
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
+      const sFmt = formatFiatFirstFromXlm(
+        fromStroops(split.to_yield || "0"),
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
+      const pFmt = formatFiatFirstFromXlm(
+        fromStroops(split.to_spend || "0"),
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
+
+      return {
+        text: [
+          `*Payment Receipt — Settled on Stellar Testnet*`,
+          testnetLine(),
+          ``,
+          `Invoice: *#${linkId}*`,
+          `Paid: *${paidFmt.primaryFiat}* (${paidFmt.secondaryFiat} · ${paidFmt.xlmText})`,
+          `Split:`,
+          `- Wallet: ${wFmt.primaryFiat} (${wFmt.xlmText})`,
+          `- Savings: ${sFmt.primaryFiat} (${sFmt.xlmText})`,
+          `- Spend: ${pFmt.primaryFiat} (${pFmt.xlmText})`,
+          `Receipt ID: \`${shortenStellar(txHash, 6)}\``,
+        ].join("\n"),
+        buttons: [
+          [
+            { text: "Verify on Ledger", url: explorerUrl },
+            miniAppBtn(`Open Receipt #${linkId}`, `/pay/${linkId}`, baseUrl),
+          ],
+          [
+            { text: "My money", callback_data: "wallet" },
+            { text: "Home menu", callback_data: "start" },
+          ],
+        ],
+      };
+    }
+
+    // 6. /newlink — P2 Guided In-Chat Payment Link Wizard (purpose -> split -> target -> confirm -> create!)
+    if (cmd === "newlink") {
+      mem.wizard = {
+        kind: "create_link",
+        step: "purpose",
+        mode: "FreelancerInvoice",
+        walletPct: 60,
+        savingsPct: 25,
+        spendPct: 15,
+        title: "Freelancer Invoice",
+        targetUsd: 100,
+      };
+      return {
+        text: [
+          `*Step 1 of 3 — Create a Payment Link*`,
+          testnetLine(),
+          ``,
+          `What is this payment link for? Pick one below (or open the full builder in the app):`,
+        ].join("\n"),
+        buttons: [
+          [
+            { text: "Freelancer Invoice", callback_data: "wiz_link_mode FreelancerInvoice" },
+            { text: "Family Request", callback_data: "wiz_link_mode PayForMe" },
+          ],
+          [
+            { text: "Group Pool", callback_data: "wiz_link_mode GroupPool" },
+            miniAppBtn("Open Link Builder", "/links", baseUrl),
+          ],
+          [{ text: "Cancel", callback_data: "cancel" }],
+        ],
+      };
+    }
+
+    if (cmd === "wiz_link_mode") {
+      const modeArg =
+        args[0] === "PayForMe" || args[0] === "GroupPool"
+          ? args[0]
+          : "FreelancerInvoice";
+      const defaultTitle =
+        modeArg === "PayForMe"
+          ? "Family Support Request"
+          : modeArg === "GroupPool"
+          ? "Group Pool"
+          : "Freelancer Invoice";
+      mem.wizard = {
+        kind: "create_link",
+        step: "split",
+        mode: modeArg,
+        walletPct: 60,
+        savingsPct: 25,
+        spendPct: 15,
+        title: defaultTitle,
+        targetUsd: 100,
+      };
+      return {
+        text: [
+          `*Step 2 of 3 — Choose Your Auto-Split*`,
+          `Link type: *${defaultTitle}*`,
+          ``,
+          `How should every incoming payment split between *Wallet / Savings / Spend*?`,
+          `_Savings sends that slice to your wallet — no yield rate is promised on Testnet._`,
+        ].join("\n"),
+        buttons: [
+          [
+            { text: "60 / 25 / 15 (Freelancer)", callback_data: "wiz_link_split 60 25 15" },
+            { text: "50 / 30 / 20 (Balanced)", callback_data: "wiz_link_split 50 30 20" },
+          ],
+          [
+            { text: "30 / 50 / 20 (Save More)", callback_data: "wiz_link_split 30 50 20" },
+            { text: "Custom %", callback_data: "wiz_link_custom_split" },
+          ],
+          [{ text: "Cancel", callback_data: "cancel" }],
+        ],
+      };
+    }
+
+    if (cmd === "wiz_link_custom_split") {
+      if (!mem.wizard || mem.wizard.kind !== "create_link") {
+        mem.wizard = {
+          kind: "create_link",
+          step: "custom_split",
+          mode: "FreelancerInvoice",
+          walletPct: 60,
+          savingsPct: 25,
+          spendPct: 15,
+          title: "Payment Link",
+          targetUsd: 100,
+        };
+      } else {
+        mem.wizard.step = "custom_split";
+      }
+      return {
+        text: [
+          `*Enter Custom Split Percentages*`,
+          `Reply with three numbers that add up to 100 (Wallet / Savings / Spend).`,
+          `Example: \`70/20/10\``,
+        ].join("\n"),
+        buttons: [[{ text: "Cancel", callback_data: "cancel" }]],
+      };
+    }
+
+    if (cmd === "wiz_link_split") {
+      const w = Number(args[0] || 60);
+      const s = Number(args[1] || 25);
+      const p = Number(args[2] || 15);
+      if (w + s + p !== 100) {
+        return {
+          text: `Those percentages total ${w + s + p}%. Pick a preset totaling 100% below.`,
+          buttons: [[{ text: "Try Again", callback_data: "newlink" }]],
+        };
+      }
+      const prev =
+        mem.wizard?.kind === "create_link"
+          ? mem.wizard
+          : {
+              kind: "create_link" as const,
+              step: "target" as const,
+              mode: "FreelancerInvoice" as const,
+              title: "Freelancer Invoice",
+              targetUsd: 100,
+              walletPct: w,
+              savingsPct: s,
+              spendPct: p,
+            };
+      mem.wizard = { ...prev, walletPct: w, savingsPct: s, spendPct: p, step: "target" };
+
+      return {
+        text: [
+          `*Step 3 of 3 — Set Target Amount*`,
+          `Split: *${w}% Wallet · ${s}% Savings · ${p}% Spend*`,
+          ``,
+          `Pick a target amount below, or reply with a custom title & amount (for example: \`April Retainer $200\` or \`Groceries 50000NGN\`):`,
+        ].join("\n"),
+        buttons: [
+          [
+            { text: "$25 Target", callback_data: "wiz_link_amt 25" },
+            { text: "$100 Target", callback_data: "wiz_link_amt 100" },
+            { text: "$500 Target", callback_data: "wiz_link_amt 500" },
+          ],
+          [{ text: "Cancel", callback_data: "cancel" }],
+        ],
+      };
+    }
+
+    if (cmd === "wiz_link_amt") {
+      const usd = Math.min(50000, Math.max(1, Number(args[0] || 100)));
+      const prev =
+        mem.wizard?.kind === "create_link"
+          ? mem.wizard
+          : {
+              kind: "create_link" as const,
+              step: "confirm" as const,
+              mode: "FreelancerInvoice" as const,
+              walletPct: 60,
+              savingsPct: 25,
+              spendPct: 15,
+              title: "Payment Link",
+              targetUsd: usd,
+            };
+      mem.wizard = { ...prev, targetUsd: usd, step: "confirm" };
+
+      const [{ ngnPerUsd, xlmUsd }, userWallet] = await Promise.all([
+        getRates(),
+        getOrProvisionTelegramWallet(effectiveUserId),
+      ]);
+      const targetXlm = Math.max(1, Number((usd / xlmUsd).toFixed(2)));
+      const tFmt = formatFiatFirstFromXlm(targetXlm, { ngnPerUsd, xlmUsd }, mem.currency);
+      const feeFmt = formatFiatFirstFromXlm(STELLAR_CONFIG.estimatedFeeXlm, { ngnPerUsd, xlmUsd }, mem.currency);
+
+      return {
+        text: [
+          `*Confirm New Payment Link*`,
+          testnetLine(),
+          ``,
+          `Title: *${mem.wizard.title}*`,
+          `Target: *${tFmt.primaryFiat}* (${tFmt.secondaryFiat} · ${tFmt.xlmText})`,
+          `Split: *${mem.wizard.walletPct}% Wallet · ${mem.wizard.savingsPct}% Savings · ${mem.wizard.spendPct}% Spend*`,
+          `Owner wallet: \`${shortenStellar(userWallet.publicKey, 6)}\``,
+          `Network fee: ${feeFmt.primaryFiat} (${feeFmt.xlmText}) · ngPAY fee: $0`,
+          ``,
+          `Tap *Confirm & Create Link* to publish on Stellar Testnet.`,
+        ].join("\n"),
+        buttons: [
+          [
+            { text: "Confirm & Create Link", callback_data: "wiz_link_confirm" },
+            { text: "Cancel", callback_data: "cancel" },
+          ],
+        ],
+      };
+    }
+
+    if (cmd === "wiz_link_confirm") {
+      if (!mem.wizard || mem.wizard.kind !== "create_link") {
+        return handleTelegramInput({ input: "/newlink", baseUrl, userId: effectiveUserId });
+      }
+      const cfg = mem.wizard;
+      mem.wizard = undefined;
+
+      const routerId = STELLAR_CONFIG.contracts.router;
+      const [{ ngnPerUsd, xlmUsd }, userWallet] = await Promise.all([
+        getRates(),
+        getOrProvisionTelegramWallet(effectiveUserId),
+      ]);
+      const targetXlm = Math.max(1, Number((cfg.targetUsd / xlmUsd).toFixed(2)));
+      const reg = await invokeContractWithKeypair({
+        keypair: userWallet.keypair,
+        contractId: routerId,
+        method: "register_link",
+        args: [
+          addressScVal(userWallet.publicKey),
+          linkModeScVal(cfg.mode),
+          nativeToScVal(cfg.title, { type: "string" }),
+          addressScVal(STELLAR_CONFIG.assets.xlmSac),
+          i128ScVal(toStroops(targetXlm)),
+          u32ScVal(cfg.walletPct * 100),
+          u32ScVal(cfg.savingsPct * 100),
+          u32ScVal(cfg.spendPct * 100),
+          addressScVal(userWallet.publicKey),
+          addressScVal(userWallet.publicKey),
+        ],
+      });
+      const linkIdStr = String(reg.returnValue ?? "");
+      if (linkIdStr && !mem.recentLinkIds.includes(linkIdStr)) {
+        mem.recentLinkIds.unshift(linkIdStr);
+      }
+      const tFmt = formatFiatFirstFromXlm(targetXlm, { ngnPerUsd, xlmUsd }, mem.currency);
+
+      return {
+        text: [
+          `*Payment Link #${linkIdStr} Ready to Share!*`,
+          testnetLine(),
+          ``,
+          `Title: *${cfg.title}*`,
+          `Target: *${tFmt.primaryFiat}* (${tFmt.secondaryFiat} · ${tFmt.xlmText})`,
+          `Split: *${cfg.walletPct}% Wallet · ${cfg.savingsPct}% Savings · ${cfg.spendPct}% Spend*`,
+          `Share link: ${baseUrl}/pay/${linkIdStr}`,
+          `Receipt ID: \`${shortenStellar(reg.hash, 6)}\``,
+        ].join("\n"),
+        buttons: [
+          [
+            miniAppBtn(`Open Checkout #${linkIdStr}`, `/pay/${linkIdStr}`, baseUrl),
+            { text: "Review & Test Pay $2", callback_data: `pay ${linkIdStr} $2` },
+          ],
+          [
+            { text: "Verify on Ledger", url: stellarExpertTxUrl(reg.hash) },
+            { text: "My money", callback_data: "wallet" },
+          ],
+        ],
+      };
+    }
+
+    // 6b. /newbudget — P2 Guided In-Chat Weekly Budget Wizard (cap -> recipient -> confirm -> create_allowance)
+    if (cmd === "newbudget") {
+      mem.wizard = {
+        kind: "create_budget",
+        step: "cap",
+        weeklyCapUsd: 25,
+        depositUsd: 50,
+        beneficiary: "",
+      };
+      return {
+        text: [
+          `*Step 1 of 2 — Set a Weekly Spending Limit*`,
+          testnetLine(),
+          ``,
+          `Pick a weekly spending limit for your family member or teammate (the vault deposits 2x the weekly limit upfront):`,
+        ].join("\n"),
+        buttons: [
+          [
+            { text: "$10 / week", callback_data: "wiz_budget_cap 10" },
+            { text: "$25 / week", callback_data: "wiz_budget_cap 25" },
+            { text: "$50 / week", callback_data: "wiz_budget_cap 50" },
+          ],
+          [
+            miniAppBtn("Custom in App", "/vault", baseUrl),
+            { text: "Cancel", callback_data: "cancel" },
+          ],
+        ],
+      };
+    }
+
+    if (cmd === "wiz_budget_cap") {
+      const capUsd = Math.min(500, Math.max(5, Number(args[0] || 25)));
+      mem.wizard = {
+        kind: "create_budget",
+        step: "recipient",
+        weeklyCapUsd: capUsd,
+        depositUsd: capUsd * 2,
+        beneficiary: "",
+      };
+      return {
+        text: [
+          `*Step 2 of 2 — Who Is This Budget For?*`,
+          `Weekly limit: *${formatUsd(capUsd)} / week* (Deposit: *${formatUsd(capUsd * 2)}*)`,
+          ``,
+          `Reply with the recipient's Stellar wallet address (starts with \`G\`, 56 chars) — or tap below to test with a sample Testnet recipient:`,
+        ].join("\n"),
+        buttons: [
+          [
+            {
+              text: "Use Sample Testnet Recipient",
+              callback_data: `wiz_budget_ben ${EXAMPLE_BENEFICIARY}`,
             },
           ],
+          [{ text: "Cancel", callback_data: "cancel" }],
+        ],
+      };
+    }
+
+    if (cmd === "wiz_budget_ben") {
+      const ben = (args[0] || "").trim();
+      const invalid = validateStellarAddress(ben, "Recipient wallet");
+      if (invalid) {
+        return {
+          text: `${invalid}\nPaste a full 56-character Stellar address starting with G.`,
+          buttons: [[{ text: "Cancel", callback_data: "cancel" }]],
+        };
+      }
+      const prev =
+        mem.wizard?.kind === "create_budget"
+          ? mem.wizard
+          : {
+              kind: "create_budget" as const,
+              step: "confirm" as const,
+              weeklyCapUsd: 25,
+              depositUsd: 50,
+              beneficiary: ben,
+            };
+      mem.wizard = { ...prev, beneficiary: ben, step: "confirm" };
+
+      const { ngnPerUsd, xlmUsd } = await getRates();
+      const depXlm = Math.max(2, Number((mem.wizard.depositUsd / xlmUsd).toFixed(2)));
+      const capXlm = Math.max(1, Number((mem.wizard.weeklyCapUsd / xlmUsd).toFixed(2)));
+      const feeXlm = STELLAR_CONFIG.estimatedFeeXlm;
+      const depFmt = formatFiatFirstFromXlm(depXlm, { ngnPerUsd, xlmUsd }, mem.currency);
+      const capFmt = formatFiatFirstFromXlm(capXlm, { ngnPerUsd, xlmUsd }, mem.currency);
+      const feeFmt = formatFiatFirstFromXlm(feeXlm, { ngnPerUsd, xlmUsd }, mem.currency);
+      const totFmt = formatFiatFirstFromXlm(depXlm + feeXlm, { ngnPerUsd, xlmUsd }, mem.currency);
+
+      return {
+        text: [
+          `*Confirm Weekly Budget — Review Before Sending*`,
+          testnetLine(),
+          ``,
+          `Recipient: \`${shortenStellar(ben, 6)}\` — correct?`,
+          `Weekly limit: *${capFmt.primaryFiat}* (${capFmt.secondaryFiat} · ${capFmt.xlmText})`,
+          `Upfront deposit: *${depFmt.primaryFiat}* (${depFmt.secondaryFiat} · ${depFmt.xlmText})`,
+          `Network fee: ${feeFmt.primaryFiat} (${feeFmt.xlmText}) · ngPAY fee: $0`,
+          `*Total: ${totFmt.primaryFiat}* (${totFmt.xlmText})`,
+        ].join("\n"),
+        buttons: [
+          [
+            { text: "Confirm & Fund Budget", callback_data: "wiz_budget_confirm" },
+            { text: "Cancel", callback_data: "cancel" },
+          ],
+        ],
+      };
+    }
+
+    if (cmd === "wiz_budget_confirm") {
+      if (!mem.wizard || mem.wizard.kind !== "create_budget" || !mem.wizard.beneficiary) {
+        return handleTelegramInput({ input: "/newbudget", baseUrl, userId: effectiveUserId });
+      }
+      const cfg = mem.wizard;
+      mem.wizard = undefined;
+
+      const vaultId = STELLAR_CONFIG.contracts.policyVault;
+      const [{ ngnPerUsd, xlmUsd }, userWallet] = await Promise.all([
+        getRates(),
+        getOrProvisionTelegramWallet(effectiveUserId),
+      ]);
+      const depXlm = Math.max(2, Number((cfg.depositUsd / xlmUsd).toFixed(2)));
+      const capXlm = Math.max(1, Number((cfg.weeklyCapUsd / xlmUsd).toFixed(2)));
+      const res = await invokeContractWithKeypair({
+        keypair: userWallet.keypair,
+        contractId: vaultId,
+        method: "create_allowance",
+        args: [
+          addressScVal(userWallet.publicKey),
+          addressScVal(cfg.beneficiary),
+          addressScVal(STELLAR_CONFIG.assets.xlmSac),
+          u64ScVal(7 * 86_400),
+          i128ScVal(toStroops(capXlm)),
+          i128ScVal(toStroops(depXlm)),
+          xdr.ScVal.scvVec([]),
+        ],
+      });
+      mem.lastVaultBeneficiary = cfg.beneficiary;
+      const depFmt = formatFiatFirstFromXlm(depXlm, { ngnPerUsd, xlmUsd }, mem.currency);
+      const capFmt = formatFiatFirstFromXlm(capXlm, { ngnPerUsd, xlmUsd }, mem.currency);
+
+      return {
+        text: [
+          `*Weekly Budget Funded on Stellar Testnet!*`,
+          testnetLine(),
+          ``,
+          `Recipient: \`${shortenStellar(cfg.beneficiary, 6)}\``,
+          `Deposit: *${depFmt.primaryFiat}* (${depFmt.xlmText})`,
+          `Weekly limit: *${capFmt.primaryFiat}* (${capFmt.xlmText})`,
+          `Receipt ID: \`${shortenStellar(res.hash, 6)}\``,
+        ].join("\n"),
+        buttons: [
+          [
+            { text: "Check My Budget", callback_data: "budget" },
+            { text: "Verify on Ledger", url: stellarExpertTxUrl(res.hash) },
+          ],
+          [miniAppBtn("Manage in App", "/vault", baseUrl)],
         ],
       };
     }
 
     if (cmd === "links" || cmd === "link") {
+      const { ngnPerUsd, xlmUsd } = await getRates();
+
       if (cmd === "link" && args[0]) {
         const res = await getRouterLinkById(args[0]);
         const l = res.link as Record<string, unknown>;
+        const recFmt = formatFiatFirstFromXlm(
+          fromStroops(String(l.funded_amount)),
+          { ngnPerUsd, xlmUsd },
+          mem.currency
+        );
+        const targetFmt = formatFiatFirstFromXlm(
+          fromStroops(String(l.target_amount)),
+          { ngnPerUsd, xlmUsd },
+          mem.currency
+        );
         return {
           text: [
             `*Orbit Link #${l.id} — ${l.title}*`,
-            `Received: *${fromStroops(String(l.funded_amount)).toFixed(1)} / ${fromStroops(String(l.target_amount)).toFixed(1)} XLM* (${l.contributions} payments)`,
-            `Split: *${Number(l.split_wallet_bps) / 100} WALLET · ${Number(l.split_yield_bps) / 100} SAVINGS · ${Number(l.split_spend_bps) / 100} SPEND*`,
-            `W... Address: \`${res.muxedAddress}\``,
+            testnetLine(),
+            ``,
+            `Received: *${recFmt.primaryFiat}* (${recFmt.xlmText}) of ${targetFmt.primaryFiat} goal`,
+            `Split: *${Number(l.split_wallet_bps) / 100}% Wallet · ${Number(l.split_yield_bps) / 100}% Savings · ${Number(l.split_spend_bps) / 100}% Spend*`,
+            `Recipient: \`${shortenStellar(String(l.owner || ""), 6)}\``,
           ].join("\n"),
           buttons: [
             [
               miniAppBtn(`Open Checkout #${l.id}`, `/pay/${l.id}`, baseUrl),
-              { text: "Pay this link", callback_data: `pay ${l.id} 15` },
+              { text: "Review & Pay $2", callback_data: `pay ${l.id} $2` },
             ],
           ],
         };
       }
 
       const state = await getRouterState();
+      const volFmt = formatFiatFirstFromXlm(
+        fromStroops(state.stats.total_volume),
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
       const lines = state.links.slice(0, 5).map((rawLink) => {
         const l = rawLink as Record<string, unknown>;
-        return `- *#${l.id}* ${l.title} — ${fromStroops(String(l.funded_amount)).toFixed(1)} XLM (${Number(l.split_wallet_bps) / 100}/${Number(l.split_yield_bps) / 100}/${Number(l.split_spend_bps) / 100})`;
+        const f = formatFiatFirstFromXlm(
+          fromStroops(String(l.funded_amount)),
+          { ngnPerUsd, xlmUsd },
+          mem.currency
+        );
+        return `- *#${l.id}* ${l.title} — ${f.primaryFiat} (${f.xlmText})`;
       });
 
       return {
         text: [
-          `*Orbit Links — Live on Stellar Testnet*`,
-          `Active: *${state.stats.total_links}* · Settled splits: *${state.stats.total_deposits}* · Volume: *${fromStroops(state.stats.total_volume).toFixed(1)} XLM*`,
+          `*Orbit Links — Active on Stellar Testnet*`,
+          `Active links: *${state.stats.total_links}* · Total routed: *${volFmt.primaryFiat}* (${volFmt.xlmText})`,
           ``,
           ...(lines.length ? lines : ["No links created yet."]),
           ``,
-          `Tap a link below, or send \`/pay 1001 15\` — we ask you to confirm the $ / ₦ total first.`,
+          `Use \`/pay 1001 $5\` to review & pay an invoice, or tap below to create your own:`,
         ].join("\n"),
         buttons: [
           [
-            { text: "See how splitting works (test)", callback_data: "split 25" },
-            { text: "Inspect Link #1001", callback_data: "link 1001" },
+            { text: "Get paid — create a link", callback_data: "newlink" },
+            { text: "Inspect #1001", callback_data: "link 1001" },
           ],
-          [miniAppBtn("Open Orbit Links", "/links", baseUrl)],
+          [miniAppBtn("Open Payment Links", "/links", baseUrl)],
         ],
       };
     }
 
-    if (cmd === "muxed") {
-      const target = args[0] || "1001";
-      if (target.startsWith("W")) {
-        const dec = encodeOrDecodeMuxed("decode", { wAddress: target });
+    // 7. /split — Asks confirmation with fiat total before executing on Testnet!
+    if (cmd === "split") {
+      const amount = Math.min(200, Math.max(1, Number(args[0] || 20)));
+      const wPct = Number(args[1] || 60);
+      const sPct = Number(args[2] || 25);
+      const pPct = Number(args[3] || 15);
+      if (wPct + sPct + pPct !== 100) {
         return {
-          text: [
-            `*Decoded CAP-84 W... Payment Address*`,
-            `Contract: \`${dec.contractId}\``,
-            `Orbit Link ID: *#${dec.muxedId}*`,
-          ].join("\n"),
-          buttons: [
-            [miniAppBtn(`Open Checkout #${dec.muxedId}`, `/pay/${dec.muxedId}`, baseUrl)],
-          ],
+          text: `Split percentages must total 100% (got ${wPct + sPct + pPct}%). Pick one of the presets below.`,
+          buttons: [[{ text: "Choose Split Preset", callback_data: "newlink" }]],
         };
       }
-      const enc = encodeOrDecodeMuxed("encode", { muxedId: target });
-      return {
-        text: [
-          `*Encoded CAP-84 W... Payment Address*`,
-          `Orbit Link ID: *#${enc.muxedId}*`,
-          `W... Address: \`${enc.wAddress}\``,
-        ].join("\n"),
-        buttons: [[miniAppBtn("Open Orbit Links", "/links", baseUrl)]],
-      };
-    }
+      const { ngnPerUsd, xlmUsd } = await getRates();
+      const feeXlm = STELLAR_CONFIG.estimatedFeeXlm * 2;
+      const amtFmt = formatFiatFirstFromXlm(
+        amount,
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
+      const feeFmt = formatFiatFirstFromXlm(
+        feeXlm,
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
+      const totalFmt = formatFiatFirstFromXlm(
+        amount + feeXlm,
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
 
-    if (cmd === "split" || cmd === "newlink") {
-      const amount = Math.min(200, Math.max(1, Number(args[0] || 25)));
-      const res = await runRouterDemoSplit({
-        title: "Telegram Auto-Split Link",
-        mode: "FreelancerInvoice",
-        depositXlm: amount,
-        splitWalletBps: 6000,
-        splitYieldBps: 2500,
-        splitSpendBps: 1500,
-      });
-      const split = res.split as Record<string, string>;
       return {
         text: [
-          `*Settled on Stellar Testnet — Orbit Link #${res.linkId}*`,
-          `Don't trust the screenshot. Check the ledger.`,
+          `*Confirm New Payment Link & Test Split*`,
+          testnetLine(),
           ``,
-          `Payment: *${amount} XLM* (Testnet test money)`,
-          `Split: *${fromStroops(split.to_wallet || "0").toFixed(2)} WALLET · ${fromStroops(split.to_yield || "0").toFixed(2)} SAVINGS · ${fromStroops(split.to_spend || "0").toFixed(2)} SPEND*`,
-          `W... Address: \`${res.muxedAddress}\``,
-          `Receipt: \`${shortenStellar(res.depositMuxedTx.hash, 6)}\``,
+          `This will create a new payment link owned by your Testnet wallet and send a sample split payment to verify it works.`,
+          `Split rule: *${wPct}% Wallet · ${sPct}% Savings · ${pPct}% Spend*`,
+          `Sample payment: *${amtFmt.primaryFiat}* (${amtFmt.secondaryFiat} · ${amtFmt.xlmText})`,
+          `Network fee: ${feeFmt.primaryFiat} (${feeFmt.xlmText})`,
+          `*Total: ${totalFmt.primaryFiat}* (${totalFmt.xlmText})`,
+          ``,
+          `Tap *Confirm & Create* to proceed, or *Cancel*.`,
         ].join("\n"),
         buttons: [
           [
-            { text: "Verify Split on Ledger", url: res.depositMuxedTx.explorerUrl },
-            miniAppBtn(`Open Checkout #${res.linkId}`, `/pay/${res.linkId}`, baseUrl),
+            {
+              text: `Confirm & Create (${wPct}/${sPct}/${pPct})`,
+              callback_data: `confirm_split ${amount} ${wPct} ${sPct} ${pPct}`,
+            },
+            { text: "Cancel", callback_data: "cancel" },
           ],
         ],
       };
     }
 
-    if (cmd === "pay" || cmd === "payconfirm") {
-      const linkId = args[0] || "1001";
-      const amount = Math.min(200, Math.max(1, Number(args[1] || 15)));
-      const o = await getOracleSnapshot();
-      const fiat = xlmFiatEquivalent(amount, (o.crypto.xlmUsd ?? 0), o.fx.ngnPerUsd);
-      if (cmd === "pay") {
-        let title = `Orbit Link #${linkId}`;
-        try {
-          const res = await getRouterLinkById(linkId);
-          const l = res.link as Record<string, unknown>;
-          if (l?.title) title = `${l.title} (link #${linkId})`;
-        } catch { /* confirmation still shows id; execution will human-error */ }
-        return {
-          text: [
-            `*Confirm payment (Stellar Testnet demo)*`,
-            ``,
-            `Pay *${fiat}* (${amount} XLM test money) to *${title}*?`,
-            `Fee: *$0.00* · Total: *${fiat}*`,
-            `It splits automatically: wallet (spendable) · savings · spend.`,
-            ``,
-            `Nothing moves until you tap Confirm.`,
-          ].join("\n"),
-          buttons: [
-            [
-              { text: "Confirm payment", callback_data: `payconfirm ${linkId} ${amount}` },
-              { text: "Cancel", callback_data: "start" },
-            ],
+    if (cmd === "confirm_split") {
+      const amount = Math.min(200, Math.max(1, Number(args[0] || 20)));
+      const wPct = Number(args[1] || 60);
+      const sPct = Number(args[2] || 25);
+      const pPct = Number(args[3] || 15);
+      const routerId = STELLAR_CONFIG.contracts.router;
+      const [{ ngnPerUsd, xlmUsd }, userWallet] = await Promise.all([
+        getRates(),
+        getOrProvisionTelegramWallet(effectiveUserId),
+      ]);
+
+      let linkIdStr = "";
+      let txHash = "";
+      let explorerUrl = "";
+      let split: Record<string, string> = {};
+
+      if (userWallet.funded && routerId) {
+        const assetSac = STELLAR_CONFIG.assets.xlmSac;
+        // Route safely to the user's OWN wallet address (never hardcoded demo wallets!)
+        const reg = await invokeContractWithKeypair({
+          keypair: userWallet.keypair,
+          contractId: routerId,
+          method: "register_link",
+          args: [
+            addressScVal(userWallet.publicKey),
+            linkModeScVal("FreelancerInvoice"),
+            nativeToScVal("Telegram Payment Link", { type: "string" }),
+            addressScVal(assetSac),
+            i128ScVal(toStroops(amount * 2)),
+            u32ScVal(wPct * 100),
+            u32ScVal(sPct * 100),
+            u32ScVal(pPct * 100),
+            addressScVal(userWallet.publicKey),
+            addressScVal(userWallet.publicKey),
           ],
-        };
+        });
+
+        const linkId = BigInt(String(reg.returnValue ?? 1001));
+        linkIdStr = linkId.toString();
+
+        const dep = await invokeContractWithKeypair({
+          keypair: userWallet.keypair,
+          contractId: routerId,
+          method: "deposit_muxed",
+          args: [
+            addressScVal(userWallet.publicKey),
+            muxedContractToScVal(routerId, linkId),
+            addressScVal(assetSac),
+            i128ScVal(toStroops(amount)),
+          ],
+        });
+        txHash = dep.hash;
+        explorerUrl = stellarExpertTxUrl(dep.hash);
+        split = serializeBigInts(dep.returnValue) as Record<string, string>;
+      } else {
+        const res = await runRouterDemoSplit({
+          title: "Telegram Payment Link",
+          mode: "FreelancerInvoice",
+          depositXlm: amount,
+          splitWalletBps: wPct * 100,
+          splitYieldBps: sPct * 100,
+          splitSpendBps: pPct * 100,
+        });
+        linkIdStr = res.linkId;
+        txHash = res.depositMuxedTx.hash;
+        explorerUrl = res.depositMuxedTx.explorerUrl;
+        split = res.split as Record<string, string>;
       }
-      const res = await runRouterDemoPayExistingLink({ linkId, amountXlm: amount });
-      const split = res.split as Record<string, string>;
+
+      if (!mem.recentLinkIds.includes(linkIdStr)) {
+        mem.recentLinkIds.unshift(linkIdStr);
+      }
+
+      const paidFmt = formatFiatFirstFromXlm(
+        amount,
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
+      const wFmt = formatFiatFirstFromXlm(
+        fromStroops(split.to_wallet || "0"),
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
+      const sFmt = formatFiatFirstFromXlm(
+        fromStroops(split.to_yield || "0"),
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
+      const pFmt = formatFiatFirstFromXlm(
+        fromStroops(split.to_spend || "0"),
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
+
       return {
         text: [
-          `*Paid — receipt (Stellar Testnet)*`,
-          `Amount: *${fiat}* (${amount} XLM test money) to Orbit Link #${res.linkId}`,
-          `Split: *${fromStroops(split.to_wallet || "0").toFixed(2)} WALLET · ${fromStroops(split.to_savings || split.to_yield || "0").toFixed(2)} SAVINGS · ${fromStroops(split.to_spend || "0").toFixed(2)} SPEND* (XLM)`,
-          `Receipt: \`${shortenStellar(res.tx.hash, 6)}\``,
-          `Don't trust the screenshot. Check the ledger.`,
+          `*Payment Link #${linkIdStr} Created & Tested!*`,
+          testnetLine(),
+          ``,
+          `Shareable checkout: ${baseUrl}/pay/${linkIdStr}`,
+          `Sample payment settled: *${paidFmt.primaryFiat}* (${paidFmt.secondaryFiat} · ${paidFmt.xlmText})`,
+          `- Wallet (${wPct}%): ${wFmt.primaryFiat} (${wFmt.xlmText})`,
+          `- Savings (${sPct}%): ${sFmt.primaryFiat} (${sFmt.xlmText})`,
+          `- Spend (${pPct}%): ${pFmt.primaryFiat} (${pFmt.xlmText})`,
+          `Receipt ID: \`${shortenStellar(txHash, 6)}\``,
         ].join("\n"),
         buttons: [
           [
-            { text: "Check ledger", url: res.tx.explorerUrl },
-            miniAppBtn(`Open checkout #${res.linkId}`, `/pay/${res.linkId}`, baseUrl),
+            miniAppBtn(`Open Checkout #${linkIdStr}`, `/pay/${linkIdStr}`, baseUrl),
+            { text: "Verify on Ledger", url: explorerUrl },
           ],
-          [{ text: "Back to menu", callback_data: "start" }],
+          [{ text: "My money", callback_data: "wallet" }],
         ],
       };
     }
 
-    if (cmd === "vault") {
-      const sponsor = args[0]?.startsWith("G") ? args[0] : DEFAULT_SPONSOR;
+    // 8. /budget or /vault — Plain-English family/team budgets with fiat amounts
+    if (cmd === "budget" || cmd === "vault") {
+      const [{ ngnPerUsd, xlmUsd }, userWallet] = await Promise.all([
+        getRates(),
+        getOrProvisionTelegramWallet(effectiveUserId),
+      ]);
+
+      const sponsor = args[0]?.startsWith("G")
+        ? args[0]
+        : mem.lastVaultBeneficiary
+        ? userWallet.publicKey
+        : EXAMPLE_SPONSOR;
       const beneficiary = args[1]?.startsWith("G")
         ? args[1]
-        : DEFAULT_BENEFICIARY;
+        : mem.lastVaultBeneficiary || EXAMPLE_BENEFICIARY;
+
       const state = await getVaultState({ sponsor, beneficiary });
       const p = state.policy as Record<string, unknown> | null;
 
       if (!p) {
         return {
           text: [
-            `*Family budget (Stellar Testnet)*`,
-            `No budget found for (${shortenStellar(sponsor, 4)}, ${shortenStellar(beneficiary, 4)}).`,
-            `Set a family or team budget in the Mini App — weekly limit, approved merchants, pause any time.`,
+            `*Orbit Vault — Family & Team Budgets*`,
+            testnetLine(),
+            ``,
+            `Give a family member or teammate a weekly spending limit with approved recipients and a 1-tap pause.`,
+            `No active budget found for those addresses yet. Open the app to set up a new budget or inspect the sample budget:`,
           ].join("\n"),
           buttons: [
-            [{ text: "Set a budget in Mini App", callback_data: "vault" }],
-            [miniAppBtn("Open Orbit Vault", "/vault", baseUrl)],
+            [miniAppBtn("Set Up a Budget", "/vault", baseUrl)],
+            [{ text: "Home menu", callback_data: "start" }],
           ],
         };
       }
 
-      return {
-        text: [
-          `*Family budget — active (Stellar Testnet)*`,
-          `Balance: *${fromStroops(String(p.balance)).toFixed(2)} XLM*`,
-          `Period Spend: *${fromStroops(String(p.window_spent)).toFixed(1)} / ${fromStroops(String(p.max_per_period)).toFixed(1)} XLM*`,
-          `Status: *${p.frozen ? "FROZEN" : "ACTIVE"}* · Emergency backup lock: *${state.hasPqGuardian ? "ON" : "OFF"}*`,
-        ].join("\n"),
-        buttons: [
-          [miniAppBtn("Manage budget in Mini App", "/vault", baseUrl)],
-          [{ text: "Advanced tests", callback_data: "advanced" }],
-        ],
-      };
-    }
+      const balFmt = formatFiatFirstFromXlm(
+        fromStroops(String(p.balance)),
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
+      const spentFmt = formatFiatFirstFromXlm(
+        fromStroops(String(p.window_spent)),
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
+      const capFmt = formatFiatFirstFromXlm(
+        fromStroops(String(p.max_per_period)),
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
 
-    if (cmd === "pqfreeze" || cmd === "vaultdemo") {
-      const res = await runVaultDemoLifecycle({
-        fundXlm: 100,
-        weeklyCapXlm: 50,
-        spendXlm: 20,
-      });
       return {
         text: [
-          `*Orbit Vault + Backup Guardian Lock Settled (Stellar Testnet)*`,
-          `Don't trust the screenshot. Check the ledger.`,
+          `*Orbit Vault — Active Weekly Budget*`,
+          testnetLine(),
           ``,
-          `1. Weekly budget funded: \`${shortenStellar(res.txs.createAllowance.hash, 6)}\``,
-          `2. Approved merchant purchase: \`${shortenStellar(res.txs.spendAllowance.hash, 6)}\``,
-          `3. Backup guardian bound (ML-DSA-65, 1,952B): \`${shortenStellar(res.txs.setPqGuardian.hash, 6)}\``,
-          `4. Emergency lock verified on-chain (3,309B sig): \`${shortenStellar(res.txs.pqEmergencyFreeze.hash, 6)}\``,
+          `Remaining balance: *${balFmt.primaryFiat}* (${balFmt.secondaryFiat} · ${balFmt.xlmText})`,
+          `Spent this week: *${spentFmt.primaryFiat}* of *${capFmt.primaryFiat}* limit (${spentFmt.xlmText} / ${capFmt.xlmText})`,
+          `Status: *${p.frozen ? "PAUSED" : "ACTIVE"}* · Backup lock: *${state.hasPqGuardian ? "ON" : "OFF"}*`,
         ].join("\n"),
         buttons: [
           [
-            { text: "Verify Guardian Lock", url: res.txs.pqEmergencyFreeze.explorerUrl },
-            miniAppBtn("Open Orbit Vault", "/vault", baseUrl),
+            { text: "Create a Budget in Chat", callback_data: "newbudget" },
+            miniAppBtn("Manage in App", "/vault", baseUrl),
+          ],
+          [
+            { text: "Home menu", callback_data: "start" },
+            { text: "Advanced", callback_data: "advanced" },
           ],
         ],
       };
     }
 
-    if (cmd === "sep24" || cmd === "deposit" || cmd === "withdraw") {
+    // 9. /rates, /oracles, or /quote <NGN> — Protected exchange rates with % spread (no raw BPS)
+    if (cmd === "rates" || cmd === "oracles" || cmd === "quote") {
+      const { oracle: o, ngnPerUsd, xlmUsd } = await getRates();
+      const ngnAmt = Number((args[0] || "50000").replace(/[^0-9.]/g, ""));
+      const validNgn = Number.isFinite(ngnAmt) && ngnAmt > 0 ? ngnAmt : 50000;
+      const usdEq = validNgn / ngnPerUsd;
+      const xlmEq = xlmUsd > 0 ? usdEq / xlmUsd : 0;
+
+      const xlmSpread = formatSpreadPercent(o.guardedOnChain.xlmGuard?.spread_bps);
+      const eurSpread = formatSpreadPercent(o.guardedOnChain.eurGuard?.spread_bps);
+
+      return {
+        text: [
+          `*FX Guard — Protected Exchange Rates (Stellar Testnet)*`,
+          `Compares two independent feeds. If they disagree, quotes stop instead of guessing.`,
+          ``,
+          `- USD / NGN: *${formatNgn(ngnPerUsd)}*`,
+          `- EUR / USD: *${formatUsd(o.fx.eurUsd, 4)}* (${eurSpread})`,
+          `- GBP / USD: *${formatUsd(o.fx.gbpUsd, 4)}*`,
+          `- XLM / USD: *${formatUsd(o.crypto.xlmUsd, 4)}* (${xlmSpread})`,
+          ``,
+          `*Estimate:*`,
+          `${formatNgn(validNgn)} ≈ *${formatUsd(usdEq)} USD* (${xlmEq.toFixed(1)} XLM)`,
+        ].join("\n"),
+        buttons: [
+          [
+            { text: "Convert ₦100,000", callback_data: "quote 100000" },
+            { text: "Convert ₦500,000", callback_data: "quote 500000" },
+          ],
+          [
+            miniAppBtn("Open Rates & Cash-Out", "/rails", baseUrl),
+            { text: "Home menu", callback_data: "start" },
+          ],
+        ],
+      };
+    }
+
+    // 10. /cashout, /sep24, /deposit, /withdraw — Cash-in / cash-out partners
+    if (
+      cmd === "cashout" ||
+      cmd === "sep24" ||
+      cmd === "deposit" ||
+      cmd === "withdraw"
+    ) {
       if (cmd === "deposit" || cmd === "withdraw") {
         const asset = (args[0] || "SRT").toUpperCase();
-        const session = await startDemoSep24Session({
-          kind: cmd,
-          assetCode: asset,
-        });
+        const userWallet = await getOrProvisionTelegramWallet(effectiveUserId);
+        const session = userWallet.funded
+          ? await launchSep24WithKeypair({
+              kind: cmd,
+              assetCode: asset,
+              keypair: userWallet.keypair as Keypair,
+            })
+          : await startDemoSep24Session({
+              kind: cmd,
+              assetCode: asset,
+            });
         return {
           text: [
-            `*Testnet SEP-24 ${cmd.toUpperCase()} Ready (${session.assetCode})*`,
-            `Anchor: \`${session.domain}\` (Stellar Testnet reference anchor)`,
-            `Session ID: \`${session.transactionId}\``,
-            `Open the interactive page below to complete the test flow.`,
+            `*Testnet Cash-${cmd === "deposit" ? "In" : "Out"} Session Ready (${session.assetCode})*`,
+            testnetLine(),
+            ``,
+            `Partner: \`${session.domain}\` (Stellar Testnet demo partner)`,
+            `Wallet: \`${shortenStellar(session.account, 5)}\``,
+            `Open the partner page below to preview the test flow.`,
           ].join("\n"),
           buttons: [
-            [{ text: `Open ${session.domain} ${cmd}`, url: session.interactiveUrl }],
-            [miniAppBtn("Open Orbit Rails", "/rails", baseUrl)],
+            [{ text: `Open Testnet Partner (${cmd})`, url: session.interactiveUrl }],
+            [miniAppBtn("Open Rates & Cash-Out", "/rails", baseUrl)],
           ],
         };
       }
 
       const snap = await getSep24Snapshot();
-      const assets =
-        Object.keys(snap.anchor.depositAssets).join(", ") || "SRT, USDC, native";
       return {
         text: [
-          `*Orbit Rails — Cash-In & Cash-Out (SEP-24)*`,
-          `- Live on Testnet: \`${snap.anchor.domain}\` (${assets})`,
-          `- Mainnet Adapters (not live yet): LinkIO (NGNC), Yellow Card, MoneyGram`,
+          `*Cash-In & Cash-Out Partners*`,
+          testnetLine(),
           ``,
-          `Launch a live Testnet deposit or withdrawal session below:`,
+          `- *Available on Testnet:* Stellar demo partner (\`${snap.anchor.domain}\`)`,
+          `- *Planned Mainnet Africa Partners (preview only, not live yet):* LinkIO (NGN), Yellow Card, MoneyGram`,
+          ``,
+          `Preview the Testnet partner flow below:`,
         ].join("\n"),
         buttons: [
           [
-            { text: "Testnet Deposit SRT", callback_data: "deposit SRT" },
-            { text: "Testnet Withdraw SRT", callback_data: "withdraw SRT" },
+            { text: "Try Testnet Cash-In", callback_data: "deposit SRT" },
+            { text: "Try Testnet Cash-Out", callback_data: "withdraw SRT" },
           ],
-          [miniAppBtn("Open Orbit Rails", "/rails", baseUrl)],
+          [miniAppBtn("Open Rates & Cash-Out", "/rails", baseUrl)],
+        ],
+      };
+    }
+
+    // 11. /advanced — All protocol details, ledger stats, W... tools, and backup lock demo live here!
+    if (cmd === "advanced" || cmd === "status") {
+      const [health, oracles, router] = await Promise.all([
+        getOrbitHealth(),
+        getOracleSnapshot(),
+        getRouterState(),
+      ]);
+      const ledgerStr = health.latestLedger
+        ? `Ledger #${health.latestLedger.sequence.toLocaleString()} (Protocol ${health.latestLedger.protocolVersion})`
+        : "Stellar Testnet";
+      const spread = formatSpreadPercent(
+        oracles.guardedOnChain.xlmGuard?.spread_bps
+      );
+
+      return {
+        text: [
+          `*Advanced · Verify on Stellar Ledger*`,
+          `Network: *${ledgerStr}*`,
+          `Active payment links: *${router.stats.total_links}* · Settled splits: *${router.stats.total_deposits}*`,
+          `Dual-oracle FX Guard: *${spread}*`,
+          ``,
+          `*Protocol tools (Stellar Testnet):*`,
+          `- \`/oracles\` — Inspect Reflector + FX Guard feeds`,
+          `- \`/muxed 1001\` — Encode or decode CAP-84 \`W...\` smart address`,
+          `- \`/bridge 25\` — Preview cross-chain quote (mainnet adapter)`,
+          `- \`/pqfreeze\` — Run 4-step Orbit Vault + ML-DSA-65 backup lock demo`,
+        ].join("\n"),
+        buttons: [
+          [
+            { text: "FX Guard Feeds", callback_data: "oracles" },
+            { text: "Inspect W... #1001", callback_data: "muxed 1001" },
+          ],
+          [
+            { text: "Cross-Chain Quote", callback_data: "bridge 25" },
+            { text: "Backup Lock Demo", callback_data: "pqfreeze" },
+          ],
+          [
+            {
+              text: "Verify Contracts",
+              url: stellarExpertContractUrl(STELLAR_CONFIG.contracts.router),
+            },
+            { text: "Back to Home", callback_data: "start" },
+          ],
+        ],
+      };
+    }
+
+    // 12. Advanced protocol commands (accessible directly or via /advanced)
+    if (cmd === "muxed") {
+      const target = args[0] || "1001";
+      if (target.startsWith("W")) {
+        const dec = encodeOrDecodeMuxed("decode", { wAddress: target });
+        return {
+          text: [
+            `*Decoded Smart Payment Address (CAP-84 W...)*`,
+            `Contract: \`${dec.contractId}\``,
+            `Payment Link ID: *#${dec.muxedId}*`,
+          ].join("\n"),
+          buttons: [
+            [
+              miniAppBtn(
+                `Open Checkout #${dec.muxedId}`,
+                `/pay/${dec.muxedId}`,
+                baseUrl
+              ),
+            ],
+          ],
+        };
+      }
+      const enc = encodeOrDecodeMuxed("encode", { muxedId: target });
+      return {
+        text: [
+          `*Encoded Smart Payment Address (CAP-84 W...)*`,
+          `Payment Link ID: *#${enc.muxedId}*`,
+          `W... Address: \`${enc.wAddress}\``,
+        ].join("\n"),
+        buttons: [[miniAppBtn("Open Payment Links", "/links", baseUrl)]],
+      };
+    }
+
+    if (cmd === "pqfreeze" || cmd === "vaultdemo") {
+      const [{ ngnPerUsd, xlmUsd }, res] = await Promise.all([
+        getRates(),
+        runVaultDemoLifecycle({
+          fundXlm: 100,
+          weeklyCapXlm: 50,
+          spendXlm: 20,
+        }),
+      ]);
+      const fundFmt = formatFiatFirstFromXlm(
+        100,
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
+      const spendFmt = formatFiatFirstFromXlm(
+        20,
+        { ngnPerUsd, xlmUsd },
+        mem.currency
+      );
+      return {
+        text: [
+          `*Orbit Vault + Backup Emergency Lock Demo Settled*`,
+          testnetLine(),
+          ``,
+          `1. Funded ${fundFmt.primaryFiat} (${fundFmt.xlmText}) budget: \`${shortenStellar(res.txs.createAllowance.hash, 6)}\``,
+          `2. Paid ${spendFmt.primaryFiat} (${spendFmt.xlmText}) to approved merchant: \`${shortenStellar(res.txs.spendAllowance.hash, 6)}\``,
+          `3. Bound ML-DSA-65 backup key: \`${shortenStellar(res.txs.setPqGuardian.hash, 6)}\``,
+          `4. Triggered backup emergency lock on-chain: \`${shortenStellar(res.txs.pqEmergencyFreeze.hash, 6)}\``,
+        ].join("\n"),
+        buttons: [
+          [
+            {
+              text: "Verify Lock on Ledger",
+              url: res.txs.pqEmergencyFreeze.explorerUrl,
+            },
+            miniAppBtn("Open Budgets", "/vault", baseUrl),
+          ],
         ],
       };
     }
@@ -573,17 +1828,22 @@ export async function handleTelegramInput(params: {
         const res = await lookupCctpAttestation(dom, args[1]);
         return {
           text: [
-            `*Circle CCTP v2 Sandbox Lookup (Domain ${dom})*`,
-            `HTTP ${res.status}`,
-            `\`${JSON.stringify(res.data).slice(0, 260)}\``,
+            `*Circle CCTP v2 Sandbox Status (Domain ${dom})*`,
+            `Status code: ${res.status}`,
+            `Result: ${res.ok ? "Attestation found" : "Not found on Testnet sandbox yet — verify the 0x hash and domain."}`,
           ].join("\n"),
-          buttons: [[miniAppBtn("Open Orbit Rails", "/rails", baseUrl)]],
+          buttons: [[miniAppBtn("Open Rates & Cash-Out", "/rails", baseUrl)]],
         };
       }
 
-      const snap = await getBridgeSnapshot();
+      const [snap, userWallet, { ngnPerUsd }] = await Promise.all([
+        getBridgeSnapshot(),
+        getOrProvisionTelegramWallet(effectiveUserId),
+        getRates(),
+      ]);
       const usd = Number(args[0] || 25);
-      let quoteLine = `Live solver quote origins: *${snap.nearIntents.origins.length}* tokens -> Stellar`;
+      const validUsd = Number.isFinite(usd) && usd > 0 ? usd : 25;
+      let quoteLine = `Live quote preview routes: *${snap.nearIntents.origins.length}* tokens into Stellar.`;
 
       const origin = snap.nearIntents.origins[0];
       const dest =
@@ -597,8 +1857,8 @@ export async function handleTelegramInput(params: {
             originAsset: origin.assetId,
             destinationAsset: dest.assetId,
             destinationDecimals: dest.decimals,
-            exactOutAmount: usd > 0 ? usd : 25,
-            recipientStellarAddress: DEFAULT_SPONSOR,
+            exactOutAmount: validUsd,
+            recipientStellarAddress: userWallet.publicKey,
             refundAddress: "0x000000000000000000000000000000000000dEaD",
             dry: true,
           })) as {
@@ -613,7 +1873,7 @@ export async function handleTelegramInput(params: {
           };
           const qObj = q.quote || q;
           if (qObj.amountInFormatted) {
-            quoteLine = `*Live Quote Preview (${origin.chainLabel} ${origin.symbol} -> Stellar ${dest.symbol}):*\nSend *${qObj.amountInFormatted}* -> Receive *${qObj.amountOutFormatted}* (~${qObj.timeEstimate || 15}s)`;
+            quoteLine = `*Quote Preview (${origin.chainLabel} ${origin.symbol} -> Stellar ${dest.symbol}):*\nSend *${qObj.amountInFormatted}* -> Receive *${qObj.amountOutFormatted}* (≈ ${formatNgn(validUsd * ngnPerUsd)}) in ~${qObj.timeEstimate || 15}s`;
           }
         } catch {
           // keep summary line
@@ -622,39 +1882,47 @@ export async function handleTelegramInput(params: {
 
       return {
         text: [
-          `*Orbit Rails — Cross-Chain Quotes (Mainnet Adapter Stage)*`,
+          `*Cross-Chain Quote Preview (Mainnet Adapter — Not Live Yet)*`,
+          `Recipient: \`${shortenStellar(userWallet.publicKey, 5)}\``,
           ``,
           quoteLine,
           ``,
-          `Circle CCTP v2 Stellar Domain ${snap.cctp.stellarDomain} sandbox attestation lookup is available via \`/cctp <domain> <txHash>\`.`,
+          `_Mainnet cross-chain swaps are adapter-stage previews only._`,
         ].join("\n"),
         buttons: [
           [
-            { text: "Preview $50 Quote", callback_data: "bridge 50" },
-            { text: "Preview $250 Quote", callback_data: "bridge 250" },
+            { text: "Preview $50", callback_data: "bridge 50" },
+            { text: "Preview $250", callback_data: "bridge 250" },
           ],
-          [miniAppBtn("Open Orbit Rails", "/rails", baseUrl)],
+          [miniAppBtn("Open Rates & Cash-Out", "/rails", baseUrl)],
         ],
       };
     }
 
-    const suggestion = suggestCommand(cmd);
+    // Unknown command: suggest closest real command with friendly recovery!
+    const suggested = suggestClosestCommand(cmd);
     return {
-      text: suggestion
-        ? `I don't know \`/${cmd}\` — did you mean \`/${suggestion}\`? Or tap a button below.`
-        : `I don't know \`/${cmd}\`. Tap *Help* for examples, or open the menu.`,
+      text: [
+        `I didn't recognize \`/${cmd}\`.`,
+        `Did you mean \`/${suggested}\`? Tap a button below or send \`/help\` for examples.`,
+      ].join("\n"),
       buttons: [
-        suggestion ? [{ text: `/${suggestion}`, callback_data: suggestion }] : [],
         [
-          { text: "Menu", callback_data: "start" },
-          { text: "Help", callback_data: "help" },
+          { text: `Try /${suggested}`, callback_data: suggested },
+          { text: "Help & examples", callback_data: "help" },
         ],
-      ].filter((row) => row.length > 0),
+        [{ text: "Open Home Menu", callback_data: "start" }],
+      ],
     };
   } catch (err) {
     return {
-            text: humanizeError(err),
-      buttons: [[{ text: "Back to Menu", callback_data: "start" }]],
+      text: formatHumanErrorForBot(err, { surface: "bot" }),
+      buttons: [
+        [
+          { text: "Home menu", callback_data: "start" },
+          { text: "Help", callback_data: "help" },
+        ],
+      ],
     };
   }
 }
