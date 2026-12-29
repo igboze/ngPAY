@@ -1,0 +1,240 @@
+export interface HumanError {
+  code: string;
+  message: string;
+  nextStep: string;
+  actionLabel?: string;
+  actionHref?: string;
+}
+
+/**
+ * Translates any raw Stellar / Soroban / RPC / Zod / network exception into a
+ * plain-English user message with a clear recovery step.
+ * Shared across BOTH Web API/UI and Telegram Bot so no raw error ever leaks.
+ */
+export function humanizeError(
+  raw: unknown,
+  context?: {
+    surface?: "checkout" | "links" | "vault" | "rails" | "wallet" | "bot" | "generic";
+    linkId?: string;
+  }
+): HumanError {
+  const text =
+    typeof raw === "string"
+      ? raw
+      : raw instanceof Error
+      ? raw.message
+      : raw && typeof raw === "object" && "message" in raw
+      ? String((raw as { message: unknown }).message)
+      : "";
+
+  const lower = text.toLowerCase();
+
+  // 1. Contract Error #3 on ngpay_router = LinkNotFound
+  if (
+    lower.includes("error(contract, #3)") ||
+    lower.includes("linknotfound") ||
+    lower.includes("link_not_found") ||
+    (context?.surface === "checkout" &&
+      (lower.includes("not found") || lower.includes("simulation failed")))
+  ) {
+    return {
+      code: "LINK_NOT_FOUND",
+      message: "This invoice link doesn't exist.",
+      nextStep: "Check the link, or contact the person who sent it.",
+      actionLabel: "Go to ngPAY Orbit",
+      actionHref: "/",
+    };
+  }
+
+  // 2. Contract Error #1 / #2 / #4 / #5 / #6 on Router or Vault
+  if (lower.includes("error(contract, #1)") || lower.includes("invalid split") || lower.includes("10,000") || lower.includes("100%")) {
+    return {
+      code: "INVALID_SPLIT",
+      message: "Your split percentages don't add up to 100%.",
+      nextStep: "Adjust Wallet, Savings, and Spend so the total equals 100%, then try again.",
+    };
+  }
+
+  if (lower.includes("error(contract, #4)") || lower.includes("paused") || lower.includes("inactive")) {
+    return {
+      code: "LINK_PAUSED",
+      message: "This payment link is currently paused.",
+      nextStep: "Contact the person who sent you this link before trying again.",
+      actionLabel: "Go to ngPAY Orbit",
+      actionHref: "/",
+    };
+  }
+
+  if (lower.includes("frozen") || lower.includes("error(contract, #6)")) {
+    return {
+      code: "VAULT_FROZEN",
+      message: "This spending budget is currently frozen.",
+      nextStep: "The budget owner must unfreeze it before any more spending can happen.",
+      actionLabel: "Open Orbit Vault",
+      actionHref: "/vault",
+    };
+  }
+
+  if (lower.includes("allowance") && (lower.includes("exceeded") || lower.includes("cap"))) {
+    return {
+      code: "CAP_EXCEEDED",
+      message: "This payment would go over the budget's spending limit for this period.",
+      nextStep: "Try a smaller amount or wait for the next budget window.",
+    };
+  }
+
+  if (lower.includes("merchant") && lower.includes("not allowed")) {
+    return {
+      code: "MERCHANT_NOT_ALLOWED",
+      message: "This recipient isn't on the budget's approved merchant list.",
+      nextStep: "Ask the budget owner to approve this recipient address first.",
+    };
+  }
+
+  // 3. Wallet rejection / extension missing / network mismatch
+  if (
+    lower.includes("user declined") ||
+    lower.includes("rejected") ||
+    lower.includes("cancelled") ||
+    lower.includes("canceled") ||
+    lower.includes("denied")
+  ) {
+    return {
+      code: "WALLET_CANCELLED",
+      message: "You cancelled the approval in your wallet.",
+      nextStep: "No funds moved. Click again whenever you're ready to approve.",
+    };
+  }
+
+  if (lower.includes("not detected") || lower.includes("not installed")) {
+    return {
+      code: "WALLET_NOT_INSTALLED",
+      message: "We couldn't find that wallet extension in this browser.",
+      nextStep:
+        "Install the extension, choose Albedo (works in a browser tab), or try a free Testnet demo wallet.",
+    };
+  }
+
+  if (lower.includes("wallet not connected") || lower.includes("connect a stellar wallet")) {
+    return {
+      code: "WALLET_REQUIRED",
+      message: "You need a connected Stellar wallet to complete this action.",
+      nextStep: "Connect an existing Stellar wallet or start a free Testnet demo wallet (takes about 30 seconds).",
+    };
+  }
+
+  // 4. Address / validation errors (Zod or StrKey)
+  if (
+    lower.includes("startsWith") ||
+    lower.includes("invalid address") ||
+    lower.includes("publickey") ||
+    lower.includes("g...") ||
+    lower.includes("invalid_string") ||
+    lower.includes("strkey") ||
+    lower.includes("muxed")
+  ) {
+    return {
+      code: "INVALID_ADDRESS",
+      message: "That doesn't look like a valid Stellar address.",
+      nextStep:
+        "A Stellar wallet address is 56 characters long and starts with the letter G (for example, GABC…WXYZ). Double-check and paste the full address.",
+    };
+  }
+
+  if (lower.includes("zod") || lower.includes("too_small") || lower.includes("too_big") || lower.includes("expected number")) {
+    return {
+      code: "INVALID_INPUT",
+      message: "One of the values you entered isn't valid.",
+      nextStep: "Check that your amount is greater than zero and every required field is filled in.",
+    };
+  }
+
+  // 5. Account funding / Friendbot / balance issues
+  if (lower.includes("friendbot") || lower.includes("temporarily busy")) {
+    return {
+      code: "FAUCET_BUSY",
+      message: "The Stellar Testnet faucet is temporarily busy.",
+      nextStep: "Wait 10 seconds and try again.",
+    };
+  }
+
+  if (lower.includes("insufficient") || lower.includes("underfunded") || lower.includes("balance")) {
+    return {
+      code: "INSUFFICIENT_BALANCE",
+      message: "Your Testnet wallet doesn't have enough test XLM for this amount.",
+      nextStep: "Tap the Testnet top-up button to add free test XLM, or enter a smaller amount.",
+    };
+  }
+
+  if (lower.includes("not found") && lower.includes("account")) {
+    return {
+      code: "ACCOUNT_NOT_ACTIVATED",
+      message: "Your Testnet wallet hasn't been activated yet.",
+      nextStep: "Tap the free Testnet top-up button once to activate it, then retry.",
+    };
+  }
+
+  // 6. Rate / Oracle / SEP-24 / Bridge / Network errors
+  if (lower.includes("staleprice") || lower.includes("excessivedeviation")) {
+    return {
+      code: "RATE_GUARD_TRIPPED",
+      message: "Exchange-rate protection paused this quote because price feeds disagreed.",
+      nextStep: "Wait a moment and refresh rates — ngPAY Orbit stops rather than guessing a bad rate.",
+    };
+  }
+
+  if (
+    lower.includes("fetch failed") ||
+    lower.includes("networkerror") ||
+    lower.includes("failed to fetch") ||
+    lower.includes("timeout") ||
+    lower.includes("aborted") ||
+    lower.includes("econnrefused") ||
+    lower.includes("502") ||
+    lower.includes("503") ||
+    lower.includes("504")
+  ) {
+    return {
+      code: "NETWORK_UNAVAILABLE",
+      message: "We couldn't reach the Stellar Testnet service right now.",
+      nextStep: "Check your internet connection and try again in a few seconds.",
+    };
+  }
+
+  if (lower.includes("sep-10") || lower.includes("sep-24") || lower.includes("anchor")) {
+    return {
+      code: "RAMP_UNAVAILABLE",
+      message: "The Testnet cash-out partner didn't respond in time.",
+      nextStep: "Try launching the Testnet ramp again in a few seconds.",
+    };
+  }
+
+  // 7. Generic safe fallback — NEVER expose HostError, stack traces, JSON blobs, or technical jargon
+  return {
+    code: "ACTION_FAILED",
+    message:
+      context?.surface === "checkout"
+        ? "We couldn't load or complete this payment right now."
+        : context?.surface === "vault"
+        ? "We couldn't update this spending budget right now."
+        : context?.surface === "links"
+        ? "We couldn't complete this payment link request right now."
+        : context?.surface === "rails"
+        ? "We couldn't fetch that exchange quote right now."
+        : "Something went wrong while talking to Stellar Testnet.",
+    nextStep: "No funds were lost. Wait a moment and try again, or head back to the home screen.",
+    actionLabel: "Go to ngPAY Orbit",
+    actionHref: "/",
+  };
+}
+
+/**
+ * Formats a HumanError as a clean single-block message for Telegram Bot replies.
+ */
+export function formatHumanErrorForBot(
+  raw: unknown,
+  context?: Parameters<typeof humanizeError>[1]
+): string {
+  const h = humanizeError(raw, { surface: "bot", ...context });
+  return `${h.message}\n${h.nextStep}`;
+}

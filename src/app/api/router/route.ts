@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { humanizeError } from "@/lib/human-error";
 import QRCode from "qrcode";
 import { z } from "zod";
 import {
@@ -9,6 +8,7 @@ import {
   runRouterDemoPayExistingLink,
   runRouterDemoSplit,
 } from "@/lib/orbit-service";
+import { humanizeError } from "@/lib/human-errors";
 
 export const dynamic = "force-dynamic";
 
@@ -18,18 +18,34 @@ export async function GET(req: NextRequest) {
 
   try {
     if (linkIdParam) {
-      const data = await getRouterLinkById(linkIdParam);
+      if (!/^\d+$/.test(linkIdParam.trim())) {
+        return NextResponse.json(
+          {
+            code: "LINK_NOT_FOUND",
+            error: "This invoice link doesn't exist.",
+            nextStep: "Check the link, or contact the person who sent it.",
+          },
+          { status: 404 }
+        );
+      }
+      const data = await getRouterLinkById(linkIdParam.trim());
       return NextResponse.json(data);
     }
     const state = await getRouterState({ owner: ownerParam });
     return NextResponse.json(state);
   } catch (err) {
+    const human = humanizeError(err, {
+      surface: linkIdParam ? "checkout" : "links",
+      linkId: linkIdParam || undefined,
+    });
+    const status = human.code === "LINK_NOT_FOUND" ? 404 : 500;
     return NextResponse.json(
       {
-        error:
-          humanizeError(err),
+        code: human.code,
+        error: human.message,
+        nextStep: human.nextStep,
       },
-      { status: 500 }
+      { status }
     );
   }
 }
@@ -46,14 +62,14 @@ const postSchema = z.discriminatedUnion("action", [
   }),
   z.object({
     action: z.literal("demo_register_and_deposit"),
-    title: z.string().min(2).max(60).default("Lagos Freelancer Split Invoice"),
+    title: z.string().min(2).max(60).default("Sample Payment Link"),
     mode: z
       .enum(["PayForMe", "FreelancerInvoice", "GroupPool"])
       .default("FreelancerInvoice"),
     depositXlm: z.number().min(1).max(500).default(25),
-    splitWalletBps: z.number().min(0).max(10000).default(3000),
-    splitYieldBps: z.number().min(0).max(10000).default(4000),
-    splitSpendBps: z.number().min(0).max(10000).default(3000),
+    splitWalletBps: z.number().min(0).max(10000).default(6000),
+    splitYieldBps: z.number().min(0).max(10000).default(2500),
+    splitSpendBps: z.number().min(0).max(10000).default(1500),
   }),
   z.object({
     action: z.literal("demo_pay_link"),
@@ -103,8 +119,9 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json(result);
   } catch (err) {
+    const human = humanizeError(err, { surface: "links" });
     return NextResponse.json(
-      { error: humanizeError(err) },
+      { code: human.code, error: human.message, nextStep: human.nextStep },
       { status: 400 }
     );
   }

@@ -29,25 +29,51 @@ export function formatNgn(amount: number | null | undefined): string {
   }).format(Math.round(amount))}`;
 }
 
+/**
+ * Formats basis points (e.g. 150) as plain-English percentage ("≈1.5% spread").
+ */
+export function formatSpreadPercent(bps: number | null | undefined): string {
+  if (bps === null || bps === undefined || Number.isNaN(bps)) {
+    return "protected";
+  }
+  const pct = bps / 100;
+  return `≈${pct < 0.1 && pct > 0 ? pct.toFixed(2) : pct.toFixed(1)}% spread`;
+}
+
+/**
+ * Formats an XLM amount with fiat equivalents first (NGN + USD), never bare XLM.
+ * Used across both Web UI and Telegram Bot messages.
+ */
+export function formatFiatFirstFromXlm(
+  xlm: number,
+  rates: { ngnPerUsd: number; xlmUsd: number },
+  preferred: "NGN" | "USD" = "USD"
+): {
+  primaryFiat: string;
+  secondaryFiat: string;
+  fiatPair: string;
+  xlmText: string;
+  combined: string;
+} {
+  const safeXlm = Number.isFinite(xlm) ? xlm : 0;
+  const usd = safeXlm * (rates.xlmUsd || 0.11);
+  const ngn = usd * (rates.ngnPerUsd || 1400);
+  const usdStr = formatUsd(usd, usd > 0 && usd < 0.05 ? 4 : 2);
+  const ngnStr = formatNgn(ngn);
+  const primaryFiat = preferred === "NGN" ? ngnStr : usdStr;
+  const secondaryFiat = preferred === "NGN" ? usdStr : ngnStr;
+  const xlmText = `${safeXlm < 0.01 && safeXlm > 0 ? safeXlm.toFixed(4) : safeXlm.toFixed(2)} XLM`;
+  return {
+    primaryFiat,
+    secondaryFiat,
+    fiatPair: `${primaryFiat} (${secondaryFiat})`,
+    xlmText,
+    combined: `${primaryFiat} (${secondaryFiat} · ${xlmText})`,
+  };
+}
+
 export function shortenStellar(addr: string | null | undefined, chars = 5): string {
   if (!addr) return "";
   if (addr.length <= chars * 2 + 3) return addr;
   return `${addr.slice(0, chars)}…${addr.slice(-chars)}`;
-}
-
-/** Fiat equivalent of an XLM amount, e.g. "≈ $2.20 · ₦3,080". */
-export function xlmFiatEquivalent(
-  xlm: number,
-  xlmUsd: number,
-  ngnPerUsd: number
-): string {
-  if (!Number.isFinite(xlm) || !xlmUsd) return "";
-  const usd = xlm * xlmUsd;
-  return `≈ ${formatUsd(usd)} · ${formatNgn(usd * (ngnPerUsd || 0))}`;
-}
-
-/** "148 bps" -> "≈1.48% spread (148 bps)" plain-English first. */
-export function bpsPlain(bps: number | null | undefined): string {
-  const v = bps ?? 0;
-  return `≈${(v / 100).toFixed(2)}% spread (${v} bps)`;
 }

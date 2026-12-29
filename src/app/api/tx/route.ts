@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { humanizeError } from "@/lib/human-error";
 import { nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { z } from "zod";
 import {
@@ -17,6 +16,7 @@ import { hexToBytes } from "@/lib/pq";
 import { STELLAR_CONFIG } from "@/lib/stellar-config";
 import { toStroops } from "@/lib/format";
 import { serializeBigInts } from "@/lib/orbit-service";
+import { humanizeError } from "@/lib/human-errors";
 
 export const dynamic = "force-dynamic";
 
@@ -279,8 +279,9 @@ export async function POST(req: NextRequest) {
       }
     }
   } catch (err) {
+    const human = humanizeError(err, { surface: "generic" });
     return NextResponse.json(
-      { error: humanizeError(err) },
+      { code: human.code, error: human.message, nextStep: human.nextStep },
       { status: 400 }
     );
   }

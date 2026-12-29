@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { humanizeError } from "@/lib/human-error";
 import { sendTelegramApi, TELEGRAM_COMMANDS } from "@/lib/telegram-bot";
 
 export const dynamic = "force-dynamic";

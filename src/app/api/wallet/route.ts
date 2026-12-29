@@ -1,18 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
-import { humanizeError } from "@/lib/human-error";
 import {
   createWalletDemo,
   fundTestnetAccount,
   getAccountBalances,
 } from "@/lib/orbit-service";
+import { humanizeError } from "@/lib/human-errors";
+import { validateStellarAddress } from "@/lib/stellar-config";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const pub = req.nextUrl.searchParams.get("publicKey")?.trim();
-  if (!pub || !pub.startsWith("G")) {
+  const pub = req.nextUrl.searchParams.get("publicKey")?.trim() || "";
+  const invalid = validateStellarAddress(pub, "Stellar wallet address");
+  if (invalid) {
     return NextResponse.json(
-      { error: "Valid Stellar G... publicKey required" },
+      {
+        code: "INVALID_ADDRESS",
+        error: invalid,
+        nextStep: "Double-check that your Stellar address starts with G and is 56 characters long.",
+      },
       { status: 400 }
     );
   }
@@ -32,23 +38,30 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(demo);
     }
 
-    if (!body.publicKey || !body.publicKey.startsWith("G")) {
+    const pub = (body.publicKey || "").trim();
+    const invalid = validateStellarAddress(pub, "Stellar wallet address");
+    if (invalid) {
       return NextResponse.json(
-        { error: "Valid Stellar G... publicKey required" },
+        {
+          code: "INVALID_ADDRESS",
+          error: invalid,
+          nextStep: "Paste a valid 56-character Stellar address starting with G.",
+        },
         { status: 400 }
       );
     }
 
-    const funded = await fundTestnetAccount(body.publicKey);
-    const balances = await getAccountBalances(body.publicKey);
+    const funded = await fundTestnetAccount(pub);
+    const balances = await getAccountBalances(pub);
     return NextResponse.json({
-      publicKey: body.publicKey,
+      publicKey: pub,
       ...balances,
       funded: balances.funded || funded,
     });
   } catch (err) {
+    const human = humanizeError(err, { surface: "wallet" });
     return NextResponse.json(
-      { error: humanizeError(err) },
+      { code: human.code, error: human.message, nextStep: human.nextStep },
       { status: 500 }
     );
   }

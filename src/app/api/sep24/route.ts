@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { humanizeError } from "@/lib/human-error";
 import { z } from "zod";
 import {
   getSep24Snapshot,
@@ -9,6 +8,7 @@ import {
   completeSep10AndStartSep24,
   fetchSep10Challenge,
 } from "@/lib/sep24";
+import { humanizeError } from "@/lib/human-errors";
 
 export const dynamic = "force-dynamic";
 
@@ -74,10 +74,12 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json({ ok: true, ...demo });
   } catch (err) {
+    const human = humanizeError(err, { surface: "rails" });
     return NextResponse.json(
       {
-        error:
-          humanizeError(err),
+        code: human.code,
+        error: human.message,
+        nextStep: human.nextStep,
       },
       { status: 400 }
     );

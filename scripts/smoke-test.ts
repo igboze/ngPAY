@@ -91,18 +91,29 @@ async function run() {
     `   OK (${origins.length} origin tokens -> ${stellarDestinations.map((s) => s.symbol).join(", ")} on Stellar)`
   );
 
-  console.log("7. Testing Telegram Bot Command Engine parity (/start, /oracles, /links, /vault)...");
-  const [tgStart, tgOracles, tgLinks, tgVault] = await Promise.all([
-    handleTelegramInput({ input: "/start" }),
-    handleTelegramInput({ input: "/oracles" }),
-    handleTelegramInput({ input: "/links" }),
-    handleTelegramInput({ input: "/vault" }),
-  ]);
+  console.log("7. Testing Telegram Bot task-first /start, wallet memory, fiat confirm & typo handling...");
+  const [tgStart, tgWallet, tgPayPreview, tgTypo, tgOracles, tgLinks, tgVault] =
+    await Promise.all([
+      handleTelegramInput({ input: "/start", userId: "smoke-test-user-1" }),
+      handleTelegramInput({ input: "/wallet", userId: "smoke-test-user-1" }),
+      handleTelegramInput({ input: "/pay 1001 $2", userId: "smoke-test-user-1" }),
+      handleTelegramInput({ input: "/payy", userId: "smoke-test-user-1" }),
+      handleTelegramInput({ input: "/oracles", userId: "smoke-test-user-1" }),
+      handleTelegramInput({ input: "/links", userId: "smoke-test-user-1" }),
+      handleTelegramInput({ input: "/vault", userId: "smoke-test-user-1" }),
+    ]);
+
   assert.ok(tgStart.text.includes("ngPAY Orbit") && (tgStart.buttons?.length ?? 0) >= 4);
-  assert.ok(tgOracles.text.includes("Exchange rates"));
+  assert.ok(!tgStart.text.toLowerCase().includes("freeze"), "/start should not mention freeze");
+  assert.ok(!tgStart.text.toLowerCase().includes("bps"), "/start should not expose raw BPS");
+  assert.ok(/G[A-Z2-7]{55}/.test(tgWallet.text), "Expected /wallet to show user Stellar G... wallet");
+  assert.ok(tgWallet.text.includes("$") && tgWallet.text.includes("₦"), "Expected fiat balance in /wallet");
+  assert.ok(tgPayPreview.text.includes("Confirm Payment") && tgPayPreview.text.includes("Total:"), "/pay must ask confirmation with total before moving funds");
+  assert.ok(tgTypo.text.includes("/pay"), "Unknown command /payy should suggest /pay");
+  assert.ok(tgOracles.text.includes("FX Guard"));
   assert.ok(tgLinks.text.includes("Orbit Links"));
-  assert.ok(tgVault.text.includes("Family budget"));
-  console.log("   OK (All Telegram Bot commands mirror live Web App on-chain state)");
+  assert.ok(tgVault.text.includes("Orbit Vault"));
+  console.log("   OK (Task-first /start, persistent wallet memory, fiat /pay confirm, & typo suggestions verified)");
 
   console.log("\nAll 7 ngPAY Orbit (Web + Telegram + Stellar Protocol 30) smoke tests PASSED!");
 }
