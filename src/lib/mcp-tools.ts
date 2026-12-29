@@ -10,10 +10,12 @@
  * constrains, human owns. Demo-signer actions are testnet-only and labelled.
  */
 import {
+  checkBudgetProposalGuardrails,
   checkSpendGuardrails,
   humanError,
   loadAgentPaymentConfig,
   recordSpendUsd,
+  validateQuoteFxInput,
 } from "./agent-payments";
 import {
   getAccountBalances,
@@ -83,9 +85,8 @@ export const MCP_TOOLS: McpTool[] = [
       ["amount", "from"]
     ),
     handler: async (args) => {
+      const { amount, from } = validateQuoteFxInput(args);
       const o = await getOracleSnapshot();
-      const amount = Number(args.amount);
-      const from = String(args.from).toUpperCase();
       const usd =
         from === "USD" ? amount : from === "NGN" ? amount / o.fx.ngnPerUsd : amount * (o.crypto.xlmUsd || 0);
       return {
@@ -259,7 +260,7 @@ export const MCP_TOOLS: McpTool[] = [
     ),
     handler: async (args) => {
       const cfg = loadAgentPaymentConfig();
-      checkSpendGuardrails(cfg, {
+      checkBudgetProposalGuardrails(cfg, {
         amountUsd: Number(args.weeklyCapUsd),
         recipient: String(args.beneficiary),
         humanConfirmed: args.humanConfirmed === true,
@@ -269,6 +270,7 @@ export const MCP_TOOLS: McpTool[] = [
         status: "proposal_validated_awaiting_human_execution",
         beneficiary: String(args.beneficiary),
         weeklyCapUsd: Number(args.weeklyCapUsd),
+        proposalCeilingUsd: cfg.maxBudgetProposalUsd,
         vaultContract: STELLAR_CONFIG.contracts.policyVault,
         nextStep:
           "A human creates the allowance in the Web app or Telegram Mini App (full parity); the policy vault then enforces the cap on-chain.",

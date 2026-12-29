@@ -14,8 +14,10 @@
 An AI agent's autonomy usually ends where payment begins: no wallet, no card,
 a paywall it cannot pass. x402 turns HTTP `402 Payment Required` into a
 machine-native handshake. ngPAY adds the allocation layer on top: revenue
-paid to an Orbit Link is addressed to its CAP-84 `W...` muxed address and
-allocated **wallet / savings / spend** per the link's split — income that
+paid for an Orbit Link settles to the router contract and is attributed to
+the link (its CAP-84 `W...` muxed address travels in challenge metadata and
+the receipt), allocated **wallet / savings / spend** per the link's split —
+income that
 arrives already budgeted, for agents and humans alike. The policy vault is
 the guardrail layer: caps, allowlists and a post-quantum guardian freeze
 constrain delegated spending.
@@ -25,7 +27,8 @@ constrain delegated spending.
 ```
 AI agent ──GET /api/x402/pay/1001──────────────► ngPAY (resource server)
          ◄──402 + PAYMENT-REQUIRED──────────────  exact scheme, stellar:testnet,
-                                                    amount, USDC SAC, payTo = W... link
+                                                    amount, USDC SAC, payTo = router,
+                                                    extra: linkId + W... attribution
 agent signs Soroban auth entry (transfer) ──────► retry + PAYMENT-SIGNATURE
 ngPAY ──POST /verify, /settle──────────────────► Built on Stellar facilitator
                                                     (OpenZeppelin Relayer, testnet)
@@ -40,7 +43,7 @@ AI agent ──MCP tools/list, tools/call──────────► /api/
 
 | Endpoint | Behaviour |
 |---|---|
-| `GET/POST /api/x402/resource?linkId=1001` | Paywalled demo resource; revenue addressed to the link (or router if no linkId) |
+| `GET/POST /api/x402/resource?linkId=1001` | Paywalled demo resource; settles to router, attributed to the link if linkId given |
 | `GET/POST /api/x402/pay/[linkId]` | Pay a specific Orbit Link via x402 |
 
 - Unpaid request → `402` with `PAYMENT-REQUIRED` header (base64 x402 v2
@@ -74,12 +77,21 @@ X402_PRICE_USD=0.10
 # X402_ASSET_CONTRACT_ID=...        # defaults to testnet USDC SAC
 ```
 
-Known gap, stated plainly: facilitator settlement is a SEP-41 `transfer` to
-the link's `W...` address. The router's auto-split executes in
-`deposit_muxed`. Until the router also splits on plain SAC transfers to a
-muxed address (or settlement targets a `deposit_muxed` invocation), the
-receipt split is the link's configured allocation of the settled amount.
-Closing this gap is the mainnet-path contract decision.
+Settlement design (fixed 2026-12-30 after live testing): `payTo` is always
+the router contract `C...` address. Settling directly to a link's CAP-84
+`W...` muxed address was rejected by the facilitator's event validation
+(`invalid_exact_stellar_payload_event_not_transfer`) — a SAC transfer to a
+muxed contract does not emit the plain transfer event the facilitator
+expects. Link payments therefore settle to the router and carry attribution:
+`extra.ngpayLinkId`, `extra.ngpayLinkAddress` (the link's `W...` address)
+and `extra.ngpaySettlement: "router_attributed_to_link"` in the challenge,
+mirrored in the receipt (`linkId`, `linkAddress`, `settledTo`, `settlement`).
+
+Remaining gap, stated plainly: the router's auto-split executes in
+`deposit_muxed`. Until settlement targets a `deposit_muxed` invocation, the
+receipt split is the link's configured allocation of the settled amount,
+not an executed on-chain split. Closing this gap is the mainnet-path
+contract decision.
 
 ## MCP server
 
@@ -128,6 +140,7 @@ dependency) to keep the prototype auditable; migrating to the official
 | `AGENT_MAX_PER_CALL_USD` | 5 | Hard per-call cap for agent payments |
 | `AGENT_MAX_DAILY_USD` | 25 | Daily cap (in-process ledger; resets on restart) |
 | `AGENT_CONFIRM_THRESHOLD_USD` | 1 | Above this, `humanConfirmed` is required |
+| `AGENT_MAX_BUDGET_PROPOSAL_USD` | 10000 | Ceiling for `set_budget` proposals (proposal-only; separate from payment caps) |
 | `AGENT_ALLOWLIST_LINK_IDS` | (any) | Comma-separated link ids agents may pay |
 | `AGENT_ALLOWLIST_RECIPIENTS` | (any) | Comma-separated recipient addresses |
 
@@ -151,7 +164,7 @@ npm run test:agent   # 402 challenge, caps, replay, split conservation,
 ## Mainnet path (owner decisions)
 
 1. Facilitator registration/keys for mainnet; asset choice (USDC vs XLM).
-2. Router split-on-transfer vs `deposit_muxed` settlement invocation.
+2. `deposit_muxed` settlement invocation for executed on-chain split (today: router settlement + link attribution).
 3. Durable spend ledger + replay store (current ones are in-process).
 4. MCP HTTP auth, rate limiting, hosting.
 5. Cap defaults and confirm thresholds for real money; compliance review.
