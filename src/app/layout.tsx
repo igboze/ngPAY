@@ -44,7 +44,6 @@ export const metadata: Metadata = {
       "One link. Every destination. Africa-to-global programmable money, built on Stellar.",
     images: [
       { url: "/brand/og.png", width: 1200, height: 630, type: "image/png", alt: "ngPAY Orbit" },
-      { url: "/brand/og.svg", width: 1200, height: 630, type: "image/svg+xml", alt: "ngPAY Orbit" },
     ],
   },
   twitter: {

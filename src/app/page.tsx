@@ -151,11 +151,11 @@ export default function HomePage() {
             ) : (
               <>
                 <div className="text-2xl font-extrabold text-[#F3F7F5] mt-1 leading-tight">
-                  One link. Auto-split every payment.
+                  Freelancer income, split at receipt.
                 </div>
                 <div className="text-xs text-[#9FB3AA] mt-1">
-                  Try free on Stellar Testnet in 30 seconds — no real money
-                  needed.
+                  One link for every client — wallet, savings, and spend
+                  divided in the payment itself. Free on Stellar Testnet.
                 </div>
               </>
             )}
@@ -196,7 +196,7 @@ export default function HomePage() {
         <div className="grid grid-cols-4 gap-2 pt-1">
           {[
             { label: "New Link", href: "/links", icon: Link2, accent: true },
-            { label: "Sample Pay", href: "/pay/1001", icon: QrCode, accent: false },
+            { label: "Judge Demo", href: "/judge", icon: Split, accent: false },
             { label: "Budgets", href: "/vault", icon: ShieldCheck, accent: false },
             { label: "Rates", href: "/rails", icon: Globe, accent: false },
           ].map((a) => {
@@ -264,22 +264,28 @@ export default function HomePage() {
 
         <div className="relative grid lg:grid-cols-12 gap-8 items-center">
           <div className="lg:col-span-7 space-y-5">
+            <div className="mono-label text-[#34D399]">
+              ngPAY Orbit · Money that routes itself · Stellar Testnet
+            </div>
             <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-[1.08] text-[#F3F7F5]">
-              Money that routes itself.{" "}
-              <span className="text-[#10B981]">One link.</span>{" "}
-              <span className="text-[#F59E0B]">Every destination.</span>
+              Freelancer income,{" "}
+              <span className="text-[#10B981]">split the moment</span>{" "}
+              <span className="text-[#F59E0B]">it lands.</span>
             </h1>
 
             <p className="text-[#9FB3AA] text-sm sm:text-lg max-w-2xl leading-relaxed">
-              Share one payment link with clients or family abroad. Every
-              payment splits automatically across your{" "}
+              You&apos;re a designer in Lagos, a developer in Nairobi, a writer
+              in Accra — clients abroad pay one Orbit Link, and the money
+              arrives already divided across your{" "}
               <strong className="text-[#F3F7F5]">
                 wallet, savings, and spend
               </strong>{" "}
-              pockets — with protected Naira exchange rates, weekly family
-              budgets, and identical access on{" "}
+              pockets, in a single Stellar transaction. No manual sorting
+              after payday. Protected Naira exchange rates, family budgets,
+              and agent payments are the supporting proof — with identical
+              access on the{" "}
               <strong className="text-[#F3F7F5]">
-                Web, Mobile App, and Telegram
+                Web App and Telegram (Bot + Mini App)
               </strong>
               .
             </p>
@@ -292,6 +298,13 @@ export default function HomePage() {
               >
                 <Link2 className="w-4 h-4" strokeWidth={2} />
                 Create a Payment Link
+              </Link>
+              <Link
+                href="/judge"
+                className="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-[#10B981]/40 text-[#F3F7F5] font-semibold text-sm transition"
+              >
+                <Split className="w-4 h-4 text-[#34D399]" strokeWidth={1.75} />
+                Run a Real Split — 1 Click
               </Link>
               <Link
                 href="/pay/1001"
@@ -340,7 +353,7 @@ export default function HomePage() {
               <div className="space-y-3 pt-4 border-t border-white/[0.08]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs text-[#9FB3AA]">
-                    Preview an incoming payment
+                    Preview a client payment landing (illustration)
                   </span>
                   <div className="flex items-center gap-1">
                     {(["USD", "NGN"] as const).map((cur) => (
@@ -433,9 +446,11 @@ export default function HomePage() {
       <section className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
-            <div className="mono-label text-[#34D399]">What You Can Do Today</div>
+            <div className="mono-label text-[#34D399]">
+              One hero flow · supporting proof
+            </div>
             <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#F3F7F5] mt-1">
-              Built for how cross-border money actually moves
+              Split at receipt — guarded the rest of the way
             </h2>
           </div>
           {canInstall && (
@@ -457,19 +472,19 @@ export default function HomePage() {
               title: "Payment Links",
               status: "LIVE ON STELLAR TESTNET",
               statusTone: "emerald",
-              desc: "Share one payment link or QR code. Clients pay once — funds route straight to your rules automatically.",
+              desc: "Share one payment link or QR code with every client, everywhere. They pay once — your rules do the rest.",
               cta: "Create a link",
               href: "/links",
               icon: Link2,
             },
             {
               pillar: "02 · SPLIT",
-              title: "Automatic 3-Way Split",
+              title: "Split at Receipt (Hero Flow)",
               status: "LIVE ON STELLAR TESTNET",
               statusTone: "emerald",
-              desc: "Every invoice or diaspora transfer divides instantly into Wallet, Savings, and Spend wallets in one settlement.",
-              cta: "Try Testnet checkout",
-              href: "/pay/1001",
+              desc: "Every client payment divides instantly into Wallet, Savings, and Spend in one settlement — income that arrives already budgeted. Savings earns no yield today.",
+              cta: "Run the 1-click judge demo",
+              href: "/judge",
               icon: Split,
             },
             {
@@ -484,10 +499,10 @@ export default function HomePage() {
             },
             {
               pillar: "04 · RAILS",
-              title: "Protected Rates & Cash-Out",
+              title: "FX Guard, Rails & Agents",
               status: "TESTNET + MAINNET ADAPTERS",
               statusTone: "amber",
-              desc: "Live USD/NGN rates that stop if price feeds disagree, Testnet cash ramp, plus mainnet partner previews (adapter stage).",
+              desc: "Live USD/NGN rates that stop if price feeds disagree, Testnet cash ramp, mainnet partner previews (adapter stage), and x402/MCP agent payments with caps (Testnet prototype).",
               cta: "Check rates & cash-out",
               href: "/rails",
               icon: Globe,
@@ -537,6 +552,52 @@ export default function HomePage() {
             );
           })}
         </div>
+      </section>
+
+      {/* Judge demo + freelancer pilot entry points */}
+      <section className="grid md:grid-cols-2 gap-4">
+        <Link
+          href="/judge"
+          className="group orbit-card rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-4 hover:border-[#10B981]/60 transition"
+        >
+          <div className="space-y-2">
+            <div className="mono-label text-[#34D399]">
+              Judges · under 3 minutes · Testnet
+            </div>
+            <h2 className="text-xl font-extrabold text-[#F3F7F5]">
+              Watch a real split execute — no wallet needed
+            </h2>
+            <p className="text-sm text-[#9FB3AA] leading-relaxed">
+              One click pays the seeded Orbit Link from a fresh
+              Friendbot-funded Testnet account and shows the confirmed
+              transaction, split breakdown, and before/after balances.
+            </p>
+          </div>
+          <span className="text-sm font-bold text-[#34D399] inline-flex items-center gap-1.5">
+            Run the judge demo <ArrowRight className="w-4 h-4" />
+          </span>
+        </Link>
+        <Link
+          href="/pilot"
+          className="group glass-panel rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-4 hover:border-[#10B981]/40 transition"
+        >
+          <div className="space-y-2">
+            <div className="mono-label text-[#F59E0B]">
+              Freelancers · pilot list open
+            </div>
+            <h2 className="text-xl font-extrabold text-[#F3F7F5]">
+              Get paid by clients abroad? Join the pilot
+            </h2>
+            <p className="text-sm text-[#9FB3AA] leading-relaxed">
+              Cohorts start on Stellar Testnet with free test funds. Tell us
+              how you get paid today and help shape the first mainnet
+              corridor.
+            </p>
+          </div>
+          <span className="text-sm font-bold text-[#F3F7F5] inline-flex items-center gap-1.5">
+            Join the pilot <ArrowRight className="w-4 h-4 text-[#10B981]" />
+          </span>
+        </Link>
       </section>
 
       {/* Recent Verified Activity (with Loading Skeleton) + Quiet Advanced Disclosure */}

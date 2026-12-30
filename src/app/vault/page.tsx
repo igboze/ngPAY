@@ -348,13 +348,16 @@ export default function VaultPage() {
     setTxNotice(null);
     setBusy(true);
     try {
-      const keyRes = await fetch("/api/vault", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "generate_pq_keys" }),
-      });
-      const keys = await keyRes.json();
-      if (!keyRes.ok) throw new Error(keys.error || "Key generation failed");
+      // Client-side keygen ONLY: the ML-DSA-65 secret is generated in this
+      // browser, held in page memory, and never sent to the server. Only
+      // the public key below is submitted (bound on-chain).
+      const { generatePqGuardianKeypair } = await import("@/lib/pq");
+      const kp = generatePqGuardianKeypair();
+      const keys = {
+        publicKeyHex: kp.publicKeyHex,
+        secretKeyHex: kp.secretKeyHex,
+        publicKeyBytes: kp.publicKeyBytes.length,
+      };
       setPqKeys(keys);
 
       const tx = await executeContractCall({
@@ -395,19 +398,15 @@ export default function VaultPage() {
     setTxNotice(null);
     setBusy(true);
     try {
-      const signRes = await fetch("/api/vault", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "sign_pq_freeze",
-          secretKeyHex: pqKeys.secretKeyHex,
-          sponsor: publicKey,
-          beneficiary: targetBen,
-          reason: "emergency-lock",
-        }),
+      // Client-side signing ONLY: secret stays in this browser; only the
+      // freeze message + signature are submitted for on-chain verification.
+      const { signPqEmergencyFreeze } = await import("@/lib/pq");
+      const signed = signPqEmergencyFreeze({
+        secretKeyHex: pqKeys.secretKeyHex,
+        sponsor: publicKey,
+        beneficiary: targetBen,
+        reason: "emergency-lock",
       });
-      const signed = await signRes.json();
-      if (!signRes.ok) throw new Error(signed.error || "Backup lock signature failed");
 
       const tx = await executeContractCall({
         operation: "vault_pq_emergency_freeze",
@@ -734,7 +733,8 @@ export default function VaultPage() {
                 </div>
                 {pqKeys && (
                   <div className="font-mono text-xs text-[#34D399]">
-                    Backup lock key ready for this Testnet session.
+                    Backup lock key ready — generated in your browser, secret
+                    never sent to our server, held only for this page session.
                   </div>
                 )}
 
@@ -750,9 +750,11 @@ export default function VaultPage() {
                     signature check (NIST FIPS 204 ML-DSA-65, 1,952-byte public
                     key &amp; 3,309-byte signature) verified directly inside the
                     Orbit Vault smart contract.{" "}
-                    <strong className="text-[#F59E0B]">Testnet note:</strong>{" "}
-                    Key generation here runs for demonstration only; mainnet
-                    custody will require client-side / hardware backup keys.
+                    <strong className="text-[#F59E0B]">Custody note:</strong>{" "}
+                    The backup key is generated and used only in your browser —
+                    the secret never leaves this device and is lost when you
+                    reload. Mainnet custody will additionally require a backed-up
+                    / hardware-held guardian key.
                   </p>
                 </details>
               </div>
