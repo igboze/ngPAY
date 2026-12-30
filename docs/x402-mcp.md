@@ -25,7 +25,7 @@ constrain delegated spending.
 ## Architecture
 
 ```
-AI agent ──GET /api/x402/pay/1001──────────────► ngPAY (resource server)
+AI agent ──GET /api/x402/pay/1002──────────────► ngPAY (resource server)
          ◄──402 + PAYMENT-REQUIRED──────────────  exact scheme, stellar:testnet,
                                                     amount, USDC SAC, payTo = router,
                                                     extra: linkId + W... attribution
@@ -43,7 +43,7 @@ AI agent ──MCP tools/list, tools/call──────────► /api/
 
 | Endpoint | Behaviour |
 |---|---|
-| `GET/POST /api/x402/resource?linkId=1001` | Paywalled demo resource; settles to router, attributed to the link if linkId given |
+| `GET/POST /api/x402/resource` | Paywalled demo resource; defaults to seeded USDC link 1002 so the sweep can execute. `?linkId=` overrides |
 | `GET/POST /api/x402/pay/[linkId]` | Pay a specific Orbit Link via x402 |
 
 - Unpaid request → `402` with `PAYMENT-REQUIRED` header (base64 x402 v2
@@ -89,7 +89,7 @@ mirrored in the receipt (`linkId`, `linkAddress`, `settledTo`, `settlement`).
 
 ### Executed split (sweep_settlement) — proven on Testnet, app deploy pending
 
-**Proven on Stellar Testnet 2026-12-30:** sweep-capable router `CBRYSXECPK33JX227ETAXRY73HCTCQD2VGMZSYPVJG6HPNTGNPB5VYBP` deployed ([deploy tx](https://stellar.expert/explorer/testnet/tx/4fbbf295dad2830e03e8130ce0db775029cb5fdc4a55721b1e2c24e7ff3b4b9b)), `set_settler` called immediately, seeded link 1001 recreated (60/25/15, XLM SAC). A 10 XLM settlement transfer into the router ([tx](https://stellar.expert/explorer/testnet/tx/8d9e3922251e73948747373c55bdabb7fc50d3f4bdb0e06d0d26cf957b0efecc)) was swept by `sweep_settlement` ([tx](https://stellar.expert/explorer/testnet/tx/d1efb06dbbf1cf95d4660a054ba5832ca19935481fa11b6d5db4550f9d7ecd26)): destination balances moved exactly +6 / +2.5 / +1.5 XLM, router returned to 0, and replaying the same `settlement_ref` was rejected on-chain (contract error #10). What remains for the deployed app: set `NGPAY_SETTLER_SECRET` (settler key) as a Worker secret and deploy this branch; until then the live app still runs the previous build and x402 receipts there stay allocation-only.
+**Proven on Stellar Testnet 2026-12-30:** sweep-capable router `CBRYSXECPK33JX227ETAXRY73HCTCQD2VGMZSYPVJG6HPNTGNPB5VYBP` deployed ([deploy tx](https://stellar.expert/explorer/testnet/tx/4fbbf295dad2830e03e8130ce0db775029cb5fdc4a55721b1e2c24e7ff3b4b9b)), `set_settler` called immediately, seeded link 1001 recreated (60/25/15, XLM SAC). A 10 XLM settlement transfer into the router ([tx](https://stellar.expert/explorer/testnet/tx/8d9e3922251e73948747373c55bdabb7fc50d3f4bdb0e06d0d26cf957b0efecc)) was swept by `sweep_settlement` ([tx](https://stellar.expert/explorer/testnet/tx/d1efb06dbbf1cf95d4660a054ba5832ca19935481fa11b6d5db4550f9d7ecd26)): destination balances moved exactly +6 / +2.5 / +1.5 XLM, router returned to 0, and replaying the same `settlement_ref` was rejected on-chain (contract error #10). **USDC path proven 2026-12-30:** x402 settles USDC, so an XLM-asset link can never sweep an x402 payment (contract `AssetMismatch`, plus destinations need USDC trustlines). Seeded link **1002** ("Lagos Freelance USDC", 60/25/15, USDC SAC `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA`, destinations `GATRDGJZBVX3F5C7HV2OECIOO2EBQF7XZU7GC75H2VETMFY3D4IL7W7T` / `GCQYST7K7IQ4ACGL6KHFQMNNAQXRKTXIDHXEAM6FJF7HF3JNO57QTZEM` / `GC4ASWAA6FNCXZEAL5RSJ3RETPCBF6XJS7PEDT6N2C7IMRP7KAXN3VJN`, all USDC-trustlined; register tx [89f8767b](https://stellar.expert/explorer/testnet/tx/89f8767b18d735609e770a94f14955b9b2b9ac9d752fd3ec4c4df392a3ea929a)) was proven end-to-end: 1 USDC settled into the router ([tx](https://stellar.expert/explorer/testnet/tx/fa783e19225c16c4cc55d9c98777c72be2602a5d1e2da8cd9851e243b22b34a5)), then `sweep_settlement` ([tx](https://stellar.expert/explorer/testnet/tx/22674c12586bc3540cafdbcf8e41af3341fcc536dedffcb2222244f3e45a9302)) moved destination USDC balances 0 → 0.60 / 0.25 / 0.15. Link creation now supports asset choice (`asset: "USDC" | "XLM"` in `/api/tx` `router_register_link`, USDC default in the create UI) and refuses USDC links whose destinations lack USDC trustlines. Seeded destinations are Testnet demo custody only. What remains for the deployed app: `NGPAY_SETTLER_SECRET` set on the Worker (must match on-chain settler) + deploy; receipts stay allocation-only until a sweep confirms.
 
 The allocation-only gap above is closed in code by a settler-authorized
 sweep, and is live **only** when all three are true: (1) the router contract

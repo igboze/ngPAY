@@ -78,6 +78,17 @@ export const STELLAR_CONFIG = {
   },
 
   // SEP-24 Interactive Anchor
+  // Seeded Testnet demo links on the sweep router (public, demo custody):
+  // 1001 = XLM SAC link for /judge deposit_muxed demo + checkout sample.
+  // 1002 = USDC SAC link for x402: facilitator settles USDC, so the link
+  // asset and all three destination trustlines must be USDC for
+  // sweep_settlement to execute (proven 2026-12-30, sweep tx
+  // 22674c12586bc3540cafdbcf8e41af3341fcc536dedffcb2222244f3e45a9302).
+  seededLinks: {
+    xlmJudgeLinkId: process.env.NEXT_PUBLIC_SEEDED_XLM_LINK_ID || "1001",
+    usdcX402LinkId: process.env.NEXT_PUBLIC_SEEDED_USDC_LINK_ID || "1002",
+  },
+
   sep24AnchorDomain:
     process.env.NEXT_PUBLIC_SEP24_ANCHOR_DOMAIN || "testanchor.stellar.org",
 } as const;
