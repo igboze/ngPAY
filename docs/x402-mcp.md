@@ -87,11 +87,74 @@ expects. Link payments therefore settle to the router and carry attribution:
 and `extra.ngpaySettlement: "router_attributed_to_link"` in the challenge,
 mirrored in the receipt (`linkId`, `linkAddress`, `settledTo`, `settlement`).
 
-Remaining gap, stated plainly: the router's auto-split executes in
-`deposit_muxed`. Until settlement targets a `deposit_muxed` invocation, the
-receipt split is the link's configured allocation of the settled amount,
-not an executed on-chain split. Closing this gap is the mainnet-path
-contract decision.
+### Executed split (sweep_settlement) — proven on Testnet, app deploy pending
+
+**Proven on Stellar Testnet 2026-12-30:** sweep-capable router `CBRYSXECPK33JX227ETAXRY73HCTCQD2VGMZSYPVJG6HPNTGNPB5VYBP` deployed ([deploy tx](https://stellar.expert/explorer/testnet/tx/4fbbf295dad2830e03e8130ce0db775029cb5fdc4a55721b1e2c24e7ff3b4b9b)), `set_settler` called immediately, seeded link 1001 recreated (60/25/15, XLM SAC). A 10 XLM settlement transfer into the router ([tx](https://stellar.expert/explorer/testnet/tx/8d9e3922251e73948747373c55bdabb7fc50d3f4bdb0e06d0d26cf957b0efecc)) was swept by `sweep_settlement` ([tx](https://stellar.expert/explorer/testnet/tx/d1efb06dbbf1cf95d4660a054ba5832ca19935481fa11b6d5db4550f9d7ecd26)): destination balances moved exactly +6 / +2.5 / +1.5 XLM, router returned to 0, and replaying the same `settlement_ref` was rejected on-chain (contract error #10). What remains for the deployed app: set `NGPAY_SETTLER_SECRET` (settler key) as a Worker secret and deploy this branch; until then the live app still runs the previous build and x402 receipts there stay allocation-only.
+
+The allocation-only gap above is closed in code by a settler-authorized
+sweep, and is live **only** when all three are true: (1) the router contract
+with `sweep_settlement` is deployed, (2) `set_settler` has been called on
+it, and (3) the server has `NGPAY_SETTLER_SECRET` set. Until then receipts
+stay allocation-only and say so (`executedSplit.reason`). Do not claim
+executed split in any surface before a confirmed sweep tx exists.
+
+How it works:
+
+1. Facilitator settles the exact transfer to the router `C...` address, as
+   above. Funds sit in the router; `route_deposit` cannot move them (it
+   pulls from the payer).
+2. The server (`src/lib/executed-split.ts`) derives
+   `settlement_ref = sha256("ngpay-orbit:sweep:v1:<router>:<linkId>:<asset>:<amountAtomic>:<settlementTxHash>")`
+   and invokes `ngpay_router.sweep_settlement(settler, link_id, asset,
+   amount, settlement_ref)` signed by the settler key.
+3. The contract checks the caller is the configured settler, the link is
+   active, and the asset matches the link; records `settlement_ref`
+   permanently (replay → `SettlementAlreadySwept`, error #10, no
+   double-pay); transfers from its own balance to owner wallet / yield
+   vault / spend sink per the link's bps (exact conservation, remainder to
+   wallet); updates funded/contributions/stats; emits `SettlementSwept`.
+   The amount is naturally capped by the router's token balance — an
+   over-balance sweep reverts whole, including the idempotency record, so
+   it stays retryable.
+4. The receipt claims `settlement: "executed_split"` **only** when the
+   sweep tx is confirmed, and then shows the contract's breakdown plus
+   `executedSplit.sweepTxHash` / explorer URL. Mock mode never claims
+   executed. A failed or unconfirmed sweep keeps allocation wording with
+   `executedSplit.reason` (`settler_not_configured`, `sweep_failed`,
+   `sweep_unconfirmed`, `already_swept`, `mainnet_refused`, …) and never
+   blocks delivery of the already-paid resource.
+
+Trust model, plainly: the contract cannot verify the facilitator
+settlement, so the settler key is trusted to sweep only amounts that really
+settled, to the right link. Blast radius is bounded — swept funds can only
+go to the link's configured destinations, never to the settler — but the
+settler secret is a hot server key: testnet only, refused on mainnet
+config, never logged or committed. `set_settler(caller, settler)` is
+one-time initialization (first caller wins; there is no constructor admin)
+and afterwards only the current settler can rotate it — so call it
+immediately after deploying the new router, before announcing the contract
+id. The settler account needs testnet XLM for sweep fees. The link being
+paid must also be registered with the same asset the x402 challenge settles
+in (testnet USDC SAC by default) — a link registered with a different asset
+(e.g. the XLM SAC used by the demo `deposit_muxed` flow) will sweep-fail
+with `AssetMismatch` and the receipt will honestly stay allocation-only.
+Known limit: the on-chain idempotency record uses the same 90-day
+persistent-TTL bump as link records; a mainnet version needs a
+max-TTL/archival-renewal strategy so replay protection cannot lapse.
+
+Setup (owner, Windows PowerShell in the repo folder; names only here —
+values go in secret stores, never in git):
+
+```powershell
+npx wrangler secret put NGPAY_SETTLER_SECRET --name ngpay-orbit
+# If the router is redeployed, also point the app at the new contract id:
+# NEXT_PUBLIC_NGPAY_ROUTER_CONTRACT_ID=<new C... id>  (then redeploy)
+```
+
+MCP note: `pay_link` (and `create_payment_link`'s first deposit) do not
+settle via the x402 handler — they invoke `deposit_muxed` directly, so
+their split is already executed on-chain in that tx and their results say
+`settlement: "executed_split"`, `settlementMethod: "deposit_muxed"`.
 
 ## MCP server
 
@@ -171,6 +234,8 @@ dependency) to keep the prototype auditable; migrating to the official
 | `AGENT_MAX_BUDGET_PROPOSAL_USD` | 10000 | Ceiling for `set_budget` proposals (proposal-only; separate from payment caps) |
 | `AGENT_ALLOWLIST_LINK_IDS` | (any) | Comma-separated link ids agents may pay |
 | `AGENT_ALLOWLIST_RECIPIENTS` | (any) | Comma-separated recipient addresses |
+| `NGPAY_SETTLER_SECRET` | (unset = allocation-only) | Server-only settler key (`S...`) for executed split sweep; testnet only, must match on-chain `set_settler` |
+| `NEXT_PUBLIC_NGPAY_ROUTER_CONTRACT_ID` | deployed router | Router `C...` id; update when the sweep-capable router is redeployed |
 
 Testnet-only is enforced in code: mainnet network config or a non-testnet
 facilitator URL is refused. Demo-signer actions are ephemeral testnet
@@ -192,7 +257,13 @@ npm run test:agent   # 402 challenge, caps, replay, split conservation,
 ## Mainnet path (owner decisions)
 
 1. Facilitator registration/keys for mainnet; asset choice (USDC vs XLM).
-2. `deposit_muxed` settlement invocation for executed on-chain split (today: router settlement + link attribution).
+2. ~~Executed on-chain split~~ — implemented as settler-authorized
+   `sweep_settlement` (see above); remaining work is operational: deploy
+   the sweep-capable router, call `set_settler`, set
+   `NGPAY_SETTLER_SECRET`, and prove a live sweep before claiming it.
+   Mainnet would additionally need a custody design for the settler key
+   (HSM/KMS, rotation, monitoring) — the current hot-key model is
+   testnet-only.
 3. ~~Durable spend ledger + replay store~~ — done via `AGENT_STORE` KV
    binding (see below); Durable Object upgrade for strict atomicity.
 4. ~~MCP HTTP auth, rate limiting~~ — done (Bearer key, fail-closed

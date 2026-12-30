@@ -14,7 +14,8 @@
     "start:vinext": "vite preview",
     "deploy:vinext": "vinext-cloudflare deploy",
     "mcp": "tsx scripts/mcp-server.ts",
-    "test:agent": "tsx scripts/test-agent-payments.ts"
+    "test:agent": "tsx scripts/test-agent-payments.ts",
+    "test:store": "tsx scripts/test-agent-store.ts"
   },
   "dependencies": {
     "@creit.tech/stellar-wallets-kit": "^2.8.0",
