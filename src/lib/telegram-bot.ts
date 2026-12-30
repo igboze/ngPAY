@@ -231,8 +231,11 @@ function suggestClosestCommand(unknownCmd: string): string {
 }
 
 function testnetLine(): string {
+  // Bot payments execute via the server-held Testnet demo signer
+  // (src/lib/telegram-wallet.ts): custodial for demo only, labelled here so
+  // every bot surface carries the custody truth. See docs/threat-model.md.
   return STELLAR_CONFIG.isTestnet
-    ? `_Testnet demo — no real funds move._`
+    ? `_Testnet demo — server-held demo signer, no real funds move. Never send mainnet money here._`
     : `_Stellar Mainnet_`;
 }
 
@@ -667,7 +670,7 @@ export async function handleTelegramInput(params: {
             ? myLinkLines
             : ["None yet — tap *Get paid — create a link* to make your first one."]),
           ``,
-          `_Custody note: This Testnet demo wallet is linked consistently to your Telegram account so you never lose it while testing. Never send real mainnet money here._`,
+          `_Custody note: This is a custodial Testnet demo wallet — the ngPAY server holds its demo signer, linked consistently to your Telegram account so you never lose it while testing. It is not a self-custody wallet. Never send real mainnet money here._`,
         ].join("\n"),
         buttons: [
           [
@@ -785,7 +788,7 @@ export async function handleTelegramInput(params: {
           ``,
           `Invoice: *#${l.id} — ${l.title}*`,
           `Recipient: \`${shortenStellar(ownerStr, 6)}\` (unverified Testnet sender)`,
-          `Paying from: \`${shortenStellar(userWallet.publicKey, 5)}\``,
+          `Paying from: \`${shortenStellar(userWallet.publicKey, 5)}\` (server-held Testnet demo signer — custodial demo only)`,
           ``,
           `Amount: *${amtFmt.primaryFiat}* (${amtFmt.secondaryFiat} · ${amtFmt.xlmText})`,
           `Network fee: ${feeFmt.primaryFiat} (${feeFmt.xlmText}) · ngPAY fee: $0`,
@@ -809,6 +812,8 @@ export async function handleTelegramInput(params: {
     }
 
     // 5b. confirm_pay <linkId> <amountXlm> — Executes ONLY after explicit user confirmation!
+    // Signing: server-held Testnet demo signer (telegram-wallet.ts, custodial
+    // demo only, refuses mainnet); fallback is an ephemeral demo signer.
     if (cmd === "confirm_pay") {
       const linkId = (args[0] || "1001").trim();
       const amount = Math.min(500, Math.max(0.5, Number(args[1] || 15)));
@@ -881,6 +886,7 @@ export async function handleTelegramInput(params: {
           `- Savings: ${sFmt.primaryFiat} (${sFmt.xlmText})`,
           `- Spend: ${pFmt.primaryFiat} (${pFmt.xlmText})`,
           `Receipt ID: \`${shortenStellar(txHash, 6)}\``,
+          `_Signed by the server-held Testnet demo signer (custodial demo only)._`,
         ].join("\n"),
         buttons: [
           [
