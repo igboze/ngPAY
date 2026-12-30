@@ -23,6 +23,7 @@ import { stellarExpertContractUrl } from "@/lib/stellar-config";
 import { useStellarWallet } from "@/components/WalletProvider";
 import { useTelegram } from "@/components/TelegramProvider";
 import { useCurrency } from "@/components/CurrencyProvider";
+import { PajNgnRampPanel } from "@/components/PajNgnRampPanel";
 
 interface GuardFeed {
   spread_bps?: number;
@@ -301,9 +302,12 @@ export default function RailsPage() {
         </p>
       </div>
 
+      {/* 0. Paj Cash v2 Nigeria NGN On/Off-Ramp */}
+      <PajNgnRampPanel />
+
       {/* 1. Protected Exchange Rate Converter + Cash-In / Cash-Out */}
       <section className="grid lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-6 orbit-card rounded-2xl p-5 sm:p-6 space-y-5">
+        <div className="lg:col-span-6 min-w-0 orbit-card rounded-2xl p-5 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="mono-label text-[#34D399]">
@@ -443,7 +447,7 @@ export default function RailsPage() {
         </div>
 
         {/* Cash-In / Cash-Out Partners */}
-        <div className="lg:col-span-6 glass-panel rounded-2xl p-5 sm:p-6 space-y-5">
+        <div className="lg:col-span-6 min-w-0 glass-panel rounded-2xl p-5 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="mono-label text-[#34D399]">

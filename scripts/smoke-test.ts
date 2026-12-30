@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import {
   decodeMuxedContractAddress,
   encodeMuxedContractAddress,
@@ -10,9 +11,13 @@ import {
   verifyPqEmergencyFreeze,
 } from "../src/lib/pq";
 import {
+  createPajStellarOfframpOrder,
+  createPajStellarOnrampOrder,
   getOracleSnapshot,
   getOrbitHealth,
+  getPajSnapshot,
   startDemoSep24Session,
+  verifyPajWebhookSignature,
 } from "../src/lib/orbit-service";
 import { discoverSep24Anchor } from "../src/lib/sep24";
 import { getStellarCrossChainTokens } from "../src/lib/near-intents-stellar";
@@ -115,7 +120,43 @@ async function run() {
   assert.ok(tgVault.text.includes("Orbit Vault"));
   console.log("   OK (Task-first /start, persistent wallet memory, fiat /pay confirm, & typo suggestions verified)");
 
-  console.log("\nAll 7 ngPAY Orbit (Web + Telegram + Stellar Protocol 30) smoke tests PASSED!");
+  console.log("8. Testing Paj Cash v2 NGN On/Off-Ramp (live rates, webhook HMAC & Telegram parity)...");
+  const pajSnap = await getPajSnapshot();
+  assert.ok(pajSnap.rates.onRampRate > 200 && pajSnap.rates.offRampRate > 200);
+  assert.ok(pajSnap.banks.length >= 5);
+  const sampleOn = await createPajStellarOnrampOrder({
+    fiatAmountNgn: 20000,
+    recipientStellar: "GBEUAHGH7F3M5EDAAM6FDOD3HQ4XYYN4656LEKPEP6NCKCPLEZU3N3GJ",
+  });
+  assert.equal(sampleOn.direction, "onramp");
+  assert.ok(sampleOn.tokenAmount > 0);
+  const sampleOff = await createPajStellarOfframpOrder({
+    amountUsdc: 25,
+    bankCode: "000013",
+    accountNumber: "0123456789",
+  });
+  assert.equal(sampleOff.direction, "offramp");
+  assert.ok(sampleOff.fiatAmount > 1000);
+  const ts = String(Math.floor(Date.now() / 1000));
+  const rawBody = JSON.stringify({ id: "ord_123", status: "COMPLETED" });
+  const testSecret = "whsec_test_secret_for_smoke_verification";
+  const sig = `v1=${createHmac("sha256", testSecret).update(`${ts}.${rawBody}`).digest("hex")}`;
+  assert.equal(
+    verifyPajWebhookSignature({
+      rawBody,
+      timestampHeader: ts,
+      signatureHeader: sig,
+      secret: testSecret,
+    }).ok,
+    true
+  );
+  const tgNgn = await handleTelegramInput({ input: "/ngn", userId: "smoke-test-user-1" });
+  assert.ok(tgNgn.text.includes("Paj Cash") && tgNgn.text.includes("₦"));
+  console.log(
+    `   OK (Paj NGN buy ₦${pajSnap.rates.onRampRate} / sell ₦${pajSnap.rates.offRampRate} [${pajSnap.rates.source}], HMAC verified, Telegram /ngn parity OK)`
+  );
+
+  console.log("\nAll 8 ngPAY Orbit (Web + Telegram + Paj Cash NGN + Stellar Protocol 30) smoke tests PASSED!");
 }
 
 run().catch((err) => {

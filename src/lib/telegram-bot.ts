@@ -1,11 +1,14 @@
 import { Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import {
+  createPajStellarOfframpOrder,
+  createPajStellarOnrampOrder,
   encodeOrDecodeMuxed,
   fundTestnetAccount,
   getAccountBalances,
   getBridgeSnapshot,
   getOracleSnapshot,
   getOrbitHealth,
+  getPajSnapshot,
   getRouterLinkById,
   getRouterState,
   getSep24Snapshot,
@@ -110,8 +113,9 @@ export const TELEGRAM_COMMANDS = [
   { command: "pay", description: "Pay someone (e.g. /pay 1001 $5)" },
   { command: "wallet", description: "My money — balance & my links" },
   { command: "budget", description: "Family & team weekly budgets" },
+  { command: "ngn", description: "Nigeria NGN on/off-ramp (Paj Cash v2)" },
   { command: "rates", description: "Check protected USD/NGN exchange rates" },
-  { command: "cashout", description: "Cash-in / cash-out partners (Testnet demo)" },
+  { command: "cashout", description: "Cash-in / cash-out partners" },
   { command: "help", description: "Examples & safety guide" },
   { command: "advanced", description: "Ledger proof, W... tools & protocol tests" },
 ];
@@ -131,6 +135,9 @@ const ALL_KNOWN_COMMANDS = [
   "vault",
   "rates",
   "quote",
+  "ngn",
+  "onramp",
+  "offramp",
   "cashout",
   "currency",
   "advanced",
@@ -156,7 +163,10 @@ const COMMAND_ALIASES: Record<string, string> = {
   convert: "quote",
   family: "budget",
   allowance: "budget",
-  ramp: "cashout",
+  ramp: "ngn",
+  paj: "ngn",
+  naira: "ngn",
+  bank: "ngn",
 };
 
 const EXAMPLE_SPONSOR =
@@ -332,7 +342,9 @@ export async function handleTelegramInput(params: {
       !ALL_KNOWN_COMMANDS.includes(cmd) &&
       cmd !== "paymenu" &&
       cmd !== "confirm_pay" &&
-      cmd !== "confirm_split"
+      cmd !== "confirm_split" &&
+      cmd !== "confirm_onramp" &&
+      cmd !== "confirm_offramp"
     ) {
       if (mem.wizard.kind === "create_link" && mem.wizard.step === "custom_split") {
         const nums = raw
@@ -1644,7 +1656,187 @@ export async function handleTelegramInput(params: {
       };
     }
 
-    // 10. /cashout, /sep24, /deposit, /withdraw — Cash-in / cash-out partners
+    // 10. /ngn, /onramp, /offramp, /cashout, /sep24, /deposit, /withdraw — Paj Cash v2 NGN Ramp + SEP-24
+    if (cmd === "ngn") {
+      const paj = await getPajSnapshot();
+      const modeBadge = paj.canExecuteLiveOrders
+        ? "LIVE Stellar NGN orders active"
+        : "Live Paj Cash NGN rates · Adapter preview (set PAJ_API_KEY for live NUBAN)";
+      return {
+        text: [
+          `*Nigeria NGN On / Off-Ramp (Paj Cash v2)*`,
+          `_${modeBadge}_`,
+          ``,
+          `- Cash-In (NGN → Stellar USDC): *${formatNgn(paj.rates.onRampRate)} / $1*`,
+          `- Cash-Out (Stellar USDC → NGN Bank): *${formatNgn(paj.rates.offRampRate)} / $1*`,
+          ``,
+          `Examples:`,
+          `- \`/onramp 20000\` — Buy Stellar USDC with ₦20,000`,
+          `- \`/offramp 25 000013 0123456789\` — Cash out $25 USDC to Nigerian bank`,
+          ``,
+          `You always review the rate & destination and tap *Confirm* before any order opens.`,
+        ].join("\n"),
+        buttons: [
+          [
+            { text: "Buy USDC (₦20,000)", callback_data: "onramp 20000" },
+            { text: "Buy USDC (₦50,000)", callback_data: "onramp 50000" },
+          ],
+          [
+            miniAppBtn("Open Full NGN Ramp", "/rails", baseUrl),
+            { text: "Testnet SEP-24 Partner", callback_data: "cashout" },
+          ],
+          [{ text: "Home menu", callback_data: "start" }],
+        ],
+      };
+    }
+
+    if (cmd === "onramp") {
+      const ngnAmt = Math.round(Number((args[0] || "20000").replace(/[^0-9.]/g, "")));
+      if (!Number.isFinite(ngnAmt) || ngnAmt < 1000) {
+        return {
+          text: `Minimum Naira on-ramp amount is ₦1,000.\nExample: \`/onramp 20000\``,
+          buttons: [[{ text: "Buy USDC (₦20,000)", callback_data: "onramp 20000" }]],
+        };
+      }
+      const [paj, userWallet] = await Promise.all([
+        getPajSnapshot(),
+        getOrProvisionTelegramWallet(effectiveUserId),
+      ]);
+      const estUsdc = ngnAmt / paj.rates.onRampRate;
+      const modeLabel = paj.canExecuteLiveOrders
+        ? "LIVE Paj Cash NGN bank transfer"
+        : "PREVIEW ONLY — no real Naira moves";
+      return {
+        text: [
+          `*Confirm NGN On-Ramp (Paj Cash v2)*`,
+          `_${modeLabel}_`,
+          ``,
+          `You pay: *${formatNgn(ngnAmt)}*`,
+          `You receive: *≈ ${formatUsd(estUsdc)} USDC* on Stellar`,
+          `Rate: ${formatNgn(paj.rates.onRampRate)} / $1 USDC (ngPAY fee: $0)`,
+          `Destination wallet: \`${shortenStellar(userWallet.publicKey, 6)}\``,
+          ``,
+          `Tap *Confirm* to ${paj.canExecuteLiveOrders ? "generate your transfer bank account" : "view the quote preview"}, or *Cancel*.`,
+        ].join("\n"),
+        buttons: [
+          [
+            { text: `Confirm ${formatNgn(ngnAmt)}`, callback_data: `confirm_onramp ${ngnAmt}` },
+            { text: "Cancel", callback_data: "cancel" },
+          ],
+          [miniAppBtn("Open NGN Ramp in App", "/rails", baseUrl)],
+        ],
+      };
+    }
+
+    if (cmd === "confirm_onramp") {
+      const ngnAmt = Math.round(Number(args[0] || 20000));
+      const userWallet = await getOrProvisionTelegramWallet(effectiveUserId);
+      const order = await createPajStellarOnrampOrder({
+        fiatAmountNgn: ngnAmt,
+        recipientStellar: userWallet.publicKey,
+        webhookURL: `${baseUrl}/api/paj/webhook`,
+      });
+      return {
+        text: [
+          order.mode === "live_stellar"
+            ? `*Live NGN Transfer Account Ready (Paj Cash v2)*`
+            : `*NGN On-Ramp Preview (No Real Naira Moves)*`,
+          ``,
+          `Order ID: \`${order.id}\``,
+          `Transfer exact amount: *${formatNgn(order.fiatAmount)}*`,
+          `Receive: *≈ ${formatUsd(order.tokenAmount)} USDC* (${formatNgn(order.rate)} / $1)`,
+          `Bank: *${order.bankName}*`,
+          `Account: \`${order.accountNumber}\``,
+          `Account Name: ${order.accountName}`,
+          `Stellar Wallet: \`${shortenStellar(order.recipientStellar, 6)}\``,
+          ``,
+          order.note || "",
+        ].join("\n"),
+        buttons: [
+          [miniAppBtn("Open NGN Ramp in App", "/rails", baseUrl)],
+          [{ text: "Home menu", callback_data: "start" }],
+        ],
+      };
+    }
+
+    if (cmd === "offramp") {
+      const usdAmt = Number((args[0] || "25").replace(/[^0-9.]/g, ""));
+      const bankCode = (args[1] || "").trim();
+      const acctNum = (args[2] || "").replace(/\s+/g, "");
+      if (!Number.isFinite(usdAmt) || usdAmt < 1 || !bankCode || !/^\d{10}$/.test(acctNum)) {
+        return {
+          text: [
+            `*Cash Out Stellar USDC to a Nigerian Bank*`,
+            `Send \`/offramp <USD> <bankCode> <10-digit NUBAN>\` — or open the Mini App for the bank picker.`,
+            `Example (GTBank \`000013\`): \`/offramp 25 000013 0123456789\``,
+          ].join("\n"),
+          buttons: [
+            [miniAppBtn("Open Bank Cash-Out in App", "/rails", baseUrl)],
+            [{ text: "NGN Rates", callback_data: "ngn" }],
+          ],
+        };
+      }
+      const paj = await getPajSnapshot();
+      const estNgn = Math.round(usdAmt * paj.rates.offRampRate);
+      const bankObj = paj.banks.find((b) => b.code === bankCode);
+      const modeLabel = paj.canExecuteLiveOrders
+        ? "LIVE Paj Cash NIBSS payout"
+        : "PREVIEW ONLY — no real transfer";
+      return {
+        text: [
+          `*Confirm Nigerian Bank Cash-Out (Paj Cash v2)*`,
+          `_${modeLabel}_`,
+          ``,
+          `You send: *${formatUsd(usdAmt)} USDC* on Stellar`,
+          `Bank receives: *≈ ${formatNgn(estNgn)}* (${formatNgn(paj.rates.offRampRate)} / $1)`,
+          `Bank: *${bankObj?.name || bankCode}* · NUBAN \`${acctNum}\` — correct?`,
+          `ngPAY fee: $0 (Paj rate includes partner spread)`,
+        ].join("\n"),
+        buttons: [
+          [
+            {
+              text: `Confirm ${formatUsd(usdAmt)} → ${formatNgn(estNgn)}`,
+              callback_data: `confirm_offramp ${usdAmt} ${bankCode} ${acctNum}`,
+            },
+            { text: "Cancel", callback_data: "cancel" },
+          ],
+        ],
+      };
+    }
+
+    if (cmd === "confirm_offramp") {
+      const usdAmt = Number(args[0] || 25);
+      const bankCode = (args[1] || "000013").trim();
+      const acctNum = (args[2] || "").replace(/\s+/g, "");
+      const order = await createPajStellarOfframpOrder({
+        amountUsdc: usdAmt,
+        bankCode,
+        accountNumber: acctNum,
+        webhookURL: `${baseUrl}/api/paj/webhook`,
+      });
+      return {
+        text: [
+          order.mode === "live_stellar"
+            ? `*Live Bank Cash-Out Ready (Paj Cash v2)*`
+            : `*Bank Cash-Out Preview (No Real Funds Move)*`,
+          ``,
+          `Order ID: \`${order.id}\``,
+          `Send: *${formatUsd(order.tokenAmount)} USDC*`,
+          `Payout: *${formatNgn(order.fiatAmount)}* to *${order.payoutBankName}* (\`${order.payoutAccountNumber}\`)`,
+          order.payoutAccountName ? `Account Holder: ${order.payoutAccountName}` : "",
+          `Deposit Address: \`${order.depositAddress}\``,
+          ``,
+          order.note || "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        buttons: [
+          [miniAppBtn("Open NGN Ramp in App", "/rails", baseUrl)],
+          [{ text: "Home menu", callback_data: "start" }],
+        ],
+      };
+    }
+
     if (
       cmd === "cashout" ||
       cmd === "sep24" ||
@@ -1680,23 +1872,27 @@ export async function handleTelegramInput(params: {
         };
       }
 
-      const snap = await getSep24Snapshot();
+      const [snap, paj] = await Promise.all([getSep24Snapshot(), getPajSnapshot()]);
       return {
         text: [
           `*Cash-In & Cash-Out Partners*`,
           testnetLine(),
           ``,
-          `- *Available on Testnet:* Stellar demo partner (\`${snap.anchor.domain}\`)`,
-          `- *Planned Mainnet Africa Partners (preview only, not live yet):* LinkIO (NGN), Yellow Card, MoneyGram`,
+          `- *Nigeria NGN (Paj Cash v2):* Buy *${formatNgn(paj.rates.onRampRate)}* / Sell *${formatNgn(paj.rates.offRampRate)}* per $1 (${paj.canExecuteLiveOrders ? "LIVE" : "Live rates · Adapter preview"})`,
+          `- *Stellar Testnet SEP-24 Demo:* \`${snap.anchor.domain}\``,
+          `- *Planned Mainnet Africa Partners:* LinkIO (NGNC), Yellow Card, MoneyGram`,
           ``,
-          `Preview the Testnet partner flow below:`,
+          `Choose a ramp below:`,
         ].join("\n"),
         buttons: [
+          [
+            { text: "Nigeria NGN Ramp (Paj)", callback_data: "ngn" },
+            miniAppBtn("Open NGN Ramp App", "/rails", baseUrl),
+          ],
           [
             { text: "Try Testnet Cash-In", callback_data: "deposit SRT" },
             { text: "Try Testnet Cash-Out", callback_data: "withdraw SRT" },
           ],
-          [miniAppBtn("Open Rates & Cash-Out", "/rails", baseUrl)],
         ],
       };
     }

@@ -31,6 +31,15 @@ import {
   getStellarCrossChainTokens,
   quoteAnyChainToStellar,
 } from "./near-intents-stellar";
+import {
+  createPajStellarOfframpOrder,
+  createPajStellarOnrampOrder,
+  getPajLiveRates,
+  getPajNigerianBanks,
+  getPajOrderStatus,
+  getPajSnapshot,
+  verifyPajWebhookSignature,
+} from "./paj";
 import { STELLAR_CONFIG, stellarExpertTxUrl } from "./stellar-config";
 import { toStroops } from "./format";
 
@@ -649,6 +658,12 @@ export async function runVaultDemoLifecycle(params: {
  * ============================================================================ */
 export const AFRICA_MAINNET_ANCHORS = [
   {
+    name: "Paj Cash (NGN v2)",
+    corridor: "NGN Bank Transfer (NIBSS) ↔ USDC (Paj Cash v2)",
+    standard: "REST API v2 · Virtual NUBAN · Live NGN Rates",
+    url: "https://paj.cash",
+  },
+  {
     name: "LinkIO (NGNC)",
     corridor: "NGN ↔ NGNC / USDC (Stellar Native)",
     standard: "SEP-24 · SEP-31 · SDEX Orderbook",
@@ -750,4 +765,15 @@ export async function createWalletDemo() {
   };
 }
 
-export { quoteAnyChainToStellar, getAccountBalances, fundTestnetAccount };
+export {
+  quoteAnyChainToStellar,
+  getAccountBalances,
+  fundTestnetAccount,
+  getPajSnapshot,
+  getPajLiveRates,
+  getPajNigerianBanks,
+  createPajStellarOnrampOrder,
+  createPajStellarOfframpOrder,
+  getPajOrderStatus,
+  verifyPajWebhookSignature,
+};

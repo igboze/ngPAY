@@ -37,6 +37,7 @@ const PARITY_MATRIX = [
   { feature: "Confirm & Pay an Invoice (Fiat First)", web: "/pay/1001", bot: "/pay 1001 $5" },
   { feature: "Family & Team Weekly Budgets", web: "/vault", bot: "/budget" },
   { feature: "Protected USD/NGN Exchange Rates", web: "/rails", bot: "/rates · /quote 50000" },
+  { feature: "Nigeria NGN On/Off-Ramp (Paj Cash v2)", web: "/rails", bot: "/ngn · /onramp 20000" },
   { feature: "Testnet Cash-In / Cash-Out Partner", web: "/rails", bot: "/cashout" },
   { feature: "Ledger Proof & Developer Tools", web: "Advanced drawers", bot: "/advanced" },
 ];

@@ -201,6 +201,43 @@ export function humanizeError(
     };
   }
 
+  if (lower.includes("10-digit") || lower.includes("nuban")) {
+    return {
+      code: "INVALID_NUBAN",
+      message: "Enter a valid 10-digit Nigerian bank account number.",
+      nextStep: "Double-check the account number and select your bank from the list.",
+    };
+  }
+
+  if (lower.includes("paj_api_error") || lower.includes("paj_api_key_missing")) {
+    if (lower.includes("401")) {
+      return {
+        code: "PAJ_AUTH_FAILED",
+        message: "Paj Cash rejected the server API key.",
+        nextStep: "Verify PAJ_API_KEY in your server environment secrets and try again.",
+      };
+    }
+    if (lower.includes("bank") || lower.includes("account")) {
+      return {
+        code: "BANK_LOOKUP_FAILED",
+        message: "Your Nigerian bank could not confirm that account number.",
+        nextStep: "Double-check the selected bank and 10-digit NUBAN number, then try again.",
+      };
+    }
+    if (lower.includes("chain") || lower.includes("mint") || lower.includes("stellar")) {
+      return {
+        code: "PAJ_CHAIN_UNAVAILABLE",
+        message: "Stellar settlement is not enabled yet on this Paj Cash API key.",
+        nextStep: "Ask Paj Cash to enable Stellar on your business key, or preview live NGN quotes in adapter mode.",
+      };
+    }
+    return {
+      code: "PAJ_UNAVAILABLE",
+      message: "Paj Cash could not process this Naira ramp request right now.",
+      nextStep: "No funds moved. Double-check your amount and details, then try again.",
+    };
+  }
+
   if (lower.includes("sep-10") || lower.includes("sep-24") || lower.includes("anchor")) {
     return {
       code: "RAMP_UNAVAILABLE",
