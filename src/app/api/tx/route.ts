@@ -26,7 +26,12 @@ const prepareSchema = z.discriminatedUnion("operation", [
     sourcePublicKey: z.string().startsWith("G"),
     mode: z.enum(["PayForMe", "FreelancerInvoice", "GroupPool"]),
     title: z.string().min(2).max(60),
+    // Link settlement asset. USDC links are what x402 agent payments can
+    // sweep (facilitator settles USDC); XLM links suit deposit_muxed.
+    asset: z.enum(["XLM", "USDC"]).default("XLM"),
     targetXlm: z.number().positive().max(1_000_000),
+    // Target in link-asset units; defaults to targetXlm for legacy callers.
+    targetAmount: z.number().positive().max(1_000_000).optional(),
     splitWalletBps: z.number().min(0).max(10_000),
     splitYieldBps: z.number().min(0).max(10_000),
     splitSpendBps: z.number().min(0).max(10_000),
@@ -37,6 +42,7 @@ const prepareSchema = z.discriminatedUnion("operation", [
     operation: z.literal("router_deposit_muxed"),
     sourcePublicKey: z.string().startsWith("G"),
     linkId: z.union([z.string(), z.number()]),
+    asset: z.enum(["XLM", "USDC"]).default("XLM"),
     amountXlm: z.number().positive().max(100_000),
   }),
   z.object({
@@ -99,6 +105,23 @@ const requestSchema = z.discriminatedUnion("action", [
   }),
 ]);
 
+/** Destinations without a USDC trustline can never receive a USDC split. */
+async function missingUsdcTrustlines(addresses: string[]): Promise<string[]> {
+  const missing: string[] = [];
+  for (const a of [...new Set(addresses)]) {
+    try {
+      const res = await fetch(`${STELLAR_CONFIG.horizonUrl}/accounts/${a}`);
+      if (!res.ok) { missing.push(a); continue; }
+      const data = (await res.json()) as { balances?: Array<Record<string, string>> };
+      const ok = (data.balances || []).some(
+        (b) => b.asset_code === "USDC" && b.asset_issuer === STELLAR_CONFIG.assets.usdcIssuer
+      );
+      if (!ok) missing.push(a);
+    } catch { missing.push(a); }
+  }
+  return missing;
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = requestSchema.parse(await req.json());
@@ -125,6 +148,21 @@ export async function POST(req: NextRequest) {
             { status: 400 }
           );
         }
+        if (p.asset === "USDC") {
+          const missing = await missingUsdcTrustlines([
+            p.sourcePublicKey, p.yieldVault, p.spendSink,
+          ]);
+          if (missing.length > 0) {
+            return NextResponse.json(
+              {
+                error: `USDC link destinations need a USDC trustline first. Missing: ${missing.join(", ")}. Add a USDC trustline in each wallet, then create the link again — otherwise the split cannot execute.`,
+                code: "usdc_trustline_missing",
+                missing,
+              },
+              { status: 400 }
+            );
+          }
+        }
         const prepared = await prepareContractCallXdr({
           sourcePublicKey: p.sourcePublicKey,
           contractId: routerId,
@@ -133,8 +171,8 @@ export async function POST(req: NextRequest) {
             addressScVal(p.sourcePublicKey),
             linkModeScVal(p.mode),
             nativeToScVal(p.title, { type: "string" }),
-            addressScVal(xlmSac),
-            i128ScVal(toStroops(p.targetXlm)),
+            addressScVal(p.asset === "USDC" ? STELLAR_CONFIG.assets.usdcSac : xlmSac),
+            i128ScVal(toStroops(p.targetAmount ?? p.targetXlm)),
             u32ScVal(p.splitWalletBps),
             u32ScVal(p.splitYieldBps),
             u32ScVal(p.splitSpendBps),
@@ -153,7 +191,7 @@ export async function POST(req: NextRequest) {
           args: [
             addressScVal(p.sourcePublicKey),
             muxedContractToScVal(routerId, p.linkId),
-            addressScVal(xlmSac),
+            addressScVal(p.asset === "USDC" ? STELLAR_CONFIG.assets.usdcSac : xlmSac),
             i128ScVal(toStroops(p.amountXlm)),
           ],
         });

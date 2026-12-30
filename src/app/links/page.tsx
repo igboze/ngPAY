@@ -95,6 +95,7 @@ export default function LinksPage() {
   const [walletPct, setWalletPct] = useState(60);
   const [savingsPct, setSavingsPct] = useState(25);
   const [spendPct, setSpendPct] = useState(15);
+  const [linkAsset, setLinkAsset] = useState<"XLM" | "USDC">("USDC");
   // Leave blank by default -> routes safely to the connected user's own wallet (never hardcoded demo wallets!)
   const [savingsWallet, setSavingsWallet] = useState("");
   const [spendWallet, setSpendWallet] = useState("");
@@ -268,7 +269,14 @@ export default function LinksPage() {
           operation: "router_register_link",
           mode,
           title: title.trim(),
+          asset: linkAsset,
           targetXlm: computedXlm,
+          targetAmount:
+            linkAsset === "USDC"
+              ? currency === "USD"
+                ? activeFiatNum
+                : Math.max(1, Number((computedXlm * xlmUsd).toFixed(2)))
+              : computedXlm,
           splitWalletBps: walletPct * 100,
           splitYieldBps: savingsPct * 100,
           splitSpendBps: spendPct * 100,
@@ -557,6 +565,33 @@ export default function LinksPage() {
             </div>
 
             {/* Split Bar Editor */}
+            {tab === "create" && (
+              <div className="rounded-2xl bg-[#050908] border border-white/[0.08] p-4 space-y-2">
+                <span className="mono-label text-[#F3F7F5]">Link Asset</span>
+                <div className="flex gap-1.5">
+                  {(["USDC", "XLM"] as const).map((a) => (
+                    <button
+                      key={a}
+                      type="button"
+                      onClick={() => setLinkAsset(a)}
+                      className={`px-3 py-1.5 rounded-lg border font-mono text-[11px] cursor-pointer transition ${
+                        linkAsset === a
+                          ? "bg-[#10B981]/15 border-[#10B981]/40 text-[#34D399]"
+                          : "bg-[#0B1210] border-white/[0.08] text-[#9FB3AA] hover:text-[#F3F7F5]"
+                      }`}
+                    >
+                      {a}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-xs text-[#9FB3AA]">
+                  USDC links can receive x402 agent payments with an executed
+                  split — wallet, savings and spend destinations each need a
+                  USDC trustline. XLM links suit direct Testnet deposits.
+                </p>
+              </div>
+            )}
+
             <div className="rounded-2xl bg-[#050908] border border-white/[0.08] p-4 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="mono-label text-[#F3F7F5]">
@@ -1092,7 +1127,14 @@ export default function LinksPage() {
                 operation: "router_register_link",
                 mode,
                 title: title.trim() || "Payment Link",
+                asset: linkAsset,
                 targetXlm: computedXlm,
+                targetAmount:
+                  linkAsset === "USDC"
+                    ? currency === "USD"
+                      ? activeFiatNum
+                      : Math.max(1, Number((computedXlm * xlmUsd).toFixed(2)))
+                    : computedXlm,
                 splitWalletBps: walletPct * 100,
                 splitYieldBps: savingsPct * 100,
                 splitSpendBps: spendPct * 100,
