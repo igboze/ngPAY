@@ -1,3 +1,17 @@
+/**
+ * ML-DSA-65 guardian keys — custody invariant (docs/threat-model.md):
+ *
+ * For a USER's guardian, keygen and signing MUST happen client-side only
+ * (src/app/vault/page.tsx dynamically imports this module in the browser).
+ * The secret key never leaves the browser: only the public key (bound
+ * on-chain via `vault_set_pq_guardian`) and freeze signatures/messages are
+ * sent to any server. `/api/vault` therefore exposes no keygen/sign action
+ * and rejects secret-bearing payloads.
+ *
+ * The one server-side use is the guided Testnet walkthrough
+ * (`runVaultDemoLifecycle`), which generates its OWN ephemeral demo keys
+ * for throwaway demo accounts — never a user's guardian secret.
+ */
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
 
 /**

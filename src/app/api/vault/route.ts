@@ -4,14 +4,20 @@ import {
   getVaultState,
   runVaultDemoLifecycle,
 } from "@/lib/orbit-service";
-import {
-  generatePqGuardianKeypair,
-  PQ_FREEZE_CONTEXT,
-  signPqEmergencyFreeze,
-} from "@/lib/pq";
 import { humanizeError } from "@/lib/human-errors";
 
 export const dynamic = "force-dynamic";
+
+/**
+ * Custody invariant (docs/threat-model.md): a user's ML-DSA-65 guardian
+ * secret must never reach this server. Keygen + freeze signing happen
+ * client-side only (src/app/vault/page.tsx + src/lib/pq.ts); only the
+ * public key and signatures are submitted, via /api/tx contract calls.
+ * This route therefore has NO generate-keys / sign-freeze action, and the
+ * strict schema rejects any payload carrying secret fields. The remaining
+ * POST action is the guided Testnet walkthrough, which uses its own
+ * ephemeral server-generated demo accounts/keys — never user secrets.
+ */
 
 export async function GET(req: NextRequest) {
   const sponsor = req.nextUrl.searchParams.get("sponsor")?.trim() || undefined;
@@ -22,58 +28,18 @@ export async function GET(req: NextRequest) {
   return NextResponse.json(state);
 }
 
-const postSchema = z.discriminatedUnion("action", [
-  z.object({
+const postSchema = z
+  .object({
     action: z.literal("demo_lifecycle"),
     weeklyCapXlm: z.number().min(5).max(500).default(50),
     fundXlm: z.number().min(10).max(1000).default(100),
     spendXlm: z.number().min(1).max(500).default(20),
-  }),
-  z.object({
-    action: z.literal("generate_pq_keys"),
-  }),
-  z.object({
-    action: z.literal("sign_pq_freeze"),
-    secretKeyHex: z.string().min(8064),
-    sponsor: z.string().startsWith("G"),
-    beneficiary: z.string().startsWith("G"),
-    reason: z.string().max(120).optional(),
-  }),
-]);
+  })
+  .strict();
 
 export async function POST(req: NextRequest) {
   try {
     const body = postSchema.parse(await req.json());
-
-    if (body.action === "generate_pq_keys") {
-      const keys = generatePqGuardianKeypair();
-      return NextResponse.json({
-        ok: true,
-        algorithm: "NIST FIPS 204 ML-DSA-65",
-        context: PQ_FREEZE_CONTEXT,
-        publicKeyBytes: keys.publicKeyBytes.length,
-        secretKeyBytes: keys.secretKeyBytes.length,
-        publicKeyHex: keys.publicKeyHex,
-        secretKeyHex: keys.secretKeyHex,
-      });
-    }
-
-    if (body.action === "sign_pq_freeze") {
-      const signed = signPqEmergencyFreeze({
-        secretKeyHex: body.secretKeyHex,
-        sponsor: body.sponsor,
-        beneficiary: body.beneficiary,
-        reason: body.reason,
-      });
-      return NextResponse.json({
-        ok: true,
-        context: signed.context,
-        messageText: signed.messageText,
-        messageHex: signed.messageHex,
-        signatureHex: signed.signatureHex,
-        signatureBytes: signed.signatureBytes.length,
-      });
-    }
 
     const result = await runVaultDemoLifecycle({
       weeklyCapXlm: body.weeklyCapXlm,

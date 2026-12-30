@@ -164,6 +164,10 @@ export const MCP_TOOLS: McpTool[] = [
         signer: "testnet demo signer (ephemeral, no real funds)",
         amountUsd: Number(amountUsd.toFixed(2)),
         ...result,
+        // First deposit is a direct deposit_muxed invocation: split is
+        // executed on-chain in that tx, not allocation-only.
+        settlement: "executed_split",
+        settlementMethod: "deposit_muxed",
       });
     },
   },
@@ -200,6 +204,11 @@ export const MCP_TOOLS: McpTool[] = [
         amountUsd: Number(amountUsd.toFixed(2)),
         amountNgn: Math.round(amountUsd * o.fx.ngnPerUsd),
         ...result,
+        // pay_link does not settle via the x402 handler: it invokes the
+        // router's deposit_muxed directly, so the split is executed
+        // on-chain in the same tx (see docs/x402-mcp.md, executed split).
+        settlement: "executed_split",
+        settlementMethod: "deposit_muxed",
       });
     },
   },

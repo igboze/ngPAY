@@ -139,9 +139,9 @@ export function WalletModal() {
               </button>
               <p className="text-[11px] text-[#9FB3AA] border-t border-white/[0.08] pt-2 leading-relaxed">
                 <strong className="text-[#F59E0B]">Demo limits:</strong> Testnet
-                only (no real money). This temporary key is saved in your
-                browser so you can test paying and creating links in 10 seconds
-                — never use a demo wallet for real funds.
+                only (no real money). This temporary key lives only in this
+                browser session (sessionStorage) and is gone when the session
+                ends — never use a demo wallet for real funds.
               </p>
             </div>
           )}

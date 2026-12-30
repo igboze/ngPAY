@@ -154,7 +154,16 @@ const STORAGE_PUB = "ngpay_stellar_pub";
 const STORAGE_NAME = "ngpay_stellar_wallet";
 const STORAGE_MODE = "ngpay_stellar_mode";
 const STORAGE_WALLET_ID = "ngpay_stellar_wallet_id";
+/**
+ * Custody invariant (see docs/threat-model.md): the demo secret is
+ * TESTNET-ONLY and SESSION-SCOPED. It lives in sessionStorage (cleared when
+ * the tab/browser session ends), never in localStorage. Public key / wallet
+ * name / mode are not secret and may persist in localStorage. Older builds
+ * persisted the demo secret in localStorage under this same key; on load we
+ * migrate it into sessionStorage and delete the localStorage copy.
+ */
 const STORAGE_DEMO_SECRET = "ngpay_stellar_testnet_demo_secret";
+export const DEMO_WALLET_LABEL = "Testnet Demo Wallet (session only)";
 
 interface NormalizedWalletAdapter {
   isAvailable: () => Promise<boolean>;
@@ -300,12 +309,37 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     const savedWalletId = window.localStorage.getItem(
       STORAGE_WALLET_ID
     ) as SupportedWalletId | null;
-    const savedSecret = window.localStorage.getItem(STORAGE_DEMO_SECRET);
+
+    // Migrate/clear any legacy localStorage demo secret: move it into
+    // sessionStorage for this session only, then delete the durable copy.
+    const legacySecret = window.localStorage.getItem(STORAGE_DEMO_SECRET);
+    if (legacySecret) {
+      if (!window.sessionStorage.getItem(STORAGE_DEMO_SECRET)) {
+        window.sessionStorage.setItem(STORAGE_DEMO_SECRET, legacySecret);
+      }
+      window.localStorage.removeItem(STORAGE_DEMO_SECRET);
+    }
+    const savedSecret = window.sessionStorage.getItem(STORAGE_DEMO_SECRET);
 
     if (savedPub && savedPub.startsWith("G")) {
+      if (savedMode === "demo" && !savedSecret?.startsWith("S")) {
+        // Demo wallet was session-scoped and the session ended: the secret
+        // is gone by design. Do not resurrect a sign-less demo identity or
+        // silently fall through to an extension wallet for that address.
+        window.localStorage.removeItem(STORAGE_PUB);
+        window.localStorage.removeItem(STORAGE_NAME);
+        window.localStorage.removeItem(STORAGE_MODE);
+        window.localStorage.removeItem(STORAGE_WALLET_ID);
+        setWalletError(
+          "Your Testnet demo wallet was session-only and has expired. Create a new demo wallet or connect your Stellar wallet — demo wallets never hold real funds."
+        );
+        return;
+      }
       setPublicKey(savedPub);
-      setWalletName(savedName || "Stellar Wallet");
-      if (savedMode === "demo" && savedSecret?.startsWith("S")) {
+      setWalletName(
+        savedMode === "demo" ? DEMO_WALLET_LABEL : savedName || "Stellar Wallet"
+      );
+      if (savedMode === "demo") {
         setWalletMode("demo");
         setDemoSecret(savedSecret);
         setWalletId(null);
@@ -387,6 +421,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         window.localStorage.setItem(STORAGE_MODE, "kit");
         window.localStorage.setItem(STORAGE_WALLET_ID, id);
         window.localStorage.removeItem(STORAGE_DEMO_SECRET);
+        window.sessionStorage.removeItem(STORAGE_DEMO_SECRET);
 
         setWalletModalOpen(false);
 
@@ -418,40 +453,48 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     setConnecting(true);
     setWalletError(null);
     try {
-      const res = await fetch("/api/wallet", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ createDemo: true }),
-      });
-      const d = await res.json();
-      if (!res.ok || !d.publicKey) {
-        throw new Error(d?.error || "Could not create Testnet wallet right now.");
+      if (!STELLAR_CONFIG.isTestnet) {
+        throw new Error(
+          "Demo wallets are Stellar Testnet-only and are disabled on mainnet. Connect your Stellar wallet instead."
+        );
       }
+      // Generate the demo keypair IN THE BROWSER so the secret never
+      // transits or is seen by the server. The server is only asked to
+      // Friendbot-fund the public key. Secret -> sessionStorage only.
+      const { Keypair } = await import("@stellar/stellar-sdk");
+      const kp = Keypair.random();
+      const publicKey = kp.publicKey();
+      const secret = kp.secret();
 
-      setPublicKey(d.publicKey);
-      setWalletName("Testnet Wallet");
+      setPublicKey(publicKey);
+      setWalletName(DEMO_WALLET_LABEL);
       setWalletId(null);
       setWalletMode("demo");
-      setDemoSecret(d.testnetSecret || null);
-      setXlmBalance(Number(d.xlm || 0));
-      setUsdcBalance(Number(d.usdc || 0));
-      setFunded(Boolean(d.funded));
-      setBalanceLoaded(true);
+      setDemoSecret(secret);
+      setBalanceLoaded(false);
 
-      window.localStorage.setItem(STORAGE_PUB, d.publicKey);
-      window.localStorage.setItem(STORAGE_NAME, "Testnet Wallet");
+      window.localStorage.setItem(STORAGE_PUB, publicKey);
+      window.localStorage.setItem(STORAGE_NAME, DEMO_WALLET_LABEL);
       window.localStorage.setItem(STORAGE_MODE, "demo");
       window.localStorage.removeItem(STORAGE_WALLET_ID);
-      if (d.testnetSecret) {
-        window.localStorage.setItem(STORAGE_DEMO_SECRET, d.testnetSecret);
-      }
+      window.localStorage.removeItem(STORAGE_DEMO_SECRET);
+      window.sessionStorage.setItem(STORAGE_DEMO_SECRET, secret);
       setWalletModalOpen(false);
+
+      // Friendbot-fund the (public) address; failure just leaves an
+      // unfunded session wallet the user can retry funding for.
+      await fetch("/api/wallet", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ publicKey }),
+      }).catch(() => {});
+      await refreshBalanceFor(publicKey);
     } catch (err) {
       setWalletError(extractWalletError(err));
     } finally {
       setConnecting(false);
     }
-  }, []);
+  }, [refreshBalanceFor]);
 
   const fundWithFriendbot = useCallback(async () => {
     if (!publicKey) return;
@@ -484,7 +527,20 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         throw new Error("Connect a Stellar wallet first.");
       }
 
-      if (walletMode === "demo" && demoSecret) {
+      if (walletMode === "demo") {
+        if (!demoSecret) {
+          throw new Error(
+            "This Testnet demo wallet was session-only and its key is gone. Create a new demo wallet or connect your Stellar wallet."
+          );
+        }
+        if (
+          !STELLAR_CONFIG.isTestnet ||
+          networkPassphrase.includes("Public Global")
+        ) {
+          throw new Error(
+            "Demo wallet signing is Stellar Testnet-only and refuses mainnet transactions."
+          );
+        }
         const { Keypair, TransactionBuilder } = await import(
           "@stellar/stellar-sdk"
         );
@@ -603,6 +659,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       window.localStorage.removeItem(STORAGE_MODE);
       window.localStorage.removeItem(STORAGE_WALLET_ID);
       window.localStorage.removeItem(STORAGE_DEMO_SECRET);
+      window.sessionStorage.removeItem(STORAGE_DEMO_SECRET);
     }
   }, []);
 

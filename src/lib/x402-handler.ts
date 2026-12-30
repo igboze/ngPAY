@@ -13,9 +13,13 @@
  * (invalid_exact_stellar_payload_event_not_transfer, live test 2026-12-30),
  * so link payments settle to the router and are attributed to the link via
  * challenge metadata (ngpayLinkId + ngpayLinkAddress) and the receipt.
- * Honest status: the router's auto-split executes in deposit_muxed; until
- * settlement targets a deposit_muxed invocation, the split in the receipt
- * is the link's configured allocation of the settled amount, labelled as such.
+ * Executed split: after facilitator settlement the server invokes the
+ * router's settler-authorized, idempotent `sweep_settlement`
+ * (src/lib/executed-split.ts), moving the settled amount from the router to
+ * the link's wallet/savings/spend destinations. The receipt claims
+ * `settlement: "executed_split"` ONLY when that sweep tx is confirmed;
+ * mock mode, a missing NGPAY_SETTLER_SECRET, or a failed/unconfirmed sweep
+ * keep the honest allocation-only wording (see docs/x402-mcp.md).
  */
 import { NextRequest, NextResponse } from "next/server";
 import {
@@ -35,6 +39,7 @@ import {
 import { getOracleSnapshot, getRouterLinkById } from "./orbit-service";
 import { STELLAR_CONFIG, stellarExpertTxUrl } from "./stellar-config";
 import { clientKey, loadRateLimitConfig, rateLimiterFor } from "./agent-security";
+import { executeSplitAfterSettlement } from "./executed-split";
 
 export async function handleX402Resource(
   req: NextRequest,
@@ -144,8 +149,28 @@ export async function handleX402Resource(
     }
     await recordSpendUsdAsync(cfg.priceUsd);
 
+    // Executed split: sweep the just-settled amount out of the router to
+    // the link's destinations. Never throws and never blocks delivery —
+    // a non-executed result simply keeps allocation-only receipt wording.
+    const executedSplit = await executeSplitAfterSettlement({
+      mode: cfg.mode,
+      linkId: opts.linkId || null,
+      asset: requirements.asset,
+      amountAtomic: requirements.amount,
+      settlementTxHash: txHash,
+      splitBps,
+    });
+
     const totalAtomic = BigInt(requirements.amount);
-    const split = splitAtomic(totalAtomic, splitBps);
+    // When the sweep executed, the contract's breakdown is authoritative
+    // (remainder-to-wallet), not the largest-remainder allocation estimate.
+    const split = executedSplit.executed
+      ? {
+          wallet: BigInt(executedSplit.breakdown.toWalletAtomic),
+          savings: BigInt(executedSplit.breakdown.toYieldAtomic),
+          spend: BigInt(executedSplit.breakdown.toSpendAtomic),
+        }
+      : splitAtomic(totalAtomic, splitBps);
     const toUsd = (a: bigint) => Number(a) / 10 ** cfg.assetDecimals;
     let ngnPerUsd: number | null = null;
     try {
@@ -160,7 +185,12 @@ export async function handleX402Resource(
       linkId: opts.linkId || null,
       linkAddress: linkAddress || null,
       settledTo: payTo,
-      settlement: opts.linkId ? "router_attributed_to_link" : "router",
+      settlement: executedSplit.executed
+        ? "executed_split"
+        : opts.linkId
+          ? "router_attributed_to_link"
+          : "router",
+      executedSplit,
       payTo,
       payer,
       amountUsd: cfg.priceUsd,
@@ -175,7 +205,9 @@ export async function handleX402Resource(
         note:
           cfg.mode === "mock"
             ? "Simulated allocation (mock mode). No funds moved."
-            : "Settled to the ngPAY router contract and attributed to this link; this is the link allocation of the settled amount. On-chain split execution via deposit_muxed is the long-term path (see docs/x402-mcp.md).",
+            : executedSplit.executed
+              ? `Executed on-chain: settled to the ngPAY router, then swept to this link's wallet/savings/spend destinations (sweep tx ${executedSplit.sweepTxHash}). Amounts are the contract's breakdown.`
+              : "Settled to the ngPAY router contract and attributed to this link; this is the link allocation of the settled amount, not yet an executed on-chain split (see executedSplit.reason and docs/x402-mcp.md).",
       },
       txHash,
       explorerUrl: txHash ? stellarExpertTxUrl(txHash) : null,

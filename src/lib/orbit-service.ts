@@ -40,7 +40,11 @@ import {
   getPajSnapshot,
   verifyPajWebhookSignature,
 } from "./paj";
-import { STELLAR_CONFIG, stellarExpertTxUrl } from "./stellar-config";
+import {
+  STELLAR_CONFIG,
+  stellarExpertAccountUrl,
+  stellarExpertTxUrl,
+} from "./stellar-config";
 import { toStroops } from "./format";
 
 export function serializeBigInts<T>(obj: T): T {
@@ -449,6 +453,279 @@ export async function runRouterDemoPayExistingLink(params: {
       explorerUrl: stellarExpertTxUrl(dep.hash),
     },
     split: serializeBigInts(dep.returnValue),
+  };
+}
+
+/* ============================================================================
+ * 3b. JUDGE DEMO — one-click REAL deposit_muxed split (Stellar Testnet only)
+ *
+ * Signing design: a fresh ephemeral Keypair is generated server-side per run
+ * and funded by Friendbot, exactly like runRouterDemoPayExistingLink above.
+ * The secret never leaves the server, is never returned or logged, and the
+ * account is abandoned after the run — it only ever holds free Testnet XLM.
+ * No user wallet, keys, or sign-up are involved. The route layer
+ * (src/app/api/judge-demo/route.ts) owns rate limiting and the amount cap;
+ * this function re-checks both the Testnet guard and the cap so no caller
+ * can widen them.
+ *
+ * The seeded link's rule is read on-chain first: the demo only proceeds if
+ * the link is active and its asset is the native XLM SAC (the asset the
+ * ephemeral payer is funded in). Verified 2026-12-30 via RPC get_link:
+ * link 1001 ("Lagos Freelance USD") is active, asset = XLM SAC
+ * CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC, split
+ * 6000/2500/1500 bps. If a future JUDGE_DEMO_LINK_ID points at a link with
+ * a different asset, this throws JUDGE_LINK_ASSET_MISMATCH instead of
+ * submitting a deposit the contract would reject.
+ *
+ * "Executed" is claimed only after the RPC reports the transaction status
+ * SUCCESS; a submitted-but-unconfirmed hash throws JUDGE_TX_UNCONFIRMED
+ * carrying the hash so the UI can link the explorer without claiming the
+ * split happened.
+ * ============================================================================ */
+
+export const JUDGE_DEMO_MAX_AMOUNT_XLM = 25;
+
+export interface JudgeDemoLinkSummary {
+  linkId: string;
+  title: string;
+  active: boolean;
+  asset: string;
+  assetIsXlmSac: boolean;
+  muxedAddress: string;
+  routerContractId: string;
+  splitBps: { wallet: number; savings: number; spend: number };
+  destinations: { wallet: string; savings: string; spend: string };
+}
+
+function judgeLinkSummary(
+  routerId: string,
+  idBig: bigint,
+  link: Record<string, unknown>
+): JudgeDemoLinkSummary {
+  return {
+    linkId: idBig.toString(),
+    title: String(link.title ?? `Orbit Link #${idBig.toString()}`),
+    active: Boolean(link.active),
+    asset: String(link.asset ?? ""),
+    assetIsXlmSac: String(link.asset ?? "") === STELLAR_CONFIG.assets.xlmSac,
+    muxedAddress: encodeMuxedContractAddress(routerId, idBig),
+    routerContractId: routerId,
+    splitBps: {
+      wallet: Number(link.split_wallet_bps ?? 0),
+      savings: Number(link.split_yield_bps ?? 0),
+      spend: Number(link.split_spend_bps ?? 0),
+    },
+    destinations: {
+      wallet: String(link.owner ?? ""),
+      savings: String(link.yield_vault ?? ""),
+      spend: String(link.spend_sink ?? ""),
+    },
+  };
+}
+
+export async function getJudgeDemoLink(
+  linkId: string | bigint
+): Promise<JudgeDemoLinkSummary> {
+  const routerId = STELLAR_CONFIG.contracts.router;
+  if (!routerId) throw new Error("ngpay_router not configured");
+  const idBig = BigInt(linkId);
+  const link = await simulateRead<Record<string, unknown>>(
+    routerId,
+    "get_link",
+    [u64ScVal(idBig)]
+  );
+  return judgeLinkSummary(routerId, idBig, link);
+}
+
+async function xlmBalanceOrNull(address: string): Promise<number | null> {
+  if (!address.startsWith("G") || address.length !== 56) return null;
+  const b = await getAccountBalances(address);
+  return b.funded ? b.xlm : null;
+}
+
+export async function runJudgeDemoSplit(params: {
+  linkId: string | bigint;
+  amountXlm: number;
+}) {
+  if (!STELLAR_CONFIG.isTestnet) {
+    throw new Error(
+      "JUDGE_MAINNET_REFUSED: the judge demo is Stellar Testnet-only and refuses mainnet configuration."
+    );
+  }
+  if (
+    !Number.isFinite(params.amountXlm) ||
+    params.amountXlm <= 0 ||
+    params.amountXlm > JUDGE_DEMO_MAX_AMOUNT_XLM
+  ) {
+    throw new Error(
+      `JUDGE_AMOUNT_OUT_OF_RANGE: demo amount must be > 0 and <= ${JUDGE_DEMO_MAX_AMOUNT_XLM} test XLM.`
+    );
+  }
+  const routerId = STELLAR_CONFIG.contracts.router;
+  if (!routerId) throw new Error("ngpay_router not configured");
+
+  // Read the link rule first and adapt/refuse before any funds move.
+  const link = await getJudgeDemoLink(params.linkId);
+  if (!link.active) {
+    throw new Error(
+      `JUDGE_LINK_INACTIVE: Orbit Link #${link.linkId} is paused on-chain, so the demo cannot pay it.`
+    );
+  }
+  if (!link.assetIsXlmSac) {
+    throw new Error(
+      `JUDGE_LINK_ASSET_MISMATCH: Orbit Link #${link.linkId} is registered with asset ${link.asset}, not the native XLM SAC (${STELLAR_CONFIG.assets.xlmSac}) the Friendbot-funded demo payer holds. Point JUDGE_DEMO_LINK_ID at an XLM-SAC link.`
+    );
+  }
+
+  const dests = [
+    ["wallet", link.destinations.wallet],
+    ["savings", link.destinations.savings],
+    ["spend", link.destinations.spend],
+  ] as const;
+  const before: Record<string, number | null> = {};
+  await Promise.all(
+    dests.map(async ([key, addr]) => {
+      before[key] = await xlmBalanceOrNull(addr);
+    })
+  );
+
+  // Ephemeral per-run payer: Friendbot-funded, secret never leaves the server.
+  const payerKp = Keypair.random();
+  const funded = await fundTestnetAccount(payerKp.publicKey());
+  if (!funded) {
+    throw new Error("Friendbot temporarily busy — retry shortly.");
+  }
+
+  const idBig = BigInt(link.linkId);
+  const dep = await invokeContractWithKeypair({
+    keypair: payerKp,
+    contractId: routerId,
+    method: "deposit_muxed",
+    args: [
+      addressScVal(payerKp.publicKey()),
+      muxedContractToScVal(routerId, idBig),
+      addressScVal(STELLAR_CONFIG.assets.xlmSac),
+      i128ScVal(toStroops(params.amountXlm)),
+    ],
+  });
+
+  // Claim "executed" only on an RPC-confirmed SUCCESS.
+  const rpc = getRpcServer();
+  let confirmed = false;
+  let ledger: number | null = null;
+  for (let attempt = 0; attempt < 6 && !confirmed; attempt++) {
+    try {
+      const status = await rpc.getTransaction(dep.hash);
+      if (String(status.status) === "SUCCESS") {
+        confirmed = true;
+        ledger =
+          "ledger" in status && typeof status.ledger === "number"
+            ? status.ledger
+            : null;
+      } else if (String(status.status) === "FAILED") {
+        throw new Error(
+          `JUDGE_TX_FAILED:${dep.hash}: the deposit transaction failed on-chain.`
+        );
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith("JUDGE_TX_FAILED")) {
+        throw err;
+      }
+      // NOT_FOUND / transient RPC errors: keep polling briefly.
+    }
+    if (!confirmed) await new Promise((r) => setTimeout(r, 1500));
+  }
+  if (!confirmed) {
+    throw new Error(
+      `JUDGE_TX_UNCONFIRMED:${dep.hash}: submitted but not yet confirmed by the RPC. Check the explorer before re-running.`
+    );
+  }
+
+  // Split breakdown: prefer the contract's own return value; fall back to
+  // the deterministic bps math (remainder to wallet, as in route_deposit).
+  const totalStroops = toStroops(params.amountXlm);
+  const rv = (dep.returnValue ?? null) as Record<string, unknown> | null;
+  const fromRv = (key: string): bigint | null => {
+    const v = rv?.[key];
+    return v === undefined || v === null ? null : BigInt(String(v));
+  };
+  const computed = (bps: number) => (totalStroops * BigInt(bps)) / 10_000n;
+  const toSavings = fromRv("to_yield") ?? computed(link.splitBps.savings);
+  const toSpend = fromRv("to_spend") ?? computed(link.splitBps.spend);
+  const toWallet =
+    fromRv("to_wallet") ?? totalStroops - toSavings - toSpend;
+  const breakdownSource = rv ? "contract_return_value" : "link_rule_bps";
+
+  // After-balances via Horizon; retry briefly because Horizon can lag the
+  // RPC by a ledger or two. The contract return value above is authoritative.
+  const expected: Record<string, number> = {
+    wallet: Number(toWallet) / 10_000_000,
+    savings: Number(toSavings) / 10_000_000,
+    spend: Number(toSpend) / 10_000_000,
+  };
+  let after: Record<string, number | null> = { ...before };
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await Promise.all(
+      dests.map(async ([key, addr]) => {
+        after[key] = await xlmBalanceOrNull(addr);
+      })
+    );
+    const settled = dests.every(([key]) => {
+      const b = before[key];
+      const a = after[key];
+      return b === null || a === null || a - b >= expected[key] - 0.0000001;
+    });
+    if (settled) break;
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+
+  return {
+    ok: true,
+    executed: true,
+    network: "stellar:testnet" as const,
+    link,
+    amountXlm: params.amountXlm,
+    payer: payerKp.publicKey(),
+    payerLabel:
+      "ephemeral server-side Testnet demo payer (Friendbot-funded per run; secret never leaves the server)",
+    tx: {
+      hash: dep.hash,
+      explorerUrl: stellarExpertTxUrl(dep.hash),
+      confirmed: true,
+      ledger,
+    },
+    split: {
+      source: breakdownSource,
+      totalStroops: totalStroops.toString(),
+      wallet: {
+        stroops: toWallet.toString(),
+        xlm: Number(toWallet) / 10_000_000,
+        bps: link.splitBps.wallet,
+        destination: link.destinations.wallet,
+        explorerUrl: stellarExpertAccountUrl(link.destinations.wallet),
+        balanceBeforeXlm: before.wallet,
+        balanceAfterXlm: after.wallet,
+      },
+      savings: {
+        stroops: toSavings.toString(),
+        xlm: Number(toSavings) / 10_000_000,
+        bps: link.splitBps.savings,
+        destination: link.destinations.savings,
+        explorerUrl: stellarExpertAccountUrl(link.destinations.savings),
+        balanceBeforeXlm: before.savings,
+        balanceAfterXlm: after.savings,
+        note: "Savings pocket — no yield rate is promised or paid on Testnet.",
+      },
+      spend: {
+        stroops: toSpend.toString(),
+        xlm: Number(toSpend) / 10_000_000,
+        bps: link.splitBps.spend,
+        destination: link.destinations.spend,
+        explorerUrl: stellarExpertAccountUrl(link.destinations.spend),
+        balanceBeforeXlm: before.spend,
+        balanceAfterXlm: after.spend,
+      },
+    },
   };
 }
 
