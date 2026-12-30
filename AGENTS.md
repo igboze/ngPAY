@@ -44,7 +44,7 @@ npm run dev
 
 ## Live Stellar Testnet Contract IDs
 
-- `ngpay_router`: `CBDIAK7ZDLEA2QN2S542TXWICKL73KSBC4FYC7B2KKD547ASSDE5VK7L`
+- `ngpay_router`: `CBRYSXECPK33JX227ETAXRY73HCTCQD2VGMZSYPVJG6HPNTGNPB5VYBP`
 - `ngpay_oracle_guard`: `CDH2IWVLON6OZAW65LNVR7LJDHBDAJMNUIJU6WATPAFDTCOPGZDAX5LS`
 - `ngpay_policy_vault`: `CCRWUI2X7R5RBPGCPJ5UMYDB5IZMAZLOBHTGAZUU6BHORBHZCQVQMBK7`
 
@@ -67,6 +67,6 @@ npm run dev
 
 - **Read [`docs/x402-mcp.md`](./docs/x402-mcp.md) before touching agent payments.** Endpoints: `/api/x402/resource`, `/api/x402/pay/[linkId]` (x402 v2 exact scheme, `stellar:testnet`), `/api/mcp` (JSON-RPC) and `npm run mcp` (stdio). Core logic: `src/lib/agent-payments.ts` (pure, tested), `src/lib/x402-handler.ts`, `src/lib/mcp-tools.ts` — tools MUST call `orbit-service` like every other surface.
 - **Guardrails are invariants, not options:** testnet-only enforcement (refuse mainnet config), per-call/daily caps, allowlists, human-confirmation threshold, replay protection. Never weaken them for a demo; never log or commit facilitator keys or secret keys.
-- **Claims honesty:** mock mode must stay labelled mock (no fabricated tx hashes); facilitator settlement vs router `deposit_muxed` split gap is documented in `docs/x402-mcp.md` — do not claim auto-split settlement until it is true on-chain.
+- **Claims honesty:** mock mode must stay labelled mock (no fabricated tx hashes); executed split via `sweep_settlement` is proven on Testnet (router `CBRYSXECPK33JX227ETAXRY73HCTCQD2VGMZSYPVJG6HPNTGNPB5VYBP`, sweep tx `d1efb06dbbf1cf95d4660a054ba5832ca19935481fa11b6d5db4550f9d7ecd26`); in the deployed app it is live only after this branch deploys with `NGPAY_SETTLER_SECRET` set — receipts must stay allocation-only until then. See `docs/x402-mcp.md`.
 - **Hardening invariants:** MCP HTTP requires `Authorization: Bearer <MCP_API_KEY>`; write tools fail closed when the key is unset; reads need auth unless `MCP_PUBLIC_READS=true`; `/api/mcp` and `/api/x402/*` are rate limited. Replay/spend state goes through `src/lib/agent-store.ts` (`AGENT_STORE` KV binding, warned in-process fallback) — never add new in-process ledgers. Stdio MCP is local-trust.
 - Tests: `npm run test:agent` must pass for changes in this surface.
