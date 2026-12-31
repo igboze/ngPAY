@@ -143,6 +143,9 @@ export default function HomePage() {
     xlmUsd,
     rateLoaded,
     rateError,
+    rateVerdict,
+    rateQuoteUsable,
+    rateFreshnessMessage,
     refreshRates,
     formatPrimaryFiat,
     formatSecondaryFiat,
@@ -177,6 +180,8 @@ export default function HomePage() {
     currency === "NGN" ? previewAmount / ngnPerUsd : previewAmount;
   const previewNgn =
     currency === "NGN" ? previewAmount : previewAmount * ngnPerUsd;
+  // Stale rates: blank the converted amounts rather than guess (M6).
+  const ratesUsable = rateLoaded && rateQuoteUsable;
 
   const formatPocket = (pct: number) => {
     const shareUsd = previewUsd * (pct / 100);
@@ -362,7 +367,7 @@ export default function HomePage() {
                       : formatUsd(previewUsd, 0)}
                   </span>
                   <span className="text-sm font-mono text-[#F59E0B]">
-                    {rateLoaded
+                    {ratesUsable
                       ? `≈ ${currency === "NGN" ? formatUsd(previewUsd, 2) : formatNgn(previewNgn)}`
                       : "≈ —"}
                   </span>
@@ -373,9 +378,9 @@ export default function HomePage() {
                   yieldPct={25}
                   spendPct={15}
                   amounts={{
-                    wallet: rateLoaded ? formatPocket(60) : "—",
-                    yield: rateLoaded ? formatPocket(25) : "—",
-                    spend: rateLoaded ? formatPocket(15) : "—",
+                    wallet: ratesUsable ? formatPocket(60) : "—",
+                    yield: ratesUsable ? formatPocket(25) : "—",
+                    spend: ratesUsable ? formatPocket(15) : "—",
                   }}
                 />
 
@@ -411,9 +416,11 @@ export default function HomePage() {
                   <Info className="w-3.5 h-3.5 text-[#34D399] shrink-0 mt-0.5" />
                   <span>
                     Example only, using{" "}
-                    {rateLoaded ? (
+                    {ratesUsable ? (
                       <>
-                        today&apos;s reference rate of{" "}
+                        {rateVerdict === "degraded"
+                          ? "a guide rate of "
+                          : "today's reference rate of "}
                         <span className="font-mono">{formatNgn(ngnPerUsd)} / $1</span>
                       </>
                     ) : (
@@ -422,6 +429,11 @@ export default function HomePage() {
                     . Demo payments use practice money.
                   </span>
                 </p>
+                {rateLoaded && rateFreshnessMessage && (
+                  <p role="status" className="text-xs text-[#F59E0B]">
+                    {rateFreshnessMessage}
+                  </p>
+                )}
               </div>
             </div>
           </div>

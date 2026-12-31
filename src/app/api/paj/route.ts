@@ -8,6 +8,19 @@ import {
   getPajSnapshot,
 } from "@/lib/orbit-service";
 import { humanizeError } from "@/lib/human-errors";
+import {
+  PAJ_MAX_NGN_ONRAMP,
+  PAJ_MAX_USDC_OFFRAMP,
+  PAJ_MIN_NGN_ONRAMP,
+  PAJ_MIN_USDC_OFFRAMP,
+} from "@/lib/paj";
+import {
+  enforceRateLimit,
+  envLimit,
+  rateLimitRefusal,
+  requestClientKey,
+  requestHostname,
+} from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -39,13 +52,13 @@ export async function GET(req: NextRequest) {
 const postSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("onramp"),
-    fiatAmountNgn: z.number().min(1000).max(5_000_000),
+    fiatAmountNgn: z.number().min(PAJ_MIN_NGN_ONRAMP).max(PAJ_MAX_NGN_ONRAMP),
     recipientStellar: z.string().min(56).max(56),
     externalUserId: z.string().max(120).optional(),
   }),
   z.object({
     action: z.literal("offramp"),
-    amountUsdc: z.number().min(1).max(50_000),
+    amountUsdc: z.number().min(PAJ_MIN_USDC_OFFRAMP).max(PAJ_MAX_USDC_OFFRAMP),
     bankCode: z.string().min(2).max(20),
     bankName: z.string().max(100).optional(),
     accountNumber: z.string().regex(/^\d{10}$/, "10-digit NUBAN required"),
@@ -56,6 +69,17 @@ const postSchema = z.discriminatedUnion("action", [
 
 export async function POST(req: NextRequest) {
   try {
+    // Order creation can move real money once Paj is live: global
+    // limiter, fail-closed (bug M1).
+    const limited = await enforceRateLimit({
+      scope: "paj-order",
+      key: requestClientKey(req),
+      limit: envLimit("PAJ_ORDER_RATE_LIMIT_PER_MINUTE", 10),
+      fail: "closed",
+      hostname: requestHostname(req),
+    });
+    const refusal = rateLimitRefusal(limited);
+    if (refusal) return refusal;
     const body = postSchema.parse(await req.json());
     const origin = (
       process.env.NEXT_PUBLIC_APP_URL || req.nextUrl.origin

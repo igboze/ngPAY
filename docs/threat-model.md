@@ -91,6 +91,63 @@ funds on mainnet must only ever move under user-held keys.
   clear warning that binding a guardian without backing it up is a
   one-way door for the freeze path.
 
+### Freeze signature binding & replay (v2 message)
+
+A freeze signature is only useful if it cannot be replayed or moved.
+The signed message is therefore the canonical bound format
+
+`FREEZE:v2:{contractId}:{sponsor}:{beneficiary}:{nonce}:{expiry}:{reason}`
+
+(`src/lib/pq.ts` `buildPqFreezeMessage`/`parsePqFreezeMessage`; contract
+`validate_freeze_message`). The contract id, sponsor and beneficiary in
+the signed bytes must equal the deployment and call arguments, the
+expiry must be in the future and at most 24h out (clients sign 10
+minutes), and the nonce must be strictly greater than the last consumed
+nonce stored on-chain per (sponsor, beneficiary) — consumed on success,
+never reset by guardian rotation. So one signature freezes exactly one
+allowance, once; after an unfreeze it is dead, and a signature captured
+from one allowance/vault/deployment cannot freeze another.
+
+**Deployed-contract implication, honestly:** the vault contract
+currently live on Testnet (`CCRWUI2X7R5RBPGCPJ5UMYDB5IZMAZLOBHTGAZUU6BHORBHZCQVQMBK7`)
+predates this and does not parse the message at all — against it, any
+guardian-signed message freezes any of that sponsor's allowances,
+repeatedly. Two layers close this at different times:
+
+1. **Ships now, no redeploy:** clients already sign the bound v2
+   message (the old contract accepts it, since it ignores message
+   content) and `/api/tx` refuses to prepare a freeze whose message is
+   unbound, expired or far-future. This bounds replay through the app
+   to the 10-minute expiry, but a direct contract call bypasses the
+   API, so it is mitigation, not enforcement.
+2. **Needs redeploy/migration:** on-chain binding + nonce consumption,
+   `create_allowance` refusing to overwrite an existing policy (with
+   `update_allowance` preserving spent/frozen/balance), the true
+   rolling-window spend log, and TTL extension on every write all live
+   in the updated contract source. They take effect only when that
+   contract is deployed and `NEXT_PUBLIC_NGPAY_POLICY_VAULT_CONTRACT_ID`
+   points at it. Existing allowances do not move by themselves: funds
+   sit in the old contract, so migration means sponsor withdraws
+   unspent balance from the old vault and re-creates the allowance (and
+   re-binds the guardian) on the new one — acceptable on Testnet with
+   practice money, and a hard mainnet gate to do before real funds.
+   The `vault_update_allowance` API operation likewise only works
+   against the redeployed contract; before that its prepare simulation
+   fails and no transaction is produced.
+
+### Allowance overwrite & rolling window
+
+`create_allowance` for an existing (sponsor, beneficiary) pair now
+refuses (`AllowanceAlreadyExists`) instead of silently resetting spent
+amounts, the frozen flag and the balance; terms change via
+`update_allowance`, which preserves all three. The spending cap is a
+true rolling window — each spend stops counting exactly one period
+after it happened (per-spend log, compacted conservatively) — not a
+fixed window that resets in full. Both are contract-side and subject
+to the same redeploy note above; until then the deployed contract
+still overwrites and still uses a fixed window, and UI copy describes
+the rolling behaviour the updated contract enforces.
+
 ## 5. Agent payments: replay & daily-spend races
 
 Guardrails (testnet-only enforcement, per-call/daily caps, allowlists,
@@ -277,6 +334,35 @@ Retry paths, in order of operator control:
   Mitigation is wallet-side review plus confirmation modals showing
   recipient/amount/fee; mainnet should add client-side XDR sanity checks
   (contract id, method, amount) before prompting signature.
+- **Telegram identity (fixed 2026-12-31 test pass):** the web bot
+  simulator no longer accepts a client-chosen session id as identity.
+  Sessions are server-issued, HMAC-signed, expiring tokens bound to an
+  unguessable `sim:` identity whose demo wallet derives under a
+  separate domain from real Telegram users; a forged/missing token
+  starts a fresh practice session, never the requested user. The real
+  webhook fails closed in production when `TELEGRAM_WEBHOOK_SECRET`
+  is unset. Confirm-before-pay callbacks require a server-side pending
+  record bound to user, action and exact parameters, single-use and
+  expiring — a bare `confirm_*` executes nothing. Bot/MCP payments
+  branch on the link's registered asset: confirmations state the asset
+  that will actually move, and unsupported asset paths are refused
+  before confirmation rather than reverting after it.
+- **Rate limiting (fixed 2026-12-31):** limits are global, enforced
+  atomically in the AgentStore Durable Object (KV/memory fallbacks are
+  labelled degraded), not per-isolate. Money/demo/admin endpoints fail
+  closed (503) when no durable limiter is available in production;
+  public reads degrade open. Unauthenticated demo server-payer
+  endpoints are capped at practice-sized amounts, testnet-only,
+  cross-site-refused and globally limited. Security headers
+  (CSP/HSTS/XFO/XCTO/Referrer/Permissions) ship on every response;
+  CSP still allows `unsafe-inline` scripts until a nonce pipeline
+  exists.
+- **Oracle freshness (fixed 2026-12-31):** `/api/oracles` exposes
+  per-feed age, fallback status and a fresh/degraded/stale verdict;
+  stale quotes are refused or blanked in consumers instead of being
+  presented as live. The on-chain guard attestation can still be old
+  on Testnet — that now degrades the verdict visibly rather than
+  hiding.
 - **Secrets hygiene:** no secret keys, bot tokens, facilitator/MCP/
   settler keys in code, logs, or CI. CI (`.github/workflows/ci.yml`) runs
   with a read-only token and no secrets: typecheck, offline agent/store
@@ -296,6 +382,9 @@ decision or build that closes it.
 - [ ] Demo wallet removed/disabled in mainnet builds (already refused in
       code); extension/hardware signing only.
 - [ ] PQ guardian backup/rotation/revocation UX; no bind-without-backup.
+- [ ] Vault contract redeployed with bound single-use freeze messages,
+      no-overwrite allowances and the rolling-window log; allowances and
+      guardians migrated off the current Testnet deployment (see §4).
 - [ ] Executed on-chain split for facilitator settlement: settler sweep
       with contract-constrained authorization and idempotency is built
       and Testnet-proven, and stranded settlements now persist as
@@ -309,6 +398,9 @@ decision or build that closes it.
       by default for agent payments.
 - [ ] Legal entity, licensing wording, support contact, official bot
       handle, custom domain, and fee schedule decided and published.
+- [ ] `TELEGRAM_WEBHOOK_SECRET` set in production (webhook now 503s
+      without it) and DO/KV bindings verified (money/demo/admin
+      endpoints 503 without a durable rate limiter, by design).
 - [ ] Independent contract + custody review; incident runbook (key
       compromise, facilitator outage, oracle halt, sweep stall).
 - [ ] Monitoring/alerting on: settler sweeps, pending sweep-recovery

@@ -333,7 +333,15 @@ by default; set `MCP_PUBLIC_READS=true` only if you deliberately want
 unauthenticated reads (writes stay closed without the key). Stdio
 (`npm run mcp`) is local-trust — same machine, same user — and does not
 use the key. Both `/api/mcp` and `/api/x402/*` are rate limited per
-IP/key (fixed window per Worker isolate; `429` + `Retry-After`).
+IP/key (`429` + `Retry-After`) through the **global** limiter
+(`src/lib/rate-limit.ts`): an atomic fixed-window counter in the
+`AgentStoreDO` Durable Object (KV append-only fallback labelled,
+in-process memory only as a degraded local fallback). Money/admin
+endpoints fail closed (`503`) if no durable backend is bound on a
+deployed host; public reads degrade to a per-isolate limiter. The
+same limiter covers judge/pilot/admin/Telegram simulator/demo
+endpoints; practice-money demos are additionally capped (25 test
+XLM), testnet-only, and refuse cross-site browser calls.
 
 Setup (Windows PowerShell, in the repo folder):
 
@@ -363,8 +371,8 @@ dependency) to keep the prototype auditable; migrating to the official
 | `AGENT_MAX_DAILY_USD` | 25 | Daily cap (hard cap via AgentStoreDO; KV/memory fallback) |
 | `MCP_API_KEY` | (unset = writes disabled) | Bearer key for MCP HTTP; server-only secret |
 | `MCP_PUBLIC_READS` | false | Allow unauthenticated MCP read tools |
-| `MCP_RATE_LIMIT_PER_MINUTE` | 60 | Per IP/key MCP HTTP limit (per isolate) |
-| `X402_RATE_LIMIT_PER_MINUTE` | 30 | Per IP x402 limit (per isolate) |
+| `MCP_RATE_LIMIT_PER_MINUTE` | 60 | Per IP/key MCP HTTP limit (global DO/KV) |
+| `X402_RATE_LIMIT_PER_MINUTE` | 30 | Per IP x402 limit (global DO/KV) |
 | `AGENT_CONFIRM_THRESHOLD_USD` | 1 | Above this, `humanConfirmed` is required |
 | `AGENT_MAX_BUDGET_PROPOSAL_USD` | 10000 | Ceiling for `set_budget` proposals (proposal-only; separate from payment caps) |
 | `AGENT_ALLOWLIST_LINK_IDS` | (any) | Comma-separated link ids agents may pay |
@@ -372,7 +380,7 @@ dependency) to keep the prototype auditable; migrating to the official
 | `NGPAY_SETTLER_SECRET` | (unset = allocation-only) | Server-only settler key (`S...`) for executed split sweep; testnet only, must match on-chain `set_settler` |
 | `NEXT_PUBLIC_NGPAY_ROUTER_CONTRACT_ID` | deployed router | Router `C...` id; update when the sweep-capable router is redeployed |
 | `NGPAY_ADMIN_API_KEY` | (unset = admin endpoint disabled) | Bearer key for `/api/admin/sweep-recovery`; server-only secret, fail-closed, never public |
-| `ADMIN_RATE_LIMIT_PER_MINUTE` | 30 | Per IP/key admin endpoint limit (per isolate) |
+| `ADMIN_RATE_LIMIT_PER_MINUTE` | 30 | Per IP/key admin endpoint limit (global DO/KV) |
 | `SWEEP_RECOVERY_AUTO_RETRY` | true | Bounded opportunistic retry of oldest pending sweep on paid x402 requests; `false` disables |
 
 Testnet-only is enforced in code: mainnet network config or a non-testnet

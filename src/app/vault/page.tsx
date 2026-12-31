@@ -105,6 +105,8 @@ export default function VaultPage() {
   const [lookupBeneficiary, setLookupBeneficiary] = useState("");
   const [policy, setPolicy] = useState<AllowancePolicy | null>(null);
   const [policyChecked, setPolicyChecked] = useState(false);
+  const [policyStatus, setPolicyStatus] = useState<string | null>(null);
+  const [pqFreezeNonce, setPqFreezeNonce] = useState<number | null>(null);
   const [hasPqGuardian, setHasPqGuardian] = useState(false);
 
   const [modeTab, setModeTab] = useState<"budget" | "walkthrough">("budget");
@@ -146,6 +148,10 @@ export default function VaultPage() {
       if (data?.events) setEvents(data.events);
       if (sponsor && beneficiary) {
         setPolicy(data?.policy || null);
+        setPolicyStatus(data?.policyStatus || null);
+        setPqFreezeNonce(
+          typeof data?.pqFreezeNonce === "number" ? data.pqFreezeNonce : null
+        );
         setHasPqGuardian(Boolean(data?.hasPqGuardian));
         setPolicyChecked(true);
       }
@@ -360,9 +366,10 @@ export default function VaultPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             action: "demo_lifecycle",
-            weeklyCapXlm: Math.min(500, Math.max(5, capXlm)),
-            fundXlm: Math.min(1000, Math.max(10, fundXlm)),
-            spendXlm: Math.min(500, Math.max(1, spendXlm)),
+            // Practice-demo caps enforced server-side (100/200/50 XLM).
+            weeklyCapXlm: Math.min(100, Math.max(1, capXlm)),
+            fundXlm: Math.min(200, Math.max(1, fundXlm)),
+            spendXlm: Math.min(50, Math.max(1, spendXlm)),
           }),
         });
         const data = await res.json();
@@ -490,11 +497,20 @@ export default function VaultPage() {
       // Client-side signing ONLY: secret stays in this browser; only the
       // freeze message + signature are submitted for on-chain verification.
       const { signPqEmergencyFreeze } = await import("@/lib/pq");
+      // Bound, single-use, short-lived freeze: the signed message names
+      // this vault contract, you and them, plus a one-time number and an
+      // expiry — it cannot be replayed or used on another allowance.
+      const lastNonce =
+        policy && policy.sponsor === publicKey && policy.beneficiary === targetBen
+          ? pqFreezeNonce
+          : null;
       const signed = signPqEmergencyFreeze({
         secretKeyHex: pqKeys.secretKeyHex,
+        contractId: STELLAR_CONFIG.contracts.policyVault,
         sponsor: publicKey,
         beneficiary: targetBen,
         reason: "emergency-lock",
+        nonce: Math.max(Date.now(), (lastNonce ?? 0) + 1),
       });
 
       const tx = await executeContractCall({
@@ -797,8 +813,8 @@ export default function VaultPage() {
                       </div>
                       <div className="font-mono text-[11px] text-[#9FB3AA] mt-1">
                         {capXlm > 0
-                          ? `≈ ${capFmt.secondaryFiat} each week · resets every 7 days`
-                          : "Resets every 7 days — unspent money stays put"}
+                          ? `≈ ${capFmt.secondaryFiat} in any rolling 7 days`
+                          : "Rolling 7 days — each spend frees up a week after it happens; unspent money stays put"}
                       </div>
                     </div>
                   </div>
@@ -1224,7 +1240,7 @@ export default function VaultPage() {
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap justify-between gap-1 font-mono text-xs text-[#9FB3AA]">
                     <span>
-                      Spent this week: {formatPrimaryFiat(winSpentXlm)} (
+                      Spent in the last 7 days: {formatPrimaryFiat(winSpentXlm)} (
                       {winSpentXlm.toFixed(1)} XLM)
                     </span>
                     <span>
@@ -1278,7 +1294,9 @@ export default function VaultPage() {
               </div>
             ) : (
               <p className="text-xs text-[#9FB3AA]">
-                {policyChecked
+                {policyChecked && policyStatus === "unavailable"
+                  ? "We couldn't check that allowance just now — the practice network didn't answer. That doesn't mean it's gone; wait a moment and tap 'Show me' again."
+                  : policyChecked
                   ? "No allowance found for those two addresses. Check both are copied in full — or set one up on the left; it takes a minute."
                   : "Add your address and theirs above to see an allowance — or tap 'See an example' to look at a practice one first."}
               </p>

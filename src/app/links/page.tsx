@@ -346,7 +346,8 @@ export default function LinksPage() {
           explorerUrl: res.explorerUrl,
         });
       } else {
-        const cappedXlm = Math.min(500, Math.max(1, computedXlm));
+        // Practice payments are capped at 25 test XLM server-side (demo cap).
+        const cappedXlm = Math.min(25, Math.max(1, computedXlm));
         const res = await fetch("/api/router", {
           method: "POST",
           headers: { "Content-Type": "application/json" },

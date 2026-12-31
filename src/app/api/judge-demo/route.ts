@@ -4,7 +4,15 @@ import {
   JUDGE_DEMO_MAX_AMOUNT_XLM,
   runJudgeDemoSplit,
 } from "@/lib/orbit-service";
-import { clientKey, FixedWindowRateLimiter } from "@/lib/agent-security";
+import {
+  enforceRateLimit,
+  envLimit,
+  isCrossSiteBrowserRequest,
+  crossSiteRefusal,
+  rateLimitRefusal,
+  requestClientKey,
+  requestHostname,
+} from "@/lib/rate-limit";
 import { humanizeError } from "@/lib/human-errors";
 import { STELLAR_CONFIG, stellarExpertTxUrl } from "@/lib/stellar-config";
 
@@ -24,8 +32,10 @@ import { STELLAR_CONFIG, stellarExpertTxUrl } from "@/lib/stellar-config";
  * - JUDGE_DEMO_RATE_LIMIT_PER_MINUTE  per-IP runs/minute (default 3)
  *
  * Testnet-only: mainnet configuration is refused before anything else.
- * Rate limiting reuses the agent-security fixed-window limiter (per Worker
- * isolate; a global bucket additionally bounds Friendbot load).
+ * Rate limiting is global via the AgentStoreDO/KV limiter
+ * (src/lib/rate-limit.ts, bug M1): per-IP plus a global bucket bounding
+ * Friendbot load, fail-closed if no durable backend is bound. Cross-site
+ * browser calls are refused; same-origin UI and curl still work.
  */
 
 export const dynamic = "force-dynamic";
@@ -46,23 +56,23 @@ function perIpLimitPerMinute(): number {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : 3;
 }
 
-// Module-level limiters persist per Worker isolate (same pattern as
-// agent-security's rateLimiterFor, which is scoped to mcp/x402).
-let perIpLimiter: FixedWindowRateLimiter | null = null;
-let perIpLimiterLimit = 0;
-const globalLimiter = new FixedWindowRateLimiter(10);
-
-function checkRateLimit(req: NextRequest): { retryAfterSeconds: number } | null {
-  const limit = perIpLimitPerMinute();
-  if (!perIpLimiter || perIpLimiterLimit !== limit) {
-    perIpLimiter = new FixedWindowRateLimiter(limit);
-    perIpLimiterLimit = limit;
-  }
-  const perIp = perIpLimiter.check(clientKey(req.headers));
+async function checkRateLimit(req: NextRequest) {
+  const hostname = requestHostname(req);
+  const perIp = await enforceRateLimit({
+    scope: "judge-demo",
+    key: requestClientKey(req),
+    limit: perIpLimitPerMinute(),
+    fail: "closed",
+    hostname,
+  });
   if (!perIp.allowed) return perIp;
-  const global = globalLimiter.check("judge-demo-global");
-  if (!global.allowed) return global;
-  return null;
+  return enforceRateLimit({
+    scope: "judge-demo-global",
+    key: "global",
+    limit: envLimit("JUDGE_DEMO_GLOBAL_RATE_LIMIT_PER_MINUTE", 10),
+    fail: "closed",
+    hostname,
+  });
 }
 
 function mainnetRefused(): NextResponse | null {
@@ -118,22 +128,19 @@ export async function POST(req: NextRequest) {
   const refused = mainnetRefused();
   if (refused) return refused;
 
-  const limited = checkRateLimit(req);
-  if (limited) {
-    return NextResponse.json(
-      {
-        ok: false,
-        executed: false,
-        code: "RATE_LIMITED",
-        error: "Too many demo runs from here in the last minute.",
-        nextStep: `Wait ${limited.retryAfterSeconds}s and try again — each run is a real Testnet transaction.`,
-      },
-      {
-        status: 429,
-        headers: { "Retry-After": String(limited.retryAfterSeconds) },
-      }
-    );
-  }
+  if (isCrossSiteBrowserRequest(req)) return crossSiteRefusal();
+  const limited = await checkRateLimit(req);
+  const refusal = rateLimitRefusal(limited, {
+    ok: false,
+    executed: false,
+    code: limited.status === 503 ? "RATE_LIMITER_UNAVAILABLE" : "RATE_LIMITED",
+    error:
+      limited.status === 503
+        ? "The demo is briefly unavailable while we check request limits."
+        : "Too many demo runs from here in the last minute.",
+    nextStep: `Wait ${limited.retryAfterSeconds}s and try again — each run is a real Testnet transaction.`,
+  });
+  if (refusal) return refusal;
 
   try {
     const result = await runJudgeDemoSplit({

@@ -101,8 +101,13 @@ export function PajNgnRampPanel() {
   const safeNote = (note?: string) =>
     note && !/PAJ_|wrangler|secret|api[_ ]?key/i.test(note) ? note : null;
 
+  // Advertised limits come from the server snapshot (single source of
+  // truth in src/lib/paj.ts); fallbacks match it before load.
+  const minNgnOnramp = snap?.minNgnOnramp ?? 1000;
+  const maxNgnOnramp = snap?.maxNgnOnramp ?? 50000;
   const ngnVal = Number(ngnInput);
-  const onrampValid = Number.isFinite(ngnVal) && ngnVal >= 1000;
+  const onrampValid =
+    Number.isFinite(ngnVal) && ngnVal >= minNgnOnramp && ngnVal <= maxNgnOnramp;
   const estUsdcReceive = onrampValid ? ngnVal / onRampRate : 0;
 
   const usdcVal = Number(usdcInput);
@@ -129,8 +134,11 @@ export function PajNgnRampPanel() {
       if (!onrampValid) {
         setError({
           code: "INVALID_AMOUNT",
-          message: "Minimum Naira deposit is ₦1,000.",
-          nextStep: "Enter ₦1,000 or more to quote or open an on-ramp order.",
+          message: `Naira deposits are ${formatNgn(minNgnOnramp)} to ${formatNgn(maxNgnOnramp)} per order.`,
+          nextStep:
+            ngnVal > maxNgnOnramp
+              ? `Enter ${formatNgn(maxNgnOnramp)} or less — split larger amounts into separate orders.`
+              : `Enter ${formatNgn(minNgnOnramp)} or more to quote or open an on-ramp order.`,
         });
         return;
       }
@@ -427,7 +435,8 @@ export function PajNgnRampPanel() {
                   </span>
                   <input
                     type="number"
-                    min={1000}
+                    min={minNgnOnramp}
+                    max={maxNgnOnramp}
                     step={500}
                     value={ngnInput}
                     onChange={(e) => setNgnInput(e.target.value)}
@@ -444,6 +453,10 @@ export function PajNgnRampPanel() {
                 </div>
               </div>
             </div>
+
+            <p className="text-[11px] text-[#9FB3AA]">
+              {formatNgn(minNgnOnramp)}–{formatNgn(maxNgnOnramp)} per order.
+            </p>
 
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">

@@ -16,7 +16,10 @@
     "mcp": "tsx scripts/mcp-server.ts",
     "test:agent": "tsx scripts/test-agent-payments.ts && tsx scripts/test-sweep-recovery.ts",
     "test:store": "tsx scripts/test-agent-store.ts",
-    "test:recovery": "tsx scripts/test-sweep-recovery.ts"
+    "test:recovery": "tsx scripts/test-sweep-recovery.ts",
+    "test:bot": "tsx scripts/test-bot-mcp-safety.ts",
+    "test:slice-b": "tsx scripts/test-slice-b.ts",
+    "test:pq": "tsx scripts/test-pq-freeze.ts"
   },
   "dependencies": {
     "@creit.tech/stellar-wallets-kit": "^2.8.0",

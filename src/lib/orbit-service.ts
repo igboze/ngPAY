@@ -46,6 +46,14 @@ import {
   stellarExpertTxUrl,
 } from "./stellar-config";
 import { toStroops } from "./format";
+import {
+  assessFeedFreshness,
+  assessOracleFreshness,
+  type FeedFreshness,
+  type OracleFreshness,
+} from "./oracle-freshness";
+
+export type { OracleFreshness };
 
 export function serializeBigInts<T>(obj: T): T {
   return JSON.parse(
@@ -85,6 +93,20 @@ export async function getOrbitHealth() {
 /* ============================================================================
  * 2. DUAL-ORACLE FX & CRYPTO GUARD (REFLECTOR SEP-40 + ngpay_oracle_guard)
  * ============================================================================ */
+export interface GuardFeed {
+  symbol?: string;
+  median_price?: string;
+  primary_price?: string;
+  secondary_price?: string;
+  spread_bps?: number;
+  decimals?: number;
+  timestamp?: string;
+  /** Freshness of this attestation (bug M6): age + stale verdict. */
+  ageSeconds?: number | null;
+  stale?: boolean;
+  verdict?: FeedFreshness["verdict"];
+}
+
 export interface OracleSnapshot {
   fetchedAt: number;
   fx: {
@@ -93,7 +115,12 @@ export interface OracleSnapshot {
     gbpUsd: number | null;
     source: string;
     oracleContract: string;
+    /** Unix seconds; 0 = source gave no timestamp (reference fallback). */
     timestamp: number;
+    ageSeconds: number | null;
+    stale: boolean;
+    isFallback: boolean;
+    sourceLabel: string;
   };
   crypto: {
     xlmUsd: number | null;
@@ -101,35 +128,25 @@ export interface OracleSnapshot {
     btcUsd: number | null;
     ethUsd: number | null;
     oracleContract: string;
+    /** XLM feed timestamp (unix seconds), null when unavailable. */
+    timestamp: number | null;
+    ageSeconds: number | null;
+    stale: boolean;
   };
   guardedOnChain: {
     contractId: string | null;
-    xlmGuard: {
-      symbol?: string;
-      median_price?: string;
-      primary_price?: string;
-      secondary_price?: string;
-      spread_bps?: number;
-      decimals?: number;
-      timestamp?: string;
-    } | null;
-    eurGuard: {
-      symbol?: string;
-      median_price?: string;
-      primary_price?: string;
-      secondary_price?: string;
-      spread_bps?: number;
-      decimals?: number;
-      timestamp?: string;
-    } | null;
+    xlmGuard: GuardFeed | null;
+    eurGuard: GuardFeed | null;
   };
+  /** Overall verdict consumers must honour (bug M6). */
+  freshness: OracleFreshness;
 }
 
 let oracleCache: OracleSnapshot | null = null;
 
 export async function getOracleSnapshot(forceRefresh = false): Promise<OracleSnapshot & { cached: boolean }> {
   if (!forceRefresh && oracleCache && Date.now() - oracleCache.fetchedAt < 30_000) {
-    return { ...oracleCache, cached: true };
+    return { ...withFreshness(oracleCache), cached: true };
   }
 
   const [xlm, usdc, btc, eth, ngn, eur, gbp] = await Promise.all([
@@ -144,7 +161,9 @@ export async function getOracleSnapshot(forceRefresh = false): Promise<OracleSna
 
   let ngnPerUsd = 1565;
   let ngnSource = "reference_fallback";
-  let ngnTs = Math.floor(Date.now() / 1000);
+  // 0 = no honest timestamp. The reference fallback must not claim to
+  // be fresh (bug M6); freshness assessment treats 0 as stale/unknown.
+  let ngnTs = 0;
   if (ngn && ngn.price > 0) {
     ngnPerUsd =
       ngn.price < 1
@@ -166,7 +185,7 @@ export async function getOracleSnapshot(forceRefresh = false): Promise<OracleSna
         if (fxJson.rates?.NGN && fxJson.rates.NGN > 100) {
           ngnPerUsd = Number(fxJson.rates.NGN.toFixed(2));
           ngnSource = "live_fx_spot_plus_reflector";
-          ngnTs = fxJson.time_last_update_unix ?? ngnTs;
+          ngnTs = fxJson.time_last_update_unix ?? 0;
         }
       }
     } catch {
@@ -193,7 +212,7 @@ export async function getOracleSnapshot(forceRefresh = false): Promise<OracleSna
     if (rawEur) eurGuard = serializeBigInts(rawEur);
   }
 
-  const snapshot: OracleSnapshot = {
+  const snapshot = withFreshness({
     fetchedAt: Date.now(),
     fx: {
       ngnPerUsd,
@@ -202,6 +221,10 @@ export async function getOracleSnapshot(forceRefresh = false): Promise<OracleSna
       source: ngnSource,
       oracleContract: STELLAR_CONFIG.oracles.reflectorFx,
       timestamp: ngnTs,
+      ageSeconds: null,
+      stale: true,
+      isFallback: ngnSource !== "reflector_fx_live",
+      sourceLabel: "",
     },
     crypto: {
       xlmUsd: xlm?.price ?? null,
@@ -209,16 +232,67 @@ export async function getOracleSnapshot(forceRefresh = false): Promise<OracleSna
       btcUsd: btc?.price ?? null,
       ethUsd: eth?.price ?? null,
       oracleContract: STELLAR_CONFIG.oracles.reflectorCex,
+      timestamp: xlm?.timestamp ?? null,
+      ageSeconds: null,
+      stale: true,
     },
     guardedOnChain: {
       contractId: STELLAR_CONFIG.contracts.oracleGuard || null,
       xlmGuard,
       eurGuard,
     },
-  };
+    // Placeholder; withFreshness recomputes from the timestamps above.
+    freshness: assessOracleFreshness({
+      fxSource: ngnSource,
+      fxTimestamp: ngnTs,
+      cryptoTimestamp: xlm?.timestamp ?? null,
+      guardTimestamp: xlmGuard?.timestamp ?? null,
+      xlmUsd: xlm?.price ?? null,
+    }),
+  });
 
   oracleCache = snapshot;
   return { ...snapshot, cached: false };
+}
+
+/** Recompute age/stale/verdict fields from stored timestamps (now). */
+function withFreshness(snapshot: OracleSnapshot): OracleSnapshot {
+  const freshness = assessOracleFreshness({
+    fxSource: snapshot.fx.source,
+    fxTimestamp: snapshot.fx.timestamp,
+    cryptoTimestamp: snapshot.crypto.timestamp,
+    guardTimestamp: snapshot.guardedOnChain.xlmGuard?.timestamp ?? null,
+    xlmUsd: snapshot.crypto.xlmUsd,
+  });
+  const guardFeed = (g: GuardFeed | null): GuardFeed | null => {
+    if (!g) return null;
+    const f = assessFeedFreshness(
+      g.timestamp ?? null,
+      freshness.thresholds.guardStaleAfterSeconds
+    );
+    return { ...g, ageSeconds: f.ageSeconds, stale: f.stale, verdict: f.verdict };
+  };
+  return {
+    ...snapshot,
+    fx: {
+      ...snapshot.fx,
+      ageSeconds: freshness.fx.ageSeconds,
+      stale: freshness.fx.stale,
+      isFallback: freshness.ngnIsFallback,
+      sourceLabel: freshness.ngnSourceLabel,
+    },
+    crypto: {
+      ...snapshot.crypto,
+      ageSeconds: freshness.crypto.ageSeconds,
+      stale: freshness.crypto.stale,
+    },
+    guardedOnChain: {
+      ...snapshot.guardedOnChain,
+      xlmGuard: guardFeed(snapshot.guardedOnChain.xlmGuard),
+      eurGuard: guardFeed(snapshot.guardedOnChain.eurGuard),
+    },
+    freshness,
+  };
 }
 
 /* ============================================================================
@@ -254,13 +328,66 @@ export async function getRouterLinkById(linkId: string | bigint) {
   };
 }
 
+
+export interface VolumeByAsset {
+  asset: string;
+  symbol: "XLM" | "USDC" | "OTHER";
+  /** Stroops (7dp) as a decimal string — never mixed across assets. */
+  stroops: string;
+  amount: number;
+}
+
+/**
+ * Per-asset routed volume (Low: contract `total_volume` added XLM and
+ * USDC stroops into one meaningless number). Summed from each link's
+ * on-chain `funded_amount` grouped by its registered asset, so XLM
+ * and USDC are never combined. Pure + exported for regression tests.
+ */
+export function summarizeVolumeByAsset(
+  links: Array<Record<string, unknown>>
+): VolumeByAsset[] {
+  const byAsset = new Map<string, bigint>();
+  for (const link of links) {
+    const asset = String(link.asset ?? "");
+    if (!asset) continue;
+    let funded = 0n;
+    try {
+      funded = BigInt(String(link.funded_amount ?? "0"));
+    } catch {
+      continue;
+    }
+    byAsset.set(asset, (byAsset.get(asset) ?? 0n) + funded);
+  }
+  return [...byAsset.entries()]
+    .map(([asset, stroops]) => ({
+      asset,
+      symbol:
+        asset === STELLAR_CONFIG.assets.xlmSac
+          ? ("XLM" as const)
+          : asset === STELLAR_CONFIG.assets.usdcSac
+            ? ("USDC" as const)
+            : ("OTHER" as const),
+      stroops: stroops.toString(),
+      amount: Number(stroops) / 10_000_000,
+    }))
+    .sort((a, b) => a.symbol.localeCompare(b.symbol));
+}
+
+const VOLUME_SCAN_LIMIT = 250;
+
 export async function getRouterState(opts?: { owner?: string }) {
   const routerId = STELLAR_CONFIG.contracts.router;
   if (!routerId) {
     return {
       deployed: false,
       routerContractId: null,
-      stats: { total_links: "0", total_deposits: "0", total_volume: "0" },
+      stats: {
+        total_links: "0",
+        total_deposits: "0",
+        total_volume_by_asset: [] as VolumeByAsset[],
+        volume_complete: true,
+        volume_links_scanned: 0,
+      },
       links: [] as Array<Record<string, unknown>>,
       events: [] as Array<Record<string, unknown>>,
     };
@@ -282,6 +409,28 @@ export async function getRouterState(opts?: { owner?: string }) {
   const totalLinks = Number(stats.total_links || 0n);
   const links: Array<Record<string, unknown>> = [];
 
+  // Volume is summed per asset from link records (see
+  // summarizeVolumeByAsset); the contract's mixed-asset total_volume
+  // is deliberately not surfaced. Scan is bounded; beyond the limit
+  // the newest links are scanned and volume_complete says so.
+  const scanCount = Math.min(totalLinks, VOLUME_SCAN_LIMIT);
+  const scanned: Array<Record<string, unknown>> = [];
+  if (scanCount > 0) {
+    const latestId = 1000 + totalLinks;
+    const ids = Array.from({ length: scanCount }, (_, i) => latestId - i);
+    for (let i = 0; i < ids.length; i += 25) {
+      const batch = await Promise.all(
+        ids.slice(i, i + 25).map((id) =>
+          simulateRead<Record<string, unknown>>(routerId, "get_link", [
+            u64ScVal(id),
+          ]).catch(() => null)
+        )
+      );
+      for (const rec of batch) if (rec) scanned.push(serializeBigInts(rec));
+    }
+  }
+  const volumeByAsset = summarizeVolumeByAsset(scanned);
+
   if (opts?.owner && opts.owner.startsWith("G")) {
     const ids = await simulateRead<bigint[]>(routerId, "get_owner_links", [
       addressScVal(opts.owner),
@@ -299,31 +448,44 @@ export async function getRouterState(opts?: { owner?: string }) {
         });
       }
     }
-  } else if (totalLinks > 0) {
-    const latestId = 1000 + totalLinks;
-    const start = Math.max(1001, latestId - 9);
-    for (let id = latestId; id >= start; id--) {
-      const rec = await simulateRead<Record<string, unknown>>(
-        routerId,
-        "get_link",
-        [u64ScVal(id)]
-      ).catch(() => null);
-      if (rec) {
-        links.push({
-          ...serializeBigInts(rec),
-          muxedAddress: encodeMuxedContractAddress(routerId, id),
-        });
-      }
+  } else {
+    for (const rec of scanned.slice(0, 10)) {
+      links.push({
+        ...rec,
+        muxedAddress: encodeMuxedContractAddress(
+          routerId,
+          BigInt(String(rec.id ?? "0"))
+        ),
+      });
     }
   }
 
   return {
     deployed: true,
     routerContractId: routerId,
-    stats: serializeBigInts(stats),
+    stats: {
+      total_links: String(stats.total_links ?? "0"),
+      total_deposits: String(stats.total_deposits ?? "0"),
+      total_volume_by_asset: volumeByAsset,
+      volume_complete: totalLinks <= VOLUME_SCAN_LIMIT && scanned.length >= totalLinks,
+      volume_links_scanned: scanned.length,
+    },
     links,
     events: serializeBigInts(events),
   };
+}
+
+/**
+ * Server-payer demo flows spend Friendbot practice money only. They
+ * must refuse mainnet configuration outright (bug M2) — the route
+ * layer adds low caps + global rate limits + same-origin checks.
+ */
+export function assertDemoTestnet(action: string): void {
+  if (!STELLAR_CONFIG.isTestnet) {
+    throw new Error(
+      `DEMO_MAINNET_REFUSED: ${action} is a Stellar Testnet practice-money demo and refuses mainnet configuration. No funds moved.`
+    );
+  }
 }
 
 export async function runRouterDemoSplit(params: {
@@ -334,6 +496,7 @@ export async function runRouterDemoSplit(params: {
   splitYieldBps: number;
   splitSpendBps: number;
 }) {
+  assertDemoTestnet("demo_register_and_deposit");
   const routerId = STELLAR_CONFIG.contracts.router;
   if (!routerId) {
     throw new Error("ngpay_router contract ID is not configured yet.");
@@ -416,12 +579,93 @@ export async function runRouterDemoSplit(params: {
   };
 }
 
+export type LinkAssetSymbol = "XLM" | "USDC";
+
+/** Error with a stable code and a message that is safe to show a user
+ * verbatim (plain language, no contract/RPC jargon). */
+export class LinkPaymentError extends Error {
+  code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/** Which asset a link actually settles in, from its on-chain asset id.
+ * Null = an asset this app does not pay in; callers must refuse rather
+ * than guess (paying in the wrong asset reverts on-chain). */
+export function classifyLinkAsset(
+  assetSac: unknown
+): LinkAssetSymbol | null {
+  const asset = String(assetSac ?? "");
+  if (asset === STELLAR_CONFIG.assets.xlmSac) return "XLM";
+  if (asset === STELLAR_CONFIG.assets.usdcSac) return "USDC";
+  return null;
+}
+
+export function linkAssetSac(symbol: LinkAssetSymbol): string {
+  return symbol === "USDC"
+    ? STELLAR_CONFIG.assets.usdcSac
+    : STELLAR_CONFIG.assets.xlmSac;
+}
+
+/**
+ * Pre-flight for paying a link with the ephemeral demo payer. That
+ * payer is Friendbot-funded in test XLM only — it holds no USDC and
+ * cannot acquire any — so a USDC (or unknown-asset, or paused) link is
+ * refused here, before any confirmation or transaction, instead of
+ * being "paid" in XLM and reverting with AssetMismatch on-chain.
+ * Pure: unit-tested without network.
+ */
+export function assertDemoPayerCanPayLink(
+  link: Record<string, unknown>,
+  linkId: string
+): LinkAssetSymbol {
+  if (!link || link.active === false) {
+    throw new LinkPaymentError(
+      "link_inactive",
+      `Payment link #${linkId} is paused, so it can't be paid right now. Nothing was sent.`
+    );
+  }
+  const symbol = classifyLinkAsset(link.asset);
+  if (symbol === "USDC") {
+    throw new LinkPaymentError(
+      "link_asset_usdc_unsupported",
+      `Payment link #${linkId} takes dollars (USDC), not XLM. The demo payer here only holds test XLM, so it can't pay this link — nothing was sent. Pay it from the web checkout with a wallet that holds USDC, or use an XLM link.`
+    );
+  }
+  if (!symbol) {
+    throw new LinkPaymentError(
+      "link_asset_unsupported",
+      `Payment link #${linkId} is set up in a currency this demo can't pay in. Nothing was sent.`
+    );
+  }
+  return symbol;
+}
+
 export async function runRouterDemoPayExistingLink(params: {
   linkId: string | bigint;
   amountXlm: number;
 }) {
+  assertDemoTestnet("demo_pay_link");
   const routerId = STELLAR_CONFIG.contracts.router;
   if (!routerId) throw new Error("ngpay_router not configured");
+  if (!Number.isFinite(params.amountXlm) || params.amountXlm <= 0) {
+    throw new LinkPaymentError(
+      "invalid_amount",
+      "Enter an amount greater than zero. Nothing was sent."
+    );
+  }
+
+  // Read the link's real asset first and refuse before funding a payer
+  // or submitting anything the contract would reject.
+  const idBig = BigInt(params.linkId);
+  const link = await simulateRead<Record<string, unknown>>(
+    routerId,
+    "get_link",
+    [u64ScVal(idBig)]
+  );
+  const asset = assertDemoPayerCanPayLink(link, idBig.toString());
 
   const payerKp = Keypair.random();
   const funded = await fundTestnetAccount(payerKp.publicKey());
@@ -429,7 +673,6 @@ export async function runRouterDemoPayExistingLink(params: {
     throw new Error("Friendbot temporarily busy — retry shortly.");
   }
 
-  const idBig = BigInt(params.linkId);
   const wAddress = encodeMuxedContractAddress(routerId, idBig);
   const dep = await invokeContractWithKeypair({
     keypair: payerKp,
@@ -438,7 +681,7 @@ export async function runRouterDemoPayExistingLink(params: {
     args: [
       addressScVal(payerKp.publicKey()),
       muxedContractToScVal(routerId, idBig),
-      addressScVal(STELLAR_CONFIG.assets.xlmSac),
+      addressScVal(linkAssetSac(asset)),
       i128ScVal(toStroops(params.amountXlm)),
     ],
   });
@@ -446,6 +689,9 @@ export async function runRouterDemoPayExistingLink(params: {
   return {
     ok: true,
     linkId: idBig.toString(),
+    asset,
+    amount: params.amountXlm,
+    amountXlm: params.amountXlm,
     muxedAddress: wAddress,
     payer: payerKp.publicKey(),
     tx: {
@@ -749,37 +995,80 @@ export async function getVaultState(opts?: {
   sponsor?: string;
   beneficiary?: string;
 }) {
+  assertDemoTestnet("demo_lifecycle");
   const vaultId = STELLAR_CONFIG.contracts.policyVault;
   if (!vaultId) {
     return {
       deployed: false,
       vaultContractId: null,
       policy: null,
+      // `policy: null` alone is ambiguous; policyStatus always says why.
+      policyStatus: "not_deployed" as const,
       hasPqGuardian: false,
+      pqFreezeNonce: null as number | null,
       events: [] as Array<Record<string, unknown>>,
     };
   }
 
   const eventsPromise = fetchRecentContractEvents([vaultId], 15);
   let policy: Record<string, unknown> | null = null;
+  let policyStatus:
+    | "not_queried"
+    | "found"
+    | "not_found"
+    | "unavailable" = "not_queried";
   let hasPqGuardian = false;
+  let pqFreezeNonce: number | null = null;
 
   if (opts?.sponsor && opts.sponsor.startsWith("G")) {
     const pqPromise = simulateRead<boolean>(vaultId, "has_pq_guardian", [
       addressScVal(opts.sponsor),
     ]).catch(() => false);
 
-    const polPromise =
+    const queried = Boolean(
       opts.beneficiary && opts.beneficiary.startsWith("G")
-        ? simulateRead<Record<string, unknown>>(vaultId, "get_policy", [
-            addressScVal(opts.sponsor),
-            addressScVal(opts.beneficiary),
-          ]).catch(() => null)
-        : Promise.resolve(null);
+    );
+    const polPromise = queried
+      ? simulateRead<Record<string, unknown>>(vaultId, "get_policy", [
+          addressScVal(opts.sponsor),
+          addressScVal(opts.beneficiary as string),
+        ]).then(
+          (rec) => ({ rec, status: "found" as const }),
+          (err: unknown) => {
+            // VaultError::AllowanceNotFound = contract error #3. Anything
+            // else (RPC down, simulation failure) is "unavailable", never
+            // silently reported as "no allowance".
+            const text = err instanceof Error ? err.message : String(err);
+            return {
+              rec: null,
+              status: /error\(contract, #3\)/i.test(text)
+                ? ("not_found" as const)
+                : ("unavailable" as const),
+            };
+          }
+        )
+      : Promise.resolve({ rec: null, status: "not_queried" as const });
 
-    const [pqRes, polRes] = await Promise.all([pqPromise, polPromise]);
+    // Last consumed PQ freeze nonce; null on the currently deployed
+    // contract, which predates the getter (added with the v2 freeze).
+    const noncePromise = queried
+      ? simulateRead<bigint>(vaultId, "get_pq_freeze_nonce", [
+          addressScVal(opts.sponsor),
+          addressScVal(opts.beneficiary as string),
+        ])
+          .then((n) => Number(n))
+          .catch(() => null)
+      : Promise.resolve(null);
+
+    const [pqRes, polRes, nonceRes] = await Promise.all([
+      pqPromise,
+      polPromise,
+      noncePromise,
+    ]);
     hasPqGuardian = Boolean(pqRes);
-    if (polRes) policy = serializeBigInts(polRes);
+    policyStatus = polRes.status;
+    if (polRes.rec) policy = serializeBigInts(polRes.rec);
+    pqFreezeNonce = nonceRes;
   }
 
   const events = await eventsPromise;
@@ -787,7 +1076,9 @@ export async function getVaultState(opts?: {
     deployed: true,
     vaultContractId: vaultId,
     policy,
+    policyStatus,
     hasPqGuardian,
+    pqFreezeNonce,
     events: serializeBigInts(events),
   };
 }
@@ -876,6 +1167,7 @@ export async function runVaultDemoLifecycle(params: {
   // Submitted by beneficiaryKp (no sponsor Ed25519 signature!) to prove PQ rescue.
   const pqSig = signPqEmergencyFreeze({
     secretKeyHex: pqKeys.secretKeyHex,
+    contractId: vaultId,
     sponsor: sponsorKp.publicKey(),
     beneficiary: beneficiaryKp.publicKey(),
     reason: "live-orbit-pq-verification",
@@ -1029,6 +1321,7 @@ export async function lookupCctpAttestation(
 }
 
 export async function createWalletDemo() {
+  assertDemoTestnet("create_demo_wallet");
   const kp = Keypair.random();
   const funded = await fundTestnetAccount(kp.publicKey());
   const balances = funded

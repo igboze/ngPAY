@@ -40,7 +40,7 @@ npm run dev
 3. **Contract Invariants**
    - `ngpay_router`: `LinkMode` is an integer enum (`PayForMe = 0`, `FreelancerInvoice = 1`, `GroupPool = 2`) -> always encode with `linkModeScVal()` (`xdr.ScVal.scvU32`). `split_wallet_bps + split_yield_bps + split_spend_bps == 10_000`.
    - `ngpay_oracle_guard`: Enforces `max_age_secs` (`StalePrice`) and `max_deviation_bps` (`ExcessiveDeviation`) across Reflector SEP-40 primary + secondary attestation.
-   - `ngpay_policy_vault`: Enforces rolling-window caps, optional merchant allowlist, and genuine NIST FIPS 204 ML-DSA-65 emergency freeze (`env.crypto().ml_dsa_65_verify` with context `b"ngPAY-PQ-FREEZE-v1"`).
+   - `ngpay_policy_vault`: Enforces true rolling-window caps (per-spend log; each spend ages out one period after it happens), optional merchant allowlist, and genuine NIST FIPS 204 ML-DSA-65 emergency freeze (`env.crypto().ml_dsa_65_verify` with context `b"ngPAY-PQ-FREEZE-v1"`). `create_allowance` refuses to overwrite an existing policy (`update_allowance` preserves spent/frozen/balance). Freeze messages are the bound single-use v2 format `FREEZE:v2:{contractId}:{sponsor}:{beneficiary}:{nonce}:{expiry}:{reason}` (`src/lib/pq.ts` must match the contract exactly; nonce consumed on-chain). NOTE: these enforcements need the updated contract redeployed — the currently deployed Testnet vault predates them; `/api/tx` enforces message binding/expiry API-side meanwhile. See `docs/threat-model.md` §4.
 
 ## Live Stellar Testnet Contract IDs
 

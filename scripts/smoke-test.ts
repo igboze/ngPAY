@@ -44,6 +44,7 @@ async function run() {
   assert.equal(pqKeys.secretKeyBytes.length, 4032);
   const pqSig = signPqEmergencyFreeze({
     secretKeyHex: pqKeys.secretKeyHex,
+    contractId: STELLAR_CONFIG.contracts.policyVault,
     sponsor: "GBEUAHGH7F3M5EDAAM6FDOD3HQ4XYYN4656LEKPEP6NCKCPLEZU3N3GJ",
     beneficiary: "GBBSC4T3VKGNWOZEJKTM56GHDQEUYTDD27WI5FIR4FOCYHGH3CO7YWTT",
     reason: "smoke-test",

@@ -65,6 +65,20 @@ export interface ProofRecord {
   expiresAt: number;
 }
 
+export interface RateLimitRecord {
+  windowStart: number;
+  count: number;
+  expiresAt: number;
+}
+
+export interface RateLimitDecision {
+  allowed: boolean;
+  retryAfterSeconds: number;
+  remaining: number;
+  limit: number;
+  windowSeconds: number;
+}
+
 export interface SpendRecord {
   amountUsd: number;
   state: "pending" | "confirmed";
@@ -82,6 +96,7 @@ export interface StoreWrite {
 }
 
 const proofKey = (proofId: string) => `proof:${proofId}`;
+const rateLimitKey = (bucketKey: string) => `ratelimit:${bucketKey}`;
 const spendKey = (day: string, id: string) => `spend:${day}:${id}`;
 // USD amounts are floats; tolerate representation error at the cap edge
 // without letting a real overage through.
@@ -90,6 +105,7 @@ const CAP_EPSILON = 1e-9;
 export class AgentStoreCore {
   private proofs = new Map<string, ProofRecord>();
   private spend = new Map<string, SpendRecord>();
+  private rateLimits = new Map<string, RateLimitRecord>();
 
   /** Rebuild state from persisted entries (DO storage list). */
   static fromEntries(entries: Iterable<readonly [string, string]>): AgentStoreCore {
@@ -105,6 +121,11 @@ export class AgentStoreCore {
         const rec = value as ProofRecord;
         if (rec.id && (rec.state === "reserved" || rec.state === "confirmed")) {
           core.proofs.set(key.slice("proof:".length), rec);
+        }
+      } else if (key.startsWith("ratelimit:") && value && typeof value === "object") {
+        const rec = value as RateLimitRecord;
+        if (Number.isFinite(rec.windowStart) && rec.count > 0 && rec.expiresAt > 0) {
+          core.rateLimits.set(key.slice("ratelimit:".length), rec);
         }
       } else if (key.startsWith("spend:") && value && typeof value === "object") {
         const rec = value as SpendRecord;
@@ -273,6 +294,66 @@ export class AgentStoreCore {
     return { writes: [] };
   }
 
+  /**
+   * Atomic fixed-window rate limit. The host serializes calls (the
+   * Durable Object globally; the memory store within one isolate), so
+   * check-and-increment cannot interleave — this is the global limiter
+   * that replaces per-isolate counters (bug M1). Bucket keys must be
+   * pre-hashed by the caller (src/lib/rate-limit.ts) so raw IPs / key
+   * fingerprints are never persisted.
+   */
+  checkRateLimit(
+    bucketKey: string,
+    limit: number,
+    windowSeconds: number,
+    nowMs: number
+  ): { decision: RateLimitDecision; writes: StoreWrite[] } {
+    if (!bucketKey || bucketKey.length > 200) {
+      throw new RangeError("rate-limit bucketKey must be 1-200 chars");
+    }
+    if (!Number.isFinite(limit) || limit < 1) {
+      throw new RangeError(`rate-limit limit must be >= 1, got ${limit}`);
+    }
+    if (!Number.isFinite(windowSeconds) || windowSeconds < 1 || windowSeconds > 86_400) {
+      throw new RangeError(`rate-limit windowSeconds out of range: ${windowSeconds}`);
+    }
+    const windowMs = Math.floor(windowSeconds) * 1000;
+    const windowStart = Math.floor(nowMs / windowMs) * windowMs;
+    // Bound bucket growth between DO evictions: expired buckets are
+    // pruned opportunistically once the map gets large.
+    const pruneWrites: StoreWrite[] = [];
+    if (this.rateLimits.size > 10_000) {
+      for (const [k, r] of this.rateLimits) {
+        if (r.expiresAt <= nowMs && k !== bucketKey) {
+          this.rateLimits.delete(k);
+          pruneWrites.push({ key: rateLimitKey(k), value: null });
+        }
+      }
+    }
+    const existing = this.rateLimits.get(bucketKey);
+    const rec: RateLimitRecord =
+      existing && existing.windowStart === windowStart
+        ? { ...existing, count: existing.count + 1 }
+        : { windowStart, count: 1, expiresAt: windowStart + windowMs };
+    this.rateLimits.set(bucketKey, rec);
+    const allowed = rec.count <= Math.floor(limit);
+    return {
+      decision: {
+        allowed,
+        retryAfterSeconds: allowed
+          ? 0
+          : Math.max(1, Math.ceil((windowStart + windowMs - nowMs) / 1000)),
+        remaining: Math.max(0, Math.floor(limit) - rec.count),
+        limit: Math.floor(limit),
+        windowSeconds: Math.floor(windowSeconds),
+      },
+      writes: [
+        ...pruneWrites,
+        { key: rateLimitKey(bucketKey), value: JSON.stringify(rec) },
+      ],
+    };
+  }
+
   /** Drop expired holds/claims and stale spend so storage stays bounded. */
   prune(nowMs: number): { writes: StoreWrite[] } {
     const writes: StoreWrite[] = [];
@@ -280,6 +361,12 @@ export class AgentStoreCore {
       if (p.expiresAt <= nowMs) {
         this.proofs.delete(proofId);
         writes.push({ key: proofKey(proofId), value: null });
+      }
+    }
+    for (const [bucketKey, r] of this.rateLimits) {
+      if (r.expiresAt <= nowMs) {
+        this.rateLimits.delete(bucketKey);
+        writes.push({ key: rateLimitKey(bucketKey), value: null });
       }
     }
     const cutoffDay = dayOf(new Date(nowMs - SPEND_ENTRY_TTL_SECONDS * 1000));

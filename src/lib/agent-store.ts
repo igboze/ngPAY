@@ -43,11 +43,12 @@ import {
   RESERVATION_TTL_SECONDS,
   SPEND_ENTRY_TTL_SECONDS,
   type ProofReservation,
+  type RateLimitDecision,
   type ReserveOptions,
   type SpendReservation,
 } from "./agent-store-core";
 
-export type { ProofReservation, ReserveOptions, SpendReservation };
+export type { ProofReservation, RateLimitDecision, ReserveOptions, SpendReservation };
 
 export interface AgentStore {
   kind: "durable-object" | "kv" | "memory";
@@ -83,6 +84,21 @@ export interface AgentStore {
   /** Finalize a spend reservation. Idempotent; never double-counts. */
   confirmSpend(res: SpendReservation): Promise<boolean>;
   releaseSpend(res: SpendReservation): Promise<void>;
+  /**
+   * Global fixed-window rate limit (bug M1). Atomic on the Durable
+   * Object backend (one instance serializes every isolate/region);
+   * KV fallback is append-only entries + list-count (eventually
+   * consistent — a burst can overshoot inside the propagation window,
+   * labelled via `kind`); memory fallback is per-isolate only and must
+   * be treated as degraded by callers (src/lib/rate-limit.ts).
+   * `bucketKey` must be pre-hashed — never pass a raw IP or token.
+   */
+  checkRateLimit(
+    bucketKey: string,
+    limit: number,
+    windowSeconds: number,
+    now?: Date
+  ): Promise<RateLimitDecision>;
 }
 
 const spendEntryPrefix = (day: string) => `spend-entry:${day}:`;
@@ -395,6 +411,54 @@ export function createKvAgentStore(kv: KvLike): AgentStore {
       const entry = parseJson<SpendEntry>(await kv.get(key));
       if (entry && entry.state === "pending") await removeKey(key);
     },
+
+    async checkRateLimit(bucketKey, limit, windowSeconds, now = new Date()) {
+      if (!bucketKey || bucketKey.length > 200) throw new RangeError("bucketKey 1-200 chars");
+      if (!(limit >= 1) || !(windowSeconds >= 1 && windowSeconds <= 86_400)) {
+        throw new RangeError("rate-limit limit/window out of range");
+      }
+      const windowMs = Math.floor(windowSeconds) * 1000;
+      const windowStart = Math.floor(now.getTime() / windowMs) * windowMs;
+      const retryAfterSeconds = Math.max(
+        1,
+        Math.ceil((windowStart + windowMs - now.getTime()) / 1000)
+      );
+      if (!canList) {
+        // Degraded no-list mode: single counter key, in-isolate mutex.
+        // Sequentially correct; cross-isolate races remain (documented).
+        return mutex.run(`ratelimit:${bucketKey}`, async () => {
+          const key = `ratelimit:${bucketKey}:${windowStart}`;
+          const count = (Number(await kv.get(key)) || 0) + 1;
+          await kv.put(key, String(count), {
+            expirationTtl: Math.max(60, retryAfterSeconds),
+          });
+          return {
+            allowed: count <= Math.floor(limit),
+            retryAfterSeconds: count <= Math.floor(limit) ? 0 : retryAfterSeconds,
+            remaining: Math.max(0, Math.floor(limit) - count),
+            limit: Math.floor(limit),
+            windowSeconds: Math.floor(windowSeconds),
+          };
+        });
+      }
+      // Append-only entry per attempt (unique key, never clobbered),
+      // then count this window's entries. Eventually consistent: two
+      // regions can both pass inside KV propagation — still far tighter
+      // than per-isolate counters, and the DO backend is the strict one.
+      const prefix = `ratelimit-entry:${bucketKey}:${windowStart}:`;
+      await kv.put(`${prefix}${newReservationId()}`, "1", {
+        expirationTtl: Math.max(60, retryAfterSeconds),
+      });
+      const { keys } = await kv.list!({ prefix });
+      const count = keys.length;
+      return {
+        allowed: count <= Math.floor(limit),
+        retryAfterSeconds: count <= Math.floor(limit) ? 0 : retryAfterSeconds,
+        remaining: Math.max(0, Math.floor(limit) - count),
+        limit: Math.floor(limit),
+        windowSeconds: Math.floor(windowSeconds),
+      };
+    },
   };
   return store;
 }
@@ -435,6 +499,9 @@ export function createMemoryAgentStore(): AgentStore {
     async releaseSpend(res) {
       core.releaseSpend(res);
     },
+    async checkRateLimit(bucketKey, limit, windowSeconds, now = new Date()) {
+      return core.checkRateLimit(bucketKey, limit, windowSeconds, now.getTime()).decision;
+    },
   };
 }
 
@@ -462,6 +529,12 @@ export interface AgentStoreDoStub {
   ): Promise<SpendReservation | null>;
   confirmSpend(res: SpendReservation, nowMs?: number): Promise<boolean>;
   releaseSpend(res: SpendReservation): Promise<void>;
+  checkRateLimit(
+    bucketKey: string,
+    limit: number,
+    windowSeconds: number,
+    nowMs?: number
+  ): Promise<RateLimitDecision>;
 }
 
 export interface DurableObjectNamespaceLike {
@@ -509,6 +582,8 @@ export function createDurableObjectAgentStore(
       getStub().reserveSpend(amountUsd, capUsd, opts.ttlSeconds, nowMs(opts)),
     confirmSpend: (res) => getStub().confirmSpend(res),
     releaseSpend: (res) => getStub().releaseSpend(res),
+    checkRateLimit: (bucketKey, limit, windowSeconds, now) =>
+      getStub().checkRateLimit(bucketKey, limit, windowSeconds, now?.getTime()),
   };
 }
 

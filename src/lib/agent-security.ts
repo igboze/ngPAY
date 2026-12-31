@@ -163,9 +163,10 @@ export function authorizeAdminRequest(
 
 /* --------------------------- rate limiting ------------------------------ */
 /**
- * Fixed-window limiter, in-process per Worker isolate. This bounds abuse
- * bursts; it is not a global quota (isolates don't share counters). The
- * durable replay/spend store is the hard guardrail for value movement.
+ * Fixed-window limiter, in-process per Worker isolate. This is ONLY the
+ * degraded fallback for public reads when the global limiter errors
+ * (src/lib/rate-limit.ts, bug M1) — production limits run through the
+ * AgentStoreDO/KV global limiter, never this counter alone.
  */
 export interface RateLimitConfig {
   mcpPerMinute: number;

@@ -114,14 +114,17 @@ export default function TelegramBotPage() {
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const hasInteractedRef = useRef(false);
 
-  const getSimSessionId = () => {
-    if (typeof window === "undefined") return "web-sim-guest";
-    let id = window.localStorage.getItem("ngpay_tg_sim_session");
-    if (!id) {
-      id = `sim-${crypto.randomUUID()}`;
-      window.localStorage.setItem("ngpay_tg_sim_session", id);
+  // The practice identity is issued by the server as a signed token;
+  // the browser only stores and presents it. It never invents an id —
+  // a client-chosen id could impersonate a real Telegram user.
+  const getSimToken = () => {
+    if (typeof window === "undefined") return undefined;
+    return window.localStorage.getItem("ngpay_tg_sim_token") || undefined;
+  };
+  const saveSimToken = (token: unknown) => {
+    if (typeof window !== "undefined" && typeof token === "string" && token) {
+      window.localStorage.setItem("ngpay_tg_sim_token", token);
     }
-    return id;
   };
 
   const sendCommand = async (cmdText: string, isInitial = false) => {
@@ -144,10 +147,11 @@ export default function TelegramBotPage() {
         body: JSON.stringify({
           simulate: true,
           input: clean,
-          sessionId: getSimSessionId(),
+          simToken: getSimToken(),
         }),
       });
       const data = await res.json();
+      saveSimToken(data.simToken);
       if (res.ok && data.reply) {
         setMessages((prev) => [
           ...prev,

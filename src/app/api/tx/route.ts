@@ -12,11 +12,18 @@ import {
   u64ScVal,
 } from "@/lib/soroban-client";
 import { muxedContractToScVal } from "@/lib/muxed";
-import { hexToBytes } from "@/lib/pq";
+import { hexToBytes, parsePqFreezeMessage } from "@/lib/pq";
 import { STELLAR_CONFIG } from "@/lib/stellar-config";
 import { toStroops } from "@/lib/format";
 import { serializeBigInts } from "@/lib/orbit-service";
 import { humanizeError } from "@/lib/human-errors";
+import {
+  enforceRateLimit,
+  envLimit,
+  rateLimitRefusal,
+  requestClientKey,
+  requestHostname,
+} from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -52,6 +59,18 @@ const prepareSchema = z.discriminatedUnion("operation", [
     periodSecs: z.number().int().min(60).default(7 * 86_400),
     maxPerPeriodXlm: z.number().positive(),
     initialFundXlm: z.number().min(0),
+    merchantAllowlist: z.array(z.string().startsWith("G")).default([]),
+  }),
+  z.object({
+    // Change cap/period/allowlist of an existing allowance without
+    // resetting spent/frozen/balance. Needs the redeployed vault
+    // contract (update_allowance); against the current deployment the
+    // prepare simulation fails and no transaction is produced.
+    operation: z.literal("vault_update_allowance"),
+    sourcePublicKey: z.string().startsWith("G"),
+    beneficiary: z.string().startsWith("G"),
+    periodSecs: z.number().int().min(60).default(7 * 86_400),
+    maxPerPeriodXlm: z.number().positive(),
     merchantAllowlist: z.array(z.string().startsWith("G")).default([]),
   }),
   z.object({
@@ -123,8 +142,21 @@ async function missingUsdcTrustlines(addresses: string[]): Promise<string[]> {
 }
 
 export async function POST(req: NextRequest) {
+  // User-signed tx prepare/submit: bound RPC abuse globally, but
+  // degrade open — a limiter outage must not block a signed payment.
+  const rl = await enforceRateLimit({
+    scope: "tx",
+    key: requestClientKey(req),
+    limit: envLimit("TX_RATE_LIMIT_PER_MINUTE", 60),
+    fail: "open",
+    hostname: requestHostname(req),
+  });
+  const refusal = rateLimitRefusal(rl);
+  if (refusal) return refusal;
+  let operation = "";
   try {
     const body = requestSchema.parse(await req.json());
+    if (body.action === "prepare") operation = body.params.operation;
 
     if (body.action === "submit") {
       const result = await submitSignedTransactionXdr(body.signedXdr);
@@ -219,6 +251,25 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ok: true, ...prepared });
       }
 
+      case "vault_update_allowance": {
+        const allowlistScVal = xdr.ScVal.scvVec(
+          p.merchantAllowlist.map((m) => addressScVal(m))
+        );
+        const prepared = await prepareContractCallXdr({
+          sourcePublicKey: p.sourcePublicKey,
+          contractId: vaultId,
+          method: "update_allowance",
+          args: [
+            addressScVal(p.sourcePublicKey),
+            addressScVal(p.beneficiary),
+            u64ScVal(p.periodSecs),
+            i128ScVal(toStroops(p.maxPerPeriodXlm)),
+            allowlistScVal,
+          ],
+        });
+        return NextResponse.json({ ok: true, ...prepared });
+      }
+
       case "vault_topup_allowance": {
         const prepared = await prepareContractCallXdr({
           sourcePublicKey: p.sourcePublicKey,
@@ -302,6 +353,33 @@ export async function POST(req: NextRequest) {
             { status: 400 }
           );
         }
+        // API-side binding, enforced today even though the currently
+        // deployed contract does not parse the message: the signed bytes
+        // must name this vault contract, this sponsor and this
+        // beneficiary, with a fresh short expiry. Unbound legacy
+        // messages and expired/far-future freezes are refused here;
+        // single-use nonce consumption is enforced on-chain after the
+        // vault contract redeploy (docs/threat-model.md §4).
+        try {
+          parsePqFreezeMessage(new TextDecoder().decode(msgBytes), {
+            contractId: vaultId,
+            sponsor: p.sponsor,
+            beneficiary: p.beneficiary,
+          });
+        } catch (err) {
+          return NextResponse.json(
+            {
+              code: "FREEZE_NOT_ACCEPTED",
+              error:
+                err instanceof Error
+                  ? err.message
+                  : "Freeze message is not valid for this allowance.",
+              nextStep:
+                "Sign a fresh emergency freeze for this allowance and submit it promptly.",
+            },
+            { status: 400 }
+          );
+        }
         const prepared = await prepareContractCallXdr({
           sourcePublicKey: p.sourcePublicKey,
           contractId: vaultId,
@@ -317,7 +395,9 @@ export async function POST(req: NextRequest) {
       }
     }
   } catch (err) {
-    const human = humanizeError(err, { surface: "generic" });
+    const human = humanizeError(err, {
+      surface: operation.startsWith("vault_") ? "vault" : "generic",
+    });
     return NextResponse.json(
       { code: human.code, error: human.message, nextStep: human.nextStep },
       { status: 400 }

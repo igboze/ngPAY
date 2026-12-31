@@ -29,6 +29,63 @@ export function humanizeError(
 
   const lower = text.toLowerCase();
 
+  // 0. Vault-specific contract errors (ngpay_policy_vault). Codes overlap
+  // with the router's, so these only apply on the vault surface.
+  if (context?.surface === "vault") {
+    if (lower.includes("error(contract, #9)") || lower.includes("allowancealreadyexists")) {
+      return {
+        code: "ALLOWANCE_ALREADY_EXISTS",
+        message: "This person already has an allowance from you.",
+        nextStep:
+          "Nothing was changed or charged — their balance, spending so far and paused/running state are exactly as they were. Look the allowance up below to top it up or pause it, instead of starting a second one.",
+        actionLabel: "Open Orbit Vault",
+        actionHref: "/vault",
+      };
+    }
+    if (lower.includes("error(contract, #11)") || lower.includes("pqfreezeexpired")) {
+      return {
+        code: "FREEZE_EXPIRED",
+        message: "That spare-key pause request expired before it landed.",
+        nextStep: "Tap the spare pause button again to sign a fresh one — each one is single-use and only valid for a few minutes.",
+      };
+    }
+    if (
+      lower.includes("error(contract, #12)") ||
+      lower.includes("pqfreezereplay") ||
+      lower.includes("error(contract, #10)") ||
+      lower.includes("pqfreezemessageinvalid")
+    ) {
+      return {
+        code: "FREEZE_NOT_ACCEPTED",
+        message: "That spare-key pause request wasn't accepted — it may already have been used, or it was signed for a different allowance.",
+        nextStep: "Sign a fresh pause request for this allowance and submit it promptly. No funds moved.",
+      };
+    }
+    if (lower.includes("error(contract, #3)") || lower.includes("allowancenotfound")) {
+      return {
+        code: "ALLOWANCE_NOT_FOUND",
+        message: "No allowance found for those two addresses.",
+        nextStep: "Check both addresses are copied in full, or set the allowance up first.",
+        actionLabel: "Open Orbit Vault",
+        actionHref: "/vault",
+      };
+    }
+    if (lower.includes("error(contract, #5)") || lower.includes("periodlimitexceeded")) {
+      return {
+        code: "CAP_EXCEEDED",
+        message: "That would go over the most they can spend in the rolling period.",
+        nextStep: "Try a smaller amount, or wait — each spend frees up again one period after it happened.",
+      };
+    }
+    if (lower.includes("error(contract, #8)") || lower.includes("pqguardiannotset")) {
+      return {
+        code: "GUARDIAN_NOT_SET",
+        message: "No spare pause key is set up for this allowance yet.",
+        nextStep: "Create and save a spare pause key first, then try again.",
+      };
+    }
+  }
+
   // 1. Contract Error #3 on ngpay_router = LinkNotFound
   if (
     lower.includes("error(contract, #3)") ||
@@ -43,6 +100,22 @@ export function humanizeError(
       nextStep: "Check the link, or contact the person who sent it.",
       actionLabel: "Go to ngPAY Orbit",
       actionHref: "/",
+    };
+  }
+
+  // 1b. Asset mismatch (router Error #8): permanent, not transient —
+  // retrying the same payment will never work, so say exactly that.
+  if (
+    lower.includes("asset_mismatch") ||
+    lower.includes("assetmismatch") ||
+    lower.includes("error(contract, #8)")
+  ) {
+    return {
+      code: "ASSET_MISMATCH",
+      message:
+        "This link is set up to receive a different currency than the one you tried to pay with, so the payment can't go through this way.",
+      nextStep:
+        "No funds moved, and retrying the same way won't help. Pay with a wallet holding the currency this link accepts (shown on the checkout page), or ask the person who sent the link for one set up for your currency.",
     };
   }
 
@@ -146,6 +219,22 @@ export function humanizeError(
       code: "INVALID_INPUT",
       message: "One of the values you entered isn't valid.",
       nextStep: "Check that your amount is greater than zero and every required field is filled in.",
+    };
+  }
+
+  // 4a. Paid in the wrong asset for this link (contract AssetMismatch),
+  // or our own pre-flight asset refusal. Say which currency the link
+  // takes; never present it as a transient failure worth retrying as-is.
+  if (
+    lower.includes("assetmismatch") ||
+    lower.includes("asset_mismatch") ||
+    lower.includes("takes dollars (usdc), not xlm")
+  ) {
+    return {
+      code: "LINK_ASSET_MISMATCH",
+      message: "This payment link takes a different currency than the one you tried to pay with.",
+      nextStep:
+        "Nothing was sent. Check whether the link takes dollars (USDC) or XLM, then pay in that currency from a wallet that holds it.",
     };
   }
 

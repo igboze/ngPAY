@@ -5,6 +5,16 @@ import {
   runVaultDemoLifecycle,
 } from "@/lib/orbit-service";
 import { humanizeError } from "@/lib/human-errors";
+import { STELLAR_CONFIG } from "@/lib/stellar-config";
+import {
+  crossSiteRefusal,
+  enforceRateLimit,
+  envLimit,
+  isCrossSiteBrowserRequest,
+  rateLimitRefusal,
+  requestClientKey,
+  requestHostname,
+} from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -31,15 +41,46 @@ export async function GET(req: NextRequest) {
 const postSchema = z
   .object({
     action: z.literal("demo_lifecycle"),
-    weeklyCapXlm: z.number().min(5).max(500).default(50),
-    fundXlm: z.number().min(10).max(1000).default(100),
-    spendXlm: z.number().min(1).max(500).default(20),
+    // Demo-sized caps (bug M2): practice money only.
+    weeklyCapXlm: z.number().min(1).max(100).default(50),
+    fundXlm: z.number().min(1).max(200).default(100),
+    spendXlm: z.number().min(1).max(50).default(20),
   })
   .strict();
 
 export async function POST(req: NextRequest) {
   try {
     const body = postSchema.parse(await req.json());
+    if (!STELLAR_CONFIG.isTestnet) {
+      return NextResponse.json(
+        {
+          code: "DEMO_MAINNET_REFUSED",
+          error: "The guided budget demo only runs on Stellar Testnet with practice money.",
+          nextStep: "No funds moved.",
+        },
+        { status: 503 }
+      );
+    }
+    if (isCrossSiteBrowserRequest(req)) return crossSiteRefusal();
+    const hostname = requestHostname(req);
+    let limited = await enforceRateLimit({
+      scope: "demo-vault-lifecycle",
+      key: requestClientKey(req),
+      limit: envLimit("DEMO_VAULT_RATE_LIMIT_PER_MINUTE", 2),
+      fail: "closed",
+      hostname,
+    });
+    if (limited.allowed) {
+      limited = await enforceRateLimit({
+        scope: "demo-vault-global",
+        key: "global",
+        limit: envLimit("DEMO_VAULT_GLOBAL_RATE_LIMIT_PER_MINUTE", 5),
+        fail: "closed",
+        hostname,
+      });
+    }
+    const refusal = rateLimitRefusal(limited);
+    if (refusal) return refusal;
 
     const result = await runVaultDemoLifecycle({
       weeklyCapXlm: body.weeklyCapXlm,
