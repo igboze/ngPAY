@@ -19,6 +19,7 @@
 | Ephemeral demo signers (guided walkthroughs, demo lifecycle) | The server, for throwaway accounts it creates | Testnet demos with Friendbot funds | No |
 | PQ guardian (ML-DSA-65) | The user's browser (page memory) | Emergency freeze of a policy-vault allowance | Only with backed-up/hardware key custody (see §4) |
 | Settler / sweep signer (router settlement sweep) | The operator, as a server secret | Sweeping settled router funds into link split execution | Only as a constrained, monitored hot signer (see §7) |
+| Admin API key (`NGPAY_ADMIN_API_KEY`) | The operator, as a server secret | Triggering sweep-recovery retries via `/api/admin/sweep-recovery` (cannot sign; execution still needs the settler secret) | Only with fail-closed auth, rate limits, and monitoring (see §7) |
 | x402 facilitator | Third party (Built on Stellar facilitator) | Verify + settle agent payments; sponsored fees | Trusted for settlement liveness/correctness (see §6) |
 
 Rule of thumb: **anything server-held is Testnet-demo or operator-hot-key
@@ -94,58 +95,63 @@ funds on mainnet must only ever move under user-held keys.
 
 Guardrails (testnet-only enforcement, per-call/daily caps, allowlists,
 human-confirmation threshold, MCP bearer auth failing closed, rate
-limits) are invariants — see `docs/x402-mcp.md`. Replay/spend state lives
-in `src/lib/agent-store.ts` over the `AGENT_STORE` Cloudflare KV binding
-(warned in-process fallback for local dev only; per-isolate and
-restart-volatile).
+limits) are invariants — see `docs/x402-mcp.md`. Replay/spend state
+lives in `src/lib/agent-store.ts`, backend preference:
+**`AgentStoreDO` Durable Object > `AGENT_STORE` KV > in-process memory**
+(warned, local-dev only).
 
-### What the reservation pattern does
+### Strict atomicity via Durable Object
 
-- **Reserve-then-confirm with unique ids + TTLs** for both proofs and
-  spend: `reserveProof`/`confirmProof`/`releaseProof`,
-  `reserveSpend(amount, cap)`/`confirmSpend`/`releaseSpend`.
-  `claimProof` (reserve + confirm) and `recordSpendUsd` keep the original
-  API for existing handlers.
-- Replay: a reservation key is written first; the earliest visible
-  reservation wins (a later-visible earlier hold makes the loser withdraw);
-  confirming writes the final claim key.
-- Spend: confirmed spend is an append-only set of unique entry keys — no
-  read-modify-write, so concurrent records cannot lose updates.
-  Reservations hold cap headroom and expire (default 600s), so an
-  abandoned settlement frees the cap; confirming is idempotent (entry key
-  = reservation id) and can never double-count. Legacy
-  `spend:<yyyy-mm-dd>` aggregates are read as a base amount and never
-  double-counted; bindings without KV `list` degrade to the legacy
-  aggregate path.
-- Offline tests: `npm run test:store` (fake KV, expiry, cap holds,
-  idempotent confirm, legacy compatibility, memory store).
+One global DO instance (`worker/agent-store-do.ts`, exported from the
+custom Worker entry `worker/index.ts`, declared in
+`cloudflare.config.ts` `exports`) serializes every reserve/confirm/
+release across all isolates and regions. The state machine
+(`src/lib/agent-store-core.ts`) is synchronous check-and-mutate; the DO
+persists each mutation to its storage before replying, and the only
+awaits are storage operations (input gates hold other events). Result:
+parallel same-proof payments produce exactly one delivery
+(`409 replay_rejected` for the rest), and parallel spend reservations
+can never exceed the daily cap — the cap check *is* the reservation,
+there is no check-then-record window.
 
-### The race that remains — stated plainly
+Handlers wire reserve → settle → confirm/release
+(`reserveAgentPayment`): x402 holds cap headroom + proof, MCP
+`pay_link`/`create_payment_link` hold cap headroom. Settlement failure
+releases both (proof not burned, headroom restored); unconfirmed holds
+expire after 10 minutes. Confirm-after-settlement is best-effort with
+loud logging — funds already moved, so delivery must not fail; hold
+expiry plus facilitator arbitration bound that residual risk.
 
-KV is **eventually consistent**: writes can take up to ~60s to propagate
-across regions and reads can return cached pre-write values. Therefore
-two simultaneous requests in different regions can both observe
-"unclaimed proof" / "cap headroom available", both reserve invisibly to
-each other, and both proceed. Reservations, earliest-wins, and read-back
-shrink the window; **they do not close it**. `scripts/test-agent-store.ts`
-pins this with a stale-read simulation so the limitation is executable,
-not just prose.
+Verified locally in workerd (Miniflare) against the built bundle: DO
+export present in the bundle + worker config, `/api/health` 200,
+parallel claims/reservations arbitrated exactly, and handlers reaching
+the namespace via `ctx.exports.AgentStoreDO` (stashed by the entry;
+stubs are re-acquired per operation because Workers I/O objects cannot
+cross requests). **Live only after the first deploy carrying the DO
+export** creates the namespace and the parallel-payment check in
+`docs/x402-mcp.md` passes against the deployed Worker. The DO starts
+empty at cutover: KV-era claims/spend are not migrated (bounded by the
+120s payment validity window and one day's cap accounting).
 
-Why not a Durable Object now: strict atomicity needs a DO class export +
-migration wired through the vinext/Cloudflare config
-(`cloudflare.config.ts` currently declares only assets + KV). Adding that
-unverified risks breaking the deploy; the reservation pattern is the
-strongest feasible step over KV.
+### Fallback race that remains — stated plainly
 
-Mitigations today: facilitator settlement is the final arbiter for replay
-(a signed proof cannot settle twice on-chain — worst case is a duplicate
-resource delivery, not duplicate payment); per-call/daily caps bound
-spend-race blast radius to at most a small multiple of the daily cap in
-the propagation window; rate limits bound attempt volume.
+If the DO namespace is unavailable, the KV fallback keeps
+reserve-then-confirm with unique ids, earliest-visible-wins,
+append-only spend entries, and an in-isolate mutex. KV is **eventually
+consistent** (writes can take ~60s to propagate), so two simultaneous
+requests in different regions can both observe "unclaimed" / "headroom
+available" and both proceed; `scripts/test-agent-store.ts` pins this
+with a stale-read simulation. The memory fallback is weaker still
+(single isolate, restart-volatile) and warns loudly. Mitigations in
+fallback mode: facilitator settlement is the final replay arbiter (a
+signed proof cannot settle twice on-chain — worst case duplicate
+delivery, not duplicate payment); caps bound spend-race blast radius;
+rate limits bound attempt volume.
 
-**Mainnet gate:** move replay/spend arbitration to a Durable Object (or
-equivalent strongly-consistent store) before real value; until then the
-daily cap is a soft cap under adversarial concurrency.
+**Mainnet gate:** DO strict atomicity implemented in code; remaining
+is operational — deploy, verify parallel arbitration live, and alarm
+if the store ever falls back to KV/memory in production (the fallback
+warning log is the signal today).
 
 ## 6. Facilitator trust (x402)
 
@@ -162,10 +168,15 @@ daily cap is a soft cap under adversarial concurrency.
 - The facilitator API key is a server-only secret; compromise lets an
   attacker settle payments as ngPAY's resource server (bounded by agent
   caps and payer signatures) — rotate on suspicion, never log it.
-- Settlement currently lands on the router contract with link attribution
-  metadata; executed on-chain split via `deposit_muxed` is the remaining
-  gap (see `docs/x402-mcp.md`). Receipts label the split as the link's
-  configured allocation until that is true on-chain.
+- Settlement lands on the router contract with link attribution metadata;
+  the executed split is the settler-signed `sweep_settlement` that follows
+  (proven on Testnet; live in the deployed app only once
+  `NGPAY_SETTLER_SECRET` is set and deployed). Receipts claim
+  `executed_split` only on a confirmed sweep tx and otherwise label the
+  split as the link's configured allocation. A failed/unconfigured sweep
+  persists a pending sweep-recovery record so the stranded amount is
+  retryable with the same idempotent `settlementRef` (see §7 and
+  `docs/x402-mcp.md` "Sweep recovery").
 
 ## 7. Settler / sweep trust
 
@@ -191,13 +202,59 @@ signer is a **hot operator key** and must be treated as such:
   payment sits in the router under operator-triggered execution — the
   receipt already distinguishes settled vs split-executed states.
 
+### Sweep recovery records and the admin endpoint
+
+Stranded settlements (settled to the router, sweep not yet executed) are
+persisted as recovery records in the `AGENT_STORE` KV binding
+(`sweep-recovery:<settlementRef>`, `src/lib/sweep-recovery.ts`), with a
+labelled in-process memory fallback when KV is unbound — memory records
+reset on restart and must never be treated as durable. Pending records
+have no TTL; terminal (`recovered` / `already_swept`) records expire
+after 90 days. KV's eventual consistency applies here too: a stale read
+can miss a record or a status update across regions, but it cannot cause
+a double-pay — every retry reuses the same `settlementRef` and the
+contract's idempotency record rejects the second sweep
+(`already_swept`, treated as terminal success). Terminal status is
+monotonic in the store, and a ref's link/asset/amount binding is
+immutable (conflicts refused), so a corrupted or replayed write cannot
+rebind a settlement to a different link or amount.
+
+Retry paths, in order of operator control:
+
+- **Admin endpoint** `POST/GET /api/admin/sweep-recovery`: Bearer
+  `NGPAY_ADMIN_API_KEY`, **fail-closed** (unset → 503 for every request,
+  wrong → 401, no public-reads opt-in), rate limited per IP/key. It can
+  list records, retry one/all (bounded), record a pending settlement,
+  and recover with explicit parameters — the path for settlements that
+  predate record persistence. A leaked admin key lets an attacker
+  *trigger* sweeps, but execution still requires the settler secret
+  server-side and swept funds can only go to the named link's configured
+  destinations, never to the caller; the residual risk is griefing
+  (sweeping router balance into a chosen link's split, fee burn on
+  repeated failing retries) bounded by the router balance, rate limits,
+  and the immutable-binding rule. Keep the admin key distinct from
+  `MCP_API_KEY` and the settler secret; rotate on suspicion.
+- **Bounded auto-retry:** after a paid x402 request, at most one older
+  pending record is retried opportunistically (60s cooldown, 10-attempt
+  cap, settler-configured only, failure never affects the current
+  request; `SWEEP_RECOVERY_AUTO_RETRY=false` disables). This bounds
+  fee-griefing from a permanently failing record while healing transient
+  failures without operator action.
+- **Explicit parameters are trusted operator input.** The contract
+  cannot verify that a named settlement really landed; the admin
+  recover path inherits the settler trust above. Verify the settlement
+  tx on the ledger before recovering an explicit case, and reconcile the
+  router balance — it may hold more than the one known stranded amount.
+
 ## 8. Other trust boundaries
 
 - **MCP HTTP:** bearer-key auth, write tools fail closed when
   `MCP_API_KEY` is unset; public reads are opt-in and never open writes.
   Stdio MCP is local-trust (same machine/user). A leaked MCP key lets an
   attacker call write tools within agent caps — caps and confirm
-  thresholds are the blast-radius bound.
+  thresholds are the blast-radius bound. The **admin sweep-recovery
+  endpoint** is stricter: dedicated `NGPAY_ADMIN_API_KEY`, fail-closed
+  when unset, no public reads ever (see §7).
 - **Oracles:** the dual-oracle FX circuit breaker fails closed on stale
   or divergent feeds (contract-enforced `max_age_secs` /
   `max_deviation_bps`); a compromised single feed can halt routing, not
@@ -217,17 +274,21 @@ signer is a **hot operator key** and must be treated as such:
 Nothing below is optional for real value; each item names the owner
 decision or build that closes it.
 
-- [ ] Durable Object (or equivalent) strict atomicity for replay/spend;
-      daily cap becomes a hard cap under concurrency.
+- [ ] Durable Object strict atomicity deployed + verified live
+      (implemented in code: `AgentStoreDO`; first deploy creates the
+      namespace — then parallel-payment check + fallback alarm).
 - [ ] Bot value movement on user-held keys (Mini App signing); bot demo
       signer retired or quarantined to Testnet; dedicated wallet master
       secret separate from bot token until then.
 - [ ] Demo wallet removed/disabled in mainnet builds (already refused in
       code); extension/hardware signing only.
 - [ ] PQ guardian backup/rotation/revocation UX; no bind-without-backup.
-- [ ] Executed on-chain split for facilitator settlement
-      (`deposit_muxed` path) or settler sweep with contract-constrained
-      authorization, idempotency, alarms, and public reconciliation.
+- [ ] Executed on-chain split for facilitator settlement: settler sweep
+      with contract-constrained authorization and idempotency is built
+      and Testnet-proven, and stranded settlements now persist as
+      recovery records with an authenticated admin retry endpoint;
+      remaining before mainnet: deploy with settler + admin secrets set,
+      sweep alarms, and public settled-vs-swept reconciliation.
 - [ ] Facilitator mainnet registration/keys, asset choice, and
       settlement-failure reconciliation runbook.
 - [ ] Client-side XDR verification before signature prompts.
@@ -237,8 +298,9 @@ decision or build that closes it.
       handle, custom domain, and fee schedule decided and published.
 - [ ] Independent contract + custody review; incident runbook (key
       compromise, facilitator outage, oracle halt, sweep stall).
-- [ ] Monitoring/alerting on: settler sweeps, cap approaches, replay
-      rejections, MCP auth failures, oracle breaker trips.
+- [ ] Monitoring/alerting on: settler sweeps, pending sweep-recovery
+      records (age/attempts), cap approaches, replay rejections, MCP and
+      admin auth failures, oracle breaker trips.
 
 Until every box is checked, the honest label stays: **live on Stellar
 Testnet — no real funds move.**

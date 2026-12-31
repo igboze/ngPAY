@@ -11,10 +11,11 @@
  */
 import {
   checkBudgetProposalGuardrails,
-  checkSpendGuardrailsAsync,
+  confirmAgentPayment,
   humanError,
   loadAgentPaymentConfig,
-  recordSpendUsdAsync,
+  releaseAgentPayment,
+  reserveAgentPayment,
   validateQuoteFxInput,
 } from "./agent-payments";
 import {
@@ -145,20 +146,29 @@ export const MCP_TOOLS: McpTool[] = [
       const o = await getOracleSnapshot();
       const depositXlm = Math.min(500, Math.max(1, Number(args.depositXlm)));
       const amountUsd = depositXlm * (o.crypto.xlmUsd || 0);
-      await checkSpendGuardrailsAsync(cfg, {
+      const bps = splitBps(args);
+      // Reserve daily-cap headroom before moving value; confirm on
+      // success, release on failure (holds expire if the process dies).
+      const reserved = await reserveAgentPayment(cfg, {
         amountUsd,
         humanConfirmed: args.humanConfirmed === true,
       });
-      const bps = splitBps(args);
-      const result = await runRouterDemoSplit({
-        title: String(args.title).slice(0, 60),
-        mode: "FreelancerInvoice",
-        depositXlm,
-        splitWalletBps: bps.wallet,
-        splitYieldBps: bps.savings,
-        splitSpendBps: bps.spend,
-      });
-      await recordSpendUsdAsync(amountUsd);
+      if (!reserved.ok) throw new Error(reserved.error);
+      let result;
+      try {
+        result = await runRouterDemoSplit({
+          title: String(args.title).slice(0, 60),
+          mode: "FreelancerInvoice",
+          depositXlm,
+          splitWalletBps: bps.wallet,
+          splitYieldBps: bps.savings,
+          splitSpendBps: bps.spend,
+        });
+      } catch (err) {
+        await releaseAgentPayment(reserved.reservation);
+        throw err;
+      }
+      await confirmAgentPayment(reserved.reservation);
       return serializeBigInts({
         network: "stellar:testnet",
         signer: "testnet demo signer (ephemeral, no real funds)",
@@ -188,16 +198,25 @@ export const MCP_TOOLS: McpTool[] = [
       const o = await getOracleSnapshot();
       const amountXlm = Math.min(500, Math.max(1, Number(args.amountXlm)));
       const amountUsd = amountXlm * (o.crypto.xlmUsd || 0);
-      await checkSpendGuardrailsAsync(cfg, {
+      // Reserve daily-cap headroom before moving value; confirm on
+      // success, release on failure (holds expire if the process dies).
+      const reserved = await reserveAgentPayment(cfg, {
         amountUsd,
         linkId: String(args.linkId),
         humanConfirmed: args.humanConfirmed === true,
       });
-      const result = await runRouterDemoPayExistingLink({
-        linkId: String(args.linkId),
-        amountXlm,
-      });
-      await recordSpendUsdAsync(amountUsd);
+      if (!reserved.ok) throw new Error(reserved.error);
+      let result;
+      try {
+        result = await runRouterDemoPayExistingLink({
+          linkId: String(args.linkId),
+          amountXlm,
+        });
+      } catch (err) {
+        await releaseAgentPayment(reserved.reservation);
+        throw err;
+      }
+      await confirmAgentPayment(reserved.reservation);
       return serializeBigInts({
         network: "stellar:testnet",
         signer: "testnet demo signer (ephemeral, no real funds)",

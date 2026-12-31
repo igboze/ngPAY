@@ -116,6 +116,51 @@ export function authorizeMcpRequest(
   return allow;
 }
 
+/* ------------------------- admin endpoint auth -------------------------- */
+/**
+ * Auth model for /api/admin/* (sweep recovery, src/lib/sweep-recovery.ts):
+ * - Authorization: Bearer <NGPAY_ADMIN_API_KEY> (dedicated server-only env,
+ *   never the MCP key, never logged).
+ * - FAILS CLOSED: if NGPAY_ADMIN_API_KEY is unset the endpoint refuses
+ *   every request with 503 — there is no public-reads opt-in here, ever.
+ *   The admin key can trigger settler sweeps (bounded on-chain to a link's
+ *   configured destinations), so it is operator-only surface.
+ */
+export interface AdminAuthConfig {
+  apiKey: string; // server-only, never logged
+}
+
+export function loadAdminAuthConfig(
+  env: Record<string, string | undefined> = process.env
+): AdminAuthConfig {
+  return { apiKey: (env.NGPAY_ADMIN_API_KEY || "").trim() };
+}
+
+export function authorizeAdminRequest(
+  cfg: AdminAuthConfig,
+  authHeader: string | null | undefined
+): AuthDecision {
+  if (!cfg.apiKey) {
+    return {
+      allowed: false,
+      status: 503,
+      code: "admin_auth_not_configured",
+      error:
+        "Admin endpoint is disabled: NGPAY_ADMIN_API_KEY is not set on the server. Set it (wrangler secret put NGPAY_ADMIN_API_KEY) and send Authorization: Bearer <key>. See docs/x402-mcp.md.",
+    };
+  }
+  const token = bearerToken(authHeader);
+  if (!token || !constantTimeEqual(token, cfg.apiKey)) {
+    return {
+      allowed: false,
+      status: 401,
+      code: "admin_unauthorized",
+      error: "This endpoint requires Authorization: Bearer <NGPAY_ADMIN_API_KEY>.",
+    };
+  }
+  return allow;
+}
+
 /* --------------------------- rate limiting ------------------------------ */
 /**
  * Fixed-window limiter, in-process per Worker isolate. This bounds abuse
@@ -125,6 +170,7 @@ export function authorizeMcpRequest(
 export interface RateLimitConfig {
   mcpPerMinute: number;
   x402PerMinute: number;
+  adminPerMinute: number;
 }
 
 export function loadRateLimitConfig(
@@ -137,6 +183,7 @@ export function loadRateLimitConfig(
   return {
     mcpPerMinute: n(env.MCP_RATE_LIMIT_PER_MINUTE, 60),
     x402PerMinute: n(env.X402_RATE_LIMIT_PER_MINUTE, 30),
+    adminPerMinute: n(env.ADMIN_RATE_LIMIT_PER_MINUTE, 30),
   };
 }
 
@@ -168,7 +215,10 @@ export class FixedWindowRateLimiter {
 }
 
 const limiters = new Map<string, FixedWindowRateLimiter>();
-export function rateLimiterFor(scope: "mcp" | "x402", limitPerMinute: number): FixedWindowRateLimiter {
+export function rateLimiterFor(
+  scope: "mcp" | "x402" | "admin",
+  limitPerMinute: number
+): FixedWindowRateLimiter {
   const k = `${scope}:${limitPerMinute}`;
   let l = limiters.get(k);
   if (!l) {

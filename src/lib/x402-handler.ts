@@ -3,9 +3,12 @@
  *
  * Flow (x402 v2, exact scheme on Stellar):
  *  1. No PAYMENT-SIGNATURE header -> HTTP 402 + PAYMENT-REQUIRED header.
- *  2. With header -> verify + settle via Built on Stellar facilitator
- *     (or labelled mock verifier when no facilitator key is configured),
- *     replay-check the proof, then deliver the resource with a receipt.
+ *  2. With header -> reserve daily-cap headroom + the payment proof in
+ *     the agent store (Durable Object; KV/memory fallback), verify +
+ *     settle via Built on Stellar facilitator (or labelled mock verifier
+ *     when no facilitator key is configured), confirm the reservation,
+ *     then deliver the resource with a receipt. Any settlement failure
+ *     releases the reservation: proof and cap headroom are not burned.
  *
  * Settlement design: payTo is always the router contract C... address.
  * Settling directly to a link's CAP-84 W... muxed address was rejected by
@@ -19,20 +22,24 @@
  * the link's wallet/savings/spend destinations. The receipt claims
  * `settlement: "executed_split"` ONLY when that sweep tx is confirmed;
  * mock mode, a missing NGPAY_SETTLER_SECRET, or a failed/unconfirmed sweep
- * keep the honest allocation-only wording (see docs/x402-mcp.md).
+ * keep the honest allocation-only wording (see docs/x402-mcp.md). A
+ * non-executed sweep after settlement persists a pending recovery record
+ * (src/lib/sweep-recovery.ts) so the stranded amount can be retried with
+ * the same settlementRef via the authenticated admin endpoint, plus a
+ * bounded opportunistic auto-retry of older pending records.
  */
 import { NextRequest, NextResponse } from "next/server";
 import {
   buildPaymentRequirements,
-  checkSpendGuardrailsAsync,
-  claimProofIdAsync,
+  confirmAgentPayment,
   decodeHeader,
   encodeHeader,
   facilitatorVerifyAndSettle,
   humanError,
   loadAgentPaymentConfig,
   proofIdFor,
-  recordSpendUsdAsync,
+  releaseAgentPayment,
+  reserveAgentPayment,
   splitAtomic,
   verifyMockPayment,
 } from "./agent-payments";
@@ -40,6 +47,10 @@ import { getOracleSnapshot, getRouterLinkById } from "./orbit-service";
 import { STELLAR_CONFIG, stellarExpertTxUrl } from "./stellar-config";
 import { clientKey, loadRateLimitConfig, rateLimiterFor } from "./agent-security";
 import { executeSplitAfterSettlement } from "./executed-split";
+import {
+  maybeAutoRetryOldestPending,
+  recordSweepOutcomeSafe,
+} from "./sweep-recovery";
 
 export async function handleX402Resource(
   req: NextRequest,
@@ -101,14 +112,6 @@ export async function handleX402Resource(
       );
     }
 
-    // Guardrails before any settlement attempt.
-    await checkSpendGuardrailsAsync(cfg, {
-      amountUsd: cfg.priceUsd,
-      linkId: opts.linkId,
-      recipient: linkAddress || payTo,
-      humanConfirmed: req.headers.get("x-human-confirmed") === "true",
-    });
-
     let payload: unknown;
     try {
       payload = decodeHeader(signature);
@@ -119,35 +122,50 @@ export async function handleX402Resource(
       );
     }
 
-    // Replay protection: one proof unlocks one delivery.
+    // Guardrails + reserve BEFORE settlement: daily-cap headroom and the
+    // payment proof are held atomically (Durable Object store), so
+    // concurrent payments cannot overshoot the cap or double-deliver,
+    // and a failed settlement releases both instead of burning them.
     const proofId = proofIdFor(payload);
-    if (!(await claimProofIdAsync(proofId))) {
+    const reserved = await reserveAgentPayment(cfg, {
+      amountUsd: cfg.priceUsd,
+      linkId: opts.linkId,
+      recipient: linkAddress || payTo,
+      humanConfirmed: req.headers.get("x-human-confirmed") === "true",
+      proofId,
+    });
+    if (!reserved.ok) {
       return NextResponse.json(
-        {
-          error: "This payment proof has already been used. Pay again for another delivery.",
-          code: "replay_rejected",
-        },
+        { error: reserved.error, code: reserved.code },
         { status: 409 }
       );
     }
+    const reservation = reserved.reservation;
 
     let txHash: string | null = null;
     let payer: string | null = null;
-    if (cfg.mode === "mock") {
-      payer = verifyMockPayment(payload, requirements).payer;
-      txHash = null; // never fabricate an on-chain hash
-    } else {
-      const settled = await facilitatorVerifyAndSettle(cfg, payload, requirements);
-      if (!settled.success) {
-        return NextResponse.json(
-          { error: settled.errorReason || "Payment could not be settled.", code: "settlement_failed" },
-          { status: 402, headers: { "PAYMENT-REQUIRED": encodeHeader(challenge) } }
-        );
+    try {
+      if (cfg.mode === "mock") {
+        payer = verifyMockPayment(payload, requirements).payer;
+        txHash = null; // never fabricate an on-chain hash
+      } else {
+        const settled = await facilitatorVerifyAndSettle(cfg, payload, requirements);
+        if (!settled.success) {
+          await releaseAgentPayment(reservation);
+          return NextResponse.json(
+            { error: settled.errorReason || "Payment could not be settled.", code: "settlement_failed" },
+            { status: 402, headers: { "PAYMENT-REQUIRED": encodeHeader(challenge) } }
+          );
+        }
+        txHash = settled.transaction || null;
+        payer = settled.payer || null;
       }
-      txHash = settled.transaction || null;
-      payer = settled.payer || null;
+    } catch (err) {
+      await releaseAgentPayment(reservation);
+      throw err;
     }
-    await recordSpendUsdAsync(cfg.priceUsd);
+    // Settlement succeeded: burn the proof + make the spend durable.
+    await confirmAgentPayment(reservation);
 
     // Executed split: sweep the just-settled amount out of the router to
     // the link's destinations. Never throws and never blocks delivery —
@@ -160,6 +178,31 @@ export async function handleX402Resource(
       settlementTxHash: txHash,
       splitBps,
     });
+
+    // Sweep recovery bookkeeping: a failed/unconfirmed/unconfigured sweep
+    // after settlement persists a pending recovery record (same
+    // settlementRef, idempotent retry via the admin endpoint); a
+    // confirmed sweep marks it recovered. Never throws, never blocks
+    // delivery. Mock mode records nothing (no funds moved).
+    const sweepRecovery = await recordSweepOutcomeSafe({
+      mode: cfg.mode,
+      linkId: opts.linkId || null,
+      asset: requirements.asset,
+      amountAtomic: requirements.amount,
+      settlementTxHash: txHash,
+      routerContractId: payTo,
+      result: executedSplit,
+    });
+
+    // Bounded opportunistic healing: at most one older pending record,
+    // cooldown/attempt-capped, settler-configured only, failure never
+    // affects this request. See maybeAutoRetryOldestPending.
+    const autoRetry =
+      cfg.mode === "facilitator"
+        ? await maybeAutoRetryOldestPending({
+            excludeSettlementRef: sweepRecovery.settlementRef,
+          })
+        : null;
 
     const totalAtomic = BigInt(requirements.amount);
     // When the sweep executed, the contract's breakdown is authoritative
@@ -191,6 +234,19 @@ export async function handleX402Resource(
           ? "router_attributed_to_link"
           : "router",
       executedSplit,
+      // Recovery record for this settlement (pending = stranded in the
+      // router, retryable with the same settlementRef; durable=false
+      // means the memory fallback is in use and the record is NOT
+      // restart-safe). See docs/x402-mcp.md "Sweep recovery".
+      sweepRecovery,
+      sweepAutoRetry: autoRetry
+        ? {
+            attempted: true,
+            settlementRef: autoRetry.record.settlementRef,
+            terminal: autoRetry.terminal,
+            reason: autoRetry.reason,
+          }
+        : { attempted: false },
       payTo,
       payer,
       amountUsd: cfg.priceUsd,
@@ -207,7 +263,7 @@ export async function handleX402Resource(
             ? "Simulated allocation (mock mode). No funds moved."
             : executedSplit.executed
               ? `Executed on-chain: settled to the ngPAY router, then swept to this link's wallet/savings/spend destinations (sweep tx ${executedSplit.sweepTxHash}). Amounts are the contract's breakdown.`
-              : "Settled to the ngPAY router contract and attributed to this link; this is the link allocation of the settled amount, not yet an executed on-chain split (see executedSplit.reason and docs/x402-mcp.md).",
+              : "Settled to the ngPAY router contract and attributed to this link; this is the link allocation of the settled amount, not yet an executed on-chain split (see executedSplit.reason; a pending sweep-recovery record is persisted for idempotent retry — see sweepRecovery and docs/x402-mcp.md).",
       },
       txHash,
       explorerUrl: txHash ? stellarExpertTxUrl(txHash) : null,
