@@ -70,9 +70,9 @@ interface DemoResult {
 }
 
 const PRESETS = [
-  { label: "Freelancer", w: 60, y: 25, s: 15 },
+  { label: "Mostly spend", w: 60, y: 25, s: 15 },
   { label: "Balanced", w: 50, y: 30, s: 20 },
-  { label: "Save More", w: 30, y: 50, s: 20 },
+  { label: "Save more", w: 30, y: 50, s: 20 },
 ];
 
 export default function LinksPage() {
@@ -99,9 +99,9 @@ export default function LinksPage() {
 
   // Clean empty initial inputs — no demo pre-fills (explicit "Load example" populates sample data)
   const [title, setTitle] = useState("");
-  const [mode, setMode] = useState<"PayForMe" | "FreelancerInvoice" | "GroupPool">(
-    "FreelancerInvoice"
-  );
+  const [mode, setMode] = useState<
+    "PayForMe" | "FreelancerInvoice" | "GroupPool"
+  >("FreelancerInvoice");
   const [targetFiat, setTargetFiat] = useState("");
   const [testPayFiat, setTestPayFiat] = useState("");
   const [walletPct, setWalletPct] = useState(60);
@@ -150,13 +150,13 @@ export default function LinksPage() {
         setLinksError(null);
       } catch {
         setLinksError(
-          "We couldn't load the testnet links list just now. This is a loading problem — your links still exist on Stellar Testnet."
+          "We could not load your links just now. Nothing is lost — your links are still there. Tap retry in a moment.",
         );
       } finally {
         setLinksLoading(false);
       }
     },
-    [publicKey]
+    [publicKey],
   );
 
   useEffect(() => {
@@ -186,8 +186,8 @@ export default function LinksPage() {
     if (typeof navigator !== "undefined" && navigator.share) {
       try {
         await navigator.share({
-          title: `Pay ${linkTitle} — ngPAY Orbit`,
-          text: `Pay "${linkTitle}" via ngPAY Orbit`,
+          title: `Pay for ${linkTitle}`,
+          text: `Here is my payment link for "${linkTitle}" — tap to pay:`,
           url,
         });
         return;
@@ -225,18 +225,36 @@ export default function LinksPage() {
   const amountFmt = formatFiatFirstFromXlm(
     computedXlm,
     { ngnPerUsd, xlmUsd },
-    currency
+    currency,
   );
-  const feeFmt = formatFiatFirstFromXlm(feeXlm, { ngnPerUsd, xlmUsd }, currency);
+  const feeFmt = formatFiatFirstFromXlm(
+    feeXlm,
+    { ngnPerUsd, xlmUsd },
+    currency,
+  );
+
+  // Live preview in both currencies, whichever one the user typed in.
+  const previewUsd = amountValid
+    ? currency === "USD"
+      ? activeFiatNum
+      : activeFiatNum / ngnPerUsd
+    : 0;
+  const previewNgn = amountValid
+    ? currency === "NGN"
+      ? activeFiatNum
+      : activeFiatNum * ngnPerUsd
+    : 0;
+  const pocketPreview = (pct: number) =>
+    `${formatUsd(previewUsd * (pct / 100))} · ${formatNgn(previewNgn * (pct / 100))}`;
 
   const effectiveSavingsAddr = savingsWallet.trim() || publicKey || "";
   const effectiveSpendAddr = spendWallet.trim() || publicKey || "";
 
   const savingsAddrErr = savingsWallet.trim()
-    ? validateStellarAddress(savingsWallet, "Savings destination wallet")
+    ? validateStellarAddress(savingsWallet, "Save pocket address")
     : null;
   const spendAddrErr = spendWallet.trim()
-    ? validateStellarAddress(spendWallet, "Spend destination wallet")
+    ? validateStellarAddress(spendWallet, "Send-home pocket address")
     : null;
 
   const handleRequestSubmit = (e: React.FormEvent) => {
@@ -248,24 +266,25 @@ export default function LinksPage() {
     if (title.trim().length < 2) {
       setError({
         code: "INVALID_TITLE",
-        message: "Add a short title so the payer knows what this link is for.",
-        nextStep: "For example: 'April Design Invoice' or 'Family Groceries'.",
+        message: "Give your link a name so whoever pays knows what it is for.",
+        nextStep: "For example: 'Logo design for Ada' or 'Mum\'s groceries'.",
       });
       return;
     }
     if (!amountValid) {
       setError({
         code: "INVALID_AMOUNT",
-        message: `Enter a valid amount in ${currency}.`,
-        nextStep: "Amount must be greater than zero.",
+        message: `How much are you hoping to get? Enter an amount in ${currency}.`,
+        nextStep:
+          "It just needs to be more than zero — people can pay in parts.",
       });
       return;
     }
     if (splitSum !== 100) {
       setError({
         code: "INVALID_SPLIT",
-        message: "Your Wallet, Savings, and Spend percentages must add up to 100%.",
-        nextStep: `Currently ${splitSum}%. Adjust one of the three boxes or pick a preset.`,
+        message: "Your Spend, Save and Send-home pockets must add up to 100%.",
+        nextStep: `They add up to ${splitSum}% right now. Nudge one pocket up or down — or tap a ready-made mix above.`,
       });
       return;
     }
@@ -274,7 +293,8 @@ export default function LinksPage() {
         setError({
           code: "INVALID_ADDRESS",
           message: savingsAddrErr,
-          nextStep: "Fix the Savings wallet address or leave it blank to use your connected wallet.",
+          nextStep:
+            "Check that Save address, or clear the box and the money will come to you instead.",
         });
         return;
       }
@@ -282,7 +302,8 @@ export default function LinksPage() {
         setError({
           code: "INVALID_ADDRESS",
           message: spendAddrErr,
-          nextStep: "Fix the Spend wallet address or leave it blank to use your connected wallet.",
+          nextStep:
+            "Check that Send-home address, or clear the box and the money will come to you instead.",
         });
         return;
       }
@@ -341,7 +362,10 @@ export default function LinksPage() {
         });
         const data = await res.json();
         if (!res.ok) {
-          throw new Error(data?.error || "Testnet payment split failed.");
+          throw new Error(
+            data?.error ||
+              "That practice payment did not go through. Try again.",
+          );
         }
         setDemoResult(data);
         setDecodeInput(data.muxedAddress);
@@ -395,16 +419,33 @@ export default function LinksPage() {
     <div className="space-y-7">
       <div className="space-y-1.5">
         <div className="mono-label text-[#34D399]">
-          Orbit Links · Live on Stellar Testnet
+          Get paid · Practice mode — no real money yet
         </div>
         <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-[#F3F7F5]">
-          Create a payment link in seconds.
+          Get paid. Your money sorts itself.
         </h1>
         <p className="text-sm sm:text-base text-[#9FB3AA] max-w-2xl">
-          Share one link with any client or family member. Every incoming
-          payment splits automatically into your Wallet, Savings, and Spend
-          destinations.
+          Make one link and send it to whoever is paying you — a client, family,
+          anyone. Every payment that lands is divided for you into three
+          pockets: <strong className="text-[#F3F7F5]">Spend</strong> for
+          everyday money, <strong className="text-[#F3F7F5]">Save</strong> to
+          put aside, and <strong className="text-[#F3F7F5]">Send home</strong>{" "}
+          for family.
         </p>
+        <ol className="flex flex-wrap gap-2 pt-1 text-xs font-semibold text-[#9FB3AA]">
+          {[
+            "1 · Name it & set your goal",
+            "2 · Choose your pockets",
+            "3 · Share your link",
+          ].map((step) => (
+            <li
+              key={step}
+              className="px-3 py-1.5 rounded-full bg-[#0B1210] border border-white/[0.1] text-[#F3F7F5]"
+            >
+              {step}
+            </li>
+          ))}
+        </ol>
       </div>
 
       {/* P0 #4: Upfront Wallet-Gate Signposting BEFORE the form */}
@@ -414,12 +455,12 @@ export default function LinksPage() {
             <Wallet className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" />
             <div>
               <strong className="text-[#F3F7F5]">
-                You&apos;ll connect a Stellar wallet to create this — about 30
-                seconds.
+                One last thing before your link goes live: connect your wallet —
+                about 30 seconds.
               </strong>{" "}
               <span className="text-[#9FB3AA]">
-                Don&apos;t have one? You can create a free Testnet demo wallet
-                inside the connect menu.
+                No wallet yet? Start free with practice money — no sign-up, no
+                card.
               </span>
             </div>
           </div>
@@ -429,7 +470,7 @@ export default function LinksPage() {
             className="min-h-[42px] px-4 py-2 rounded-xl bg-[#10B981] hover:bg-[#34D399] text-[#050908] font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition"
           >
             <HelpCircle className="w-3.5 h-3.5" />
-            Connect or Start Wallet
+            Get started free
           </button>
         </div>
       )}
@@ -453,7 +494,7 @@ export default function LinksPage() {
                 }`}
               >
                 <Wallet className="w-3.5 h-3.5" />
-                Create a Link
+                Make my link
               </button>
               <button
                 type="button"
@@ -468,7 +509,7 @@ export default function LinksPage() {
                 }`}
               >
                 <Play className="w-3.5 h-3.5" />
-                See How Splitting Works
+                Try it with practice money
               </button>
             </div>
 
@@ -478,53 +519,58 @@ export default function LinksPage() {
               className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#050908] hover:bg-white/[0.06] border border-white/[0.12] text-xs font-semibold text-[#34D399] inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              Load example
+              Fill in an example for me
             </button>
           </div>
 
           {tab === "simulate" && (
             <p className="text-xs text-[#9FB3AA] bg-[#050908] border border-white/[0.08] rounded-xl p-3.5 leading-relaxed">
-              Want to watch an automatic 3-way split happen without connecting a
-              wallet? Enter a sample title and amount below to run a one-click
-              Stellar Testnet demo payment.
+              Curious how it feels? Name a pretend payment below and watch it
+              sort itself into Spend, Save and Send home — practice money only,
+              no wallet needed.
             </p>
           )}
 
           <form onSubmit={handleRequestSubmit} className="space-y-5">
+            <h2 className="text-sm font-extrabold text-[#F3F7F5]">
+              Step 1 · What are you getting paid for?
+            </h2>
             <div className="grid sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-[#9FB3AA] mb-1.5">
-                  Payment title
+                  Name your link
                 </label>
                 <input
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   required
                   maxLength={60}
-                  placeholder="e.g. Lagos Design Invoice"
+                  placeholder="e.g. Logo design for Ada"
                   className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.12] text-sm text-[#F3F7F5] placeholder:text-[#9FB3AA]/55 outline-none focus:border-[#10B981]"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-[#9FB3AA] mb-1.5">
-                  What is this link for?
+                  Who is it for?
                 </label>
                 <select
                   value={mode}
                   onChange={(e) =>
                     setMode(
                       e.target.value as
-                        | "PayForMe"
-                        | "FreelancerInvoice"
-                        | "GroupPool"
+                        "PayForMe" | "FreelancerInvoice" | "GroupPool",
                     )
                   }
                   className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.12] text-sm text-[#F3F7F5] outline-none focus:border-[#10B981]"
                 >
-                  <option value="FreelancerInvoice">Freelancer Invoice</option>
-                  <option value="PayForMe">Family / Pay-for-Me Request</option>
-                  <option value="GroupPool">Group Pool</option>
+                  <option value="FreelancerInvoice">
+                    Work I did — send a bill
+                  </option>
+                  <option value="PayForMe">
+                    Family &amp; friends chipping in
+                  </option>
+                  <option value="GroupPool">Group collection</option>
                 </select>
               </div>
             </div>
@@ -534,8 +580,8 @@ export default function LinksPage() {
               <div className="flex items-center justify-between gap-2">
                 <label className="block text-xs font-medium text-[#9FB3AA]">
                   {tab === "create"
-                    ? `Goal amount (${currency} · Testnet demo)`
-                    : `Sample payment amount (${currency} · Testnet demo)`}
+                    ? `How much are you hoping to get? (${currency})`
+                    : `Pretend payment amount (${currency})`}
                 </label>
                 <div className="inline-flex rounded-lg bg-[#050908] border border-white/[0.1] p-0.5 font-mono text-[11px]">
                   {(["USD", "NGN"] as const).map((cur) => (
@@ -574,24 +620,32 @@ export default function LinksPage() {
                     className="w-full min-h-[44px] pl-8 pr-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.12] font-mono text-sm text-[#F3F7F5] placeholder:text-[#9FB3AA]/55 outline-none focus:border-[#10B981]"
                   />
                 </div>
-              {tab === "create" && (
-                <p className="text-xs text-[#9FB3AA]">
-                  This is a <strong className="text-[#F3F7F5]">goal, not a fixed price</strong>:
-                  clients can pay any amount, in parts, up to or over the goal —
-                  the link stays open either way.
-                </p>
-              )}
-              <div className="text-xs font-mono text-[#9FB3AA] break-words min-w-0">
-                {amountValid ? (
+                {tab === "create" && (
+                  <p className="text-xs text-[#9FB3AA]">
+                    This is a{" "}
+                    <strong className="text-[#F3F7F5]">
+                      goal, not a fixed price
+                    </strong>
+                    : people can pay any amount, in parts, even over the goal —
+                    your link stays open either way.
+                  </p>
+                )}
+                <div className="text-xs font-mono text-[#9FB3AA] break-words min-w-0">
+                  {amountValid ? (
                     <>
                       ≈{" "}
                       <span className="text-[#F3F7F5]">
                         {amountFmt.secondaryFiat}
                       </span>{" "}
-                      · <span className="text-[#F59E0B]">{amountFmt.xlmText}</span>
+                      ·{" "}
+                      <span className="text-[#F59E0B]">
+                        {amountFmt.xlmText}
+                      </span>
                     </>
                   ) : (
-                    <span>Enter an amount in {currency} to see XLM equivalent</span>
+                    <span>
+                      Type an amount and we will show it in dollars and naira
+                    </span>
                   )}
                 </div>
               </div>
@@ -601,23 +655,21 @@ export default function LinksPage() {
             {tab === "create" && (
               <div className="rounded-2xl bg-[#050908] border border-white/[0.08] p-4 space-y-2">
                 <span className="mono-label text-[#F3F7F5]">
-                  What will clients pay in?
+                  Step 2 · How will they pay you?
                 </span>
                 <div className="grid sm:grid-cols-2 gap-2">
-                  {(
-                    [
-                      {
-                        a: "USDC" as const,
-                        title: "USDC — digital dollars",
-                        body: "Best for clients and AI agents paying in USDC. Agent (x402) payments split automatically across your three destinations.",
-                      },
-                      {
-                        a: "XLM" as const,
-                        title: "XLM — Stellar test tokens",
-                        body: "Best for trying it out: free Testnet tokens, paid directly from this checkout page.",
-                      },
-                    ]
-                  ).map((opt) => (
+                  {[
+                    {
+                      a: "USDC" as const,
+                      title: "Dollars (USDC)",
+                      body: "Pick this if clients pay you in dollars. Each payment still sorts itself into your three pockets.",
+                    },
+                    {
+                      a: "XLM" as const,
+                      title: "Stellar (XLM)",
+                      body: "Pick this to try it out today — people pay with free practice tokens right from your link.",
+                    },
+                  ].map((opt) => (
                     <button
                       key={opt.a}
                       type="button"
@@ -639,14 +691,19 @@ export default function LinksPage() {
                   ))}
                 </div>
                 {linkAsset === "USDC" && (
-                  <p className="text-xs text-[#9FB3AA] leading-relaxed">
-                    One setup note: each destination wallet must first{" "}
-                    <strong className="text-[#F3F7F5]">accept USDC</strong>{" "}
-                    (Stellar calls this a trustline) before USDC can land in
-                    it. The free Testnet demo wallet does this for you; for
-                    your own wallet, add a USDC trustline in your wallet app
-                    first.
-                  </p>
+                  <details className="text-xs text-[#9FB3AA] leading-relaxed group">
+                    <summary className="list-none cursor-pointer inline-flex items-center gap-1 text-[#34D399] font-semibold">
+                      One thing to set up before dollars can land
+                      <ChevronDown className="w-3.5 h-3.5 transition-transform group-open:rotate-180" />
+                    </summary>
+                    <p className="pt-1.5">
+                      Each pocket&apos;s wallet has to say &ldquo;yes, I accept
+                      dollars&rdquo; once before USDC can land in it (Stellar
+                      calls this a trustline). The free practice wallet does
+                      this for you; in your own wallet app, add USDC first — it
+                      takes a minute.
+                    </p>
+                  </details>
                 )}
               </div>
             )}
@@ -654,7 +711,7 @@ export default function LinksPage() {
             <div className="rounded-2xl bg-[#050908] border border-white/[0.08] p-4 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="mono-label text-[#F3F7F5]">
-                  How Incoming Payments Split
+                  Where should each payment go?
                 </span>
                 <div className="flex flex-wrap gap-1.5">
                   {PRESETS.map((p) => (
@@ -687,27 +744,37 @@ export default function LinksPage() {
                 amounts={
                   amountValid
                     ? {
-                        wallet:
-                          currency === "NGN"
-                            ? formatNgn(activeFiatNum * (walletPct / 100))
-                            : formatUsd(activeFiatNum * (walletPct / 100)),
-                        yield:
-                          currency === "NGN"
-                            ? formatNgn(activeFiatNum * (savingsPct / 100))
-                            : formatUsd(activeFiatNum * (savingsPct / 100)),
-                        spend:
-                          currency === "NGN"
-                            ? formatNgn(activeFiatNum * (spendPct / 100))
-                            : formatUsd(activeFiatNum * (spendPct / 100)),
+                        wallet: pocketPreview(walletPct),
+                        yield: pocketPreview(savingsPct),
+                        spend: pocketPreview(spendPct),
                       }
                     : undefined
                 }
               />
 
+              <p
+                className="text-xs text-[#9FB3AA] leading-relaxed"
+                aria-live="polite"
+              >
+                {amountValid ? (
+                  <>
+                    If someone pays{" "}
+                    <strong className="text-[#F3F7F5] font-mono">
+                      {formatUsd(previewUsd)} ({formatNgn(previewNgn)})
+                    </strong>
+                    , you would get {pocketPreview(walletPct)} to spend,{" "}
+                    {pocketPreview(savingsPct)} put aside, and{" "}
+                    {pocketPreview(spendPct)} for home — automatically.
+                  </>
+                ) : (
+                  "Set a goal above and this preview shows, in dollars and naira, what lands in each pocket."
+                )}
+              </p>
+
               <div className="grid grid-cols-3 gap-2.5 pt-1">
                 <div>
                   <label className="block font-mono text-[11px] uppercase tracking-wider text-[#10B981] mb-1">
-                    Wallet %
+                    Send home %
                   </label>
                   <input
                     type="number"
@@ -720,7 +787,7 @@ export default function LinksPage() {
                 </div>
                 <div>
                   <label className="block font-mono text-[11px] uppercase tracking-wider text-[#34D399] mb-1">
-                    Savings %
+                    Save %
                   </label>
                   <input
                     type="number"
@@ -733,7 +800,7 @@ export default function LinksPage() {
                 </div>
                 <div>
                   <label className="block font-mono text-[11px] uppercase tracking-wider text-[#F59E0B] mb-1">
-                    Spend %
+                    Send home %
                   </label>
                   <input
                     type="number"
@@ -749,25 +816,26 @@ export default function LinksPage() {
               <p className="text-xs text-[#9FB3AA] flex items-start gap-1.5">
                 <Info className="w-3.5 h-3.5 text-[#34D399] shrink-0 mt-0.5" />
                 <span>
-                  <strong>Savings</strong> sends that slice to a separate
-                  savings wallet you control. No interest or yield rate is
-                  promised on Testnet.
+                  <strong>Save</strong> puts that slice aside in a wallet you
+                  control. It does not earn interest — nobody here promises
+                  returns.
                 </span>
               </p>
               {tab === "create" &&
                 !savingsWallet.trim() &&
                 !spendWallet.trim() && (
                   <p className="text-xs text-[#F59E0B] leading-relaxed">
-                    Honest note: with no separate Savings/Spend wallets added
-                    below, all three slices land in your one wallet — the
-                    split is recorded on-chain, but it only separates money
-                    once you add different destination wallets.
+                    Heads-up: unless you add different addresses below, all
+                    three pockets land in your one wallet. The split is still
+                    recorded — it only separates the money once each pocket has
+                    its own home.
                   </p>
                 )}
 
               {splitSum !== 100 && (
                 <div className="text-xs font-mono text-[#F59E0B]">
-                  Current total: {splitSum}% — adjust to 100% to continue.
+                  Your pockets add up to {splitSum}% — make them total 100% to
+                  continue.
                 </div>
               )}
             </div>
@@ -776,25 +844,28 @@ export default function LinksPage() {
               <details className="rounded-xl bg-[#050908] border border-white/[0.08] px-4 py-3 group">
                 <summary className="list-none cursor-pointer flex items-center justify-between text-xs text-[#9FB3AA] hover:text-[#F3F7F5]">
                   <span>
-                    Optional: Send Savings &amp; Spend slices to different
-                    wallets
+                    Optional: send Save or Send-home money to someone else
                   </span>
                   <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" />
                 </summary>
                 <div className="space-y-3 pt-3">
                   <p className="text-xs text-[#9FB3AA]">
-                    Leave blank to route all three pockets safely to your own
-                    connected wallet ({publicKey ? shortenStellar(publicKey, 5) : "after you connect"}).
+                    Leave these blank and everything comes to you (
+                    {publicKey
+                      ? shortenStellar(publicKey, 5)
+                      : "once you connect"}
+                    ). Add an address only if that pocket should go straight to
+                    another person — for example, Send home to your mum.
                   </p>
                   <div className="grid sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block font-mono text-[11px] text-[#34D399] uppercase mb-1">
-                        Savings Wallet (Optional · G...)
+                        Save pocket goes to (optional)
                       </label>
                       <input
                         value={savingsWallet}
                         onChange={(e) => setSavingsWallet(e.target.value)}
-                        placeholder="GABC… (optional)"
+                        placeholder="Their wallet address (starts with G)"
                         className="w-full min-h-[42px] px-3 py-2 rounded-lg bg-[#0B1210] border border-white/[0.12] font-mono text-xs text-[#F3F7F5] placeholder:text-[#9FB3AA]/50"
                       />
                       {savingsAddrErr && (
@@ -805,12 +876,12 @@ export default function LinksPage() {
                     </div>
                     <div>
                       <label className="block font-mono text-[11px] text-[#F59E0B] uppercase mb-1">
-                        Spend Wallet (Optional · G...)
+                        Send-home pocket goes to (optional)
                       </label>
                       <input
                         value={spendWallet}
                         onChange={(e) => setSpendWallet(e.target.value)}
-                        placeholder="GDEF… (optional)"
+                        placeholder="Their wallet address (starts with G)"
                         className="w-full min-h-[42px] px-3 py-2 rounded-lg bg-[#0B1210] border border-white/[0.12] font-mono text-xs text-[#F3F7F5] placeholder:text-[#9FB3AA]/50"
                       />
                       {spendAddrErr && (
@@ -850,28 +921,28 @@ export default function LinksPage() {
             >
               {busy
                 ? tab === "create"
-                  ? "Creating Payment Link..."
-                  : "Running Testnet Split (~15s)..."
+                  ? "Making your link…"
+                  : "Sorting your practice payment…"
                 : tab === "create"
-                ? canSign
-                  ? `Review & Create Link · ${shortenStellar(publicKey || "", 4)}`
-                  : "Connect Wallet & Create Link"
-                : `Review & Run Testnet Split`}
+                  ? canSign
+                    ? "Step 3 · Check & make my link"
+                    : "Get started & make my link"
+                  : "Try a practice payment"}
             </button>
 
             {walletTxResult && (
               <div className="rounded-2xl bg-[#10B981]/10 border border-[#10B981]/35 p-4 space-y-3 text-xs">
                 <div className="flex items-center gap-2 font-bold text-[#34D399]">
                   <CheckCircle2 className="w-4 h-4" />
-                  Payment Link #{walletTxResult.linkId} is ready to share
-                  (Stellar Testnet).
+                  Your link is ready — send it to whoever is paying you.
+                  (Practice mode, link #{walletTxResult.linkId}.)
                 </div>
                 <div className="flex flex-wrap gap-2.5">
                   <Link
                     href={`/pay/${walletTxResult.linkId}`}
                     className="min-h-[38px] px-3.5 py-2 rounded-lg bg-[#10B981] text-[#050908] font-bold inline-flex items-center gap-1"
                   >
-                    Open Checkout
+                    See what they will see
                     <ArrowUpRight className="w-3.5 h-3.5" />
                   </Link>
                   <button
@@ -881,8 +952,8 @@ export default function LinksPage() {
                   >
                     <Share2 className="w-3.5 h-3.5 text-[#34D399]" />
                     {copied === `share-${walletTxResult.linkId}`
-                      ? "Link Copied"
-                      : "Share Link"}
+                      ? "Copied — paste it anywhere"
+                      : "Share my link"}
                   </button>
                   <a
                     href={walletTxResult.explorerUrl}
@@ -890,7 +961,8 @@ export default function LinksPage() {
                     rel="noreferrer"
                     className="min-h-[38px] px-3 py-2 rounded-lg bg-[#050908] text-[#38BDF8] hover:underline font-mono inline-flex items-center gap-1"
                   >
-                    Verify on Ledger ({shortenStellar(walletTxResult.hash, 5)})
+                    See proof it worked (
+                    {shortenStellar(walletTxResult.hash, 5)})
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 </div>
@@ -902,13 +974,14 @@ export default function LinksPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="flex items-center gap-2 font-bold text-[#34D399]">
                     <CheckCircle2 className="w-4 h-4" />
-                    Testnet Split Settled — Link #{demoResult.linkId}
+                    Done — your practice payment sorted itself (link #
+                    {demoResult.linkId})
                   </span>
                   <Link
                     href={`/pay/${demoResult.linkId}`}
                     className="text-[#F59E0B] hover:underline font-semibold"
                   >
-                    Open Checkout →
+                    See what payers see →
                   </Link>
                 </div>
 
@@ -918,13 +991,13 @@ export default function LinksPage() {
                   spendPct={spendPct}
                   amounts={{
                     wallet: `${formatPrimaryFiat(
-                      fromStroops(demoResult.split.to_wallet)
+                      fromStroops(demoResult.split.to_wallet),
                     )} (${fromStroops(demoResult.split.to_wallet).toFixed(1)} XLM)`,
                     yield: `${formatPrimaryFiat(
-                      fromStroops(demoResult.split.to_yield)
+                      fromStroops(demoResult.split.to_yield),
                     )} (${fromStroops(demoResult.split.to_yield).toFixed(1)} XLM)`,
                     spend: `${formatPrimaryFiat(
-                      fromStroops(demoResult.split.to_spend)
+                      fromStroops(demoResult.split.to_spend),
                     )} (${fromStroops(demoResult.split.to_spend).toFixed(1)} XLM)`,
                   }}
                 />
@@ -936,7 +1009,8 @@ export default function LinksPage() {
                     rel="noreferrer"
                     className="text-[#38BDF8] hover:underline inline-flex items-center gap-1"
                   >
-                    Link Receipt ({shortenStellar(demoResult.registerTx.hash, 5)})
+                    Proof the link was made (
+                    {shortenStellar(demoResult.registerTx.hash, 5)})
                     <ExternalLink className="w-3 h-3" />
                   </a>
                   <a
@@ -945,7 +1019,7 @@ export default function LinksPage() {
                     rel="noreferrer"
                     className="text-[#38BDF8] hover:underline inline-flex items-center gap-1"
                   >
-                    Split Receipt (
+                    Proof it sorted itself (
                     {shortenStellar(demoResult.depositMuxedTx.hash, 5)})
                     <ExternalLink className="w-3 h-3" />
                   </a>
@@ -962,27 +1036,27 @@ export default function LinksPage() {
               <h2 className="font-bold text-base text-[#F3F7F5] flex items-center gap-2">
                 <Link2 className="w-4 h-4 text-[#10B981]" />
                 {listFilter === "mine"
-                  ? "Your Testnet Links"
-                  : "Everyone's Testnet Links"}
+                  ? "My links"
+                  : "Links people are sharing"}
               </h2>
               <span className="font-mono text-xs text-[#9FB3AA]">
-                {linksLoading ? "..." : `${links.length} SHOWN`}
+                {linksLoading
+                  ? "..."
+                  : `${links.length} link${links.length === 1 ? "" : "s"}`}
               </span>
             </div>
             <div className="flex items-center gap-1.5 bg-[#050908] p-1 rounded-xl border border-white/[0.08]">
-              {(
-                [
-                  { k: "all" as const, label: "Everyone's" },
-                  { k: "mine" as const, label: "Mine" },
-                ]
-              ).map((f) => (
+              {[
+                { k: "all" as const, label: "Everyone's" },
+                { k: "mine" as const, label: "My links" },
+              ].map((f) => (
                 <button
                   key={f.k}
                   type="button"
                   disabled={f.k === "mine" && !publicKey}
                   title={
                     f.k === "mine" && !publicKey
-                      ? "Connect a wallet to see only your links"
+                      ? "Get started first, then your links show up here"
                       : undefined
                   }
                   onClick={() => setListFilter(f.k)}
@@ -998,15 +1072,14 @@ export default function LinksPage() {
             </div>
             {listFilter === "all" && (
               <p className="text-xs text-[#9FB3AA]">
-                This list is public on Stellar Testnet — it shows recent links
-                from everyone, not just yours.
-                {!publicKey &&
-                  " Connect a wallet to filter to only your links."}
+                Practice links are public, so this shows everyone&apos;s recent
+                links — not just yours.
+                {!publicKey && " Get started to see only your own."}
               </p>
             )}
 
             {linksLoading ? (
-              <div className="space-y-3" aria-label="Loading active links">
+              <div className="space-y-3" aria-label="Loading your links">
                 {[0, 1, 2].map((i) => (
                   <div
                     key={i}
@@ -1025,14 +1098,14 @@ export default function LinksPage() {
                   onClick={() => loadRouter(listFilter)}
                   className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#050908] border border-white/[0.12] text-[#F3F7F5] font-semibold cursor-pointer"
                 >
-                  Retry loading links
+                  Try again
                 </button>
               </div>
             ) : links.length === 0 ? (
               <p className="text-xs text-[#9FB3AA]">
                 {listFilter === "mine"
-                  ? "No links found for your connected wallet yet. Create your first link on the left — you'll get a shareable checkout page (its QR code lives on that checkout page, under Advanced)."
-                  : "No testnet links to show yet. Create one on the left — you'll get a shareable checkout page (its QR code lives on that checkout page, under Advanced)."}
+                  ? "No links yet — that is fine. Make your first one on the left (about a minute), then share it on WhatsApp or wherever your payer is. It will show up here."
+                  : "Nothing here yet. Be the first: make a link on the left, share it, and watch payments sort themselves."}
               </p>
             ) : (
               <div className="space-y-3 max-h-[500px] overflow-y-auto pr-1">
@@ -1054,16 +1127,18 @@ export default function LinksPage() {
                           </Link>
                           <div className="font-mono text-xs text-[#9FB3AA] flex flex-wrap items-center gap-1.5">
                             <span>
-                              LINK #{l.id} · {l.contributions} PAYMENT
-                              {l.contributions === 1 ? "" : "S"}
+                              {l.contributions} payment
+                              {l.contributions === 1 ? "" : "s"} so far
                             </span>
                             {linkAssetLabel(l.asset) ? (
                               <span className="px-1.5 py-0.5 rounded bg-[#10B981]/15 text-[#34D399] font-bold">
-                                {linkAssetLabel(l.asset)}
+                                {linkAssetLabel(l.asset) === "USDC"
+                                  ? "Dollars (USDC)"
+                                  : "Stellar (XLM)"}
                               </span>
                             ) : (
                               <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[#9FB3AA]">
-                                Asset not shown
+                                Currency not shown
                               </span>
                             )}
                           </div>
@@ -1075,7 +1150,7 @@ export default function LinksPage() {
                                 {formatUsd(fundedXlm)}
                               </div>
                               <div className="text-[11px] text-[#9FB3AA]">
-                                {fundedXlm.toFixed(2)} USDC received
+                                {fundedXlm.toFixed(2)} USDC received so far
                               </div>
                             </>
                           ) : (
@@ -1088,7 +1163,7 @@ export default function LinksPage() {
                                 {linkAssetLabel(l.asset) === "XLM"
                                   ? "XLM"
                                   : "units"}{" "}
-                                received
+                                received so far
                               </div>
                             </>
                           )}
@@ -1115,8 +1190,27 @@ export default function LinksPage() {
                               <Copy className="w-3.5 h-3.5" />
                             )}
                             {copied === `share-${l.id}`
-                              ? "Copied link"
-                              : "Share / Copy"}
+                              ? "Copied — paste it anywhere"
+                              : "Share"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              copy(
+                                `link-${l.id}`,
+                                `${window.location.origin}/pay/${l.id}`,
+                              )
+                            }
+                            className="inline-flex items-center gap-1.5 text-[#9FB3AA] hover:text-[#F3F7F5] cursor-pointer"
+                          >
+                            {copied === `link-${l.id}` ? (
+                              <Check className="w-3.5 h-3.5 text-[#10B981]" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                            {copied === `link-${l.id}`
+                              ? "Link copied"
+                              : "Copy link"}
                           </button>
                           <button
                             type="button"
@@ -1126,14 +1220,14 @@ export default function LinksPage() {
                           >
                             {copied === `addr-${l.id}`
                               ? "Address copied"
-                              : "Copy payment address"}
+                              : "Copy payment address (advanced)"}
                           </button>
                         </div>
                         <Link
                           href={`/pay/${l.id}`}
                           className="font-semibold text-[#34D399] hover:underline"
                         >
-                          Open checkout →
+                          See what payers see →
                         </Link>
                       </div>
                     </div>
@@ -1147,21 +1241,22 @@ export default function LinksPage() {
           <details className="glass-panel rounded-2xl p-5 group">
             <summary className="list-none cursor-pointer flex items-center justify-between text-xs text-[#9FB3AA] hover:text-[#F3F7F5]">
               <span className="mono-label">
-                Advanced / Inspect Smart Payment Address (CAP-84 W...)
+                Details for the curious — payment address & QR code
               </span>
               <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" />
             </summary>
             <div className="mt-4 space-y-4">
               <p className="text-xs text-[#9FB3AA]">
-                Each link maps to a single Stellar CAP-84 muxed contract address
-                (<span className="font-mono text-[#F3F7F5]">W...</span>) so
-                wallets can route payments without memos.
+                Behind the scenes, each link has one smart payment address (
+                <span className="font-mono text-[#F3F7F5]">W...</span>, Stellar
+                CAP-84) so payments find the right pockets without any memo
+                codes. You never need this to get paid.
               </p>
               <div className="flex flex-wrap sm:flex-nowrap gap-2">
                 <input
                   value={muxedIdInput}
                   onChange={(e) => setMuxedIdInput(e.target.value)}
-                  placeholder="Link ID (e.g. 1001)"
+                  placeholder="Link number (e.g. 1001)"
                   className="flex-1 min-w-0 min-h-[40px] px-3 py-2 rounded-xl bg-[#050908] border border-white/[0.12] text-xs font-mono text-[#F3F7F5] outline-none"
                 />
                 <button
@@ -1169,7 +1264,7 @@ export default function LinksPage() {
                   onClick={handleEncode}
                   className="px-3.5 py-2 rounded-xl bg-[#10B981] text-[#050908] font-bold text-xs cursor-pointer"
                 >
-                  Encode
+                  Show its address
                 </button>
               </div>
               {encodedW && (
@@ -1177,7 +1272,7 @@ export default function LinksPage() {
                   {encodedW.qrDataUrl && (
                     <img
                       src={encodedW.qrDataUrl}
-                      alt="Smart Payment Address QR"
+                      alt="QR code for this payment address"
                       className="w-28 h-28 mx-auto rounded-lg bg-white p-1"
                     />
                   )}
@@ -1191,7 +1286,7 @@ export default function LinksPage() {
                 <input
                   value={decodeInput}
                   onChange={(e) => setDecodeInput(e.target.value)}
-                  placeholder="Paste W... address to verify"
+                  placeholder="Paste a W... address to check it"
                   className="flex-1 min-w-0 min-h-[40px] px-3 py-2 rounded-xl bg-[#050908] border border-white/[0.12] text-xs font-mono text-[#F3F7F5] outline-none"
                 />
                 <button
@@ -1199,13 +1294,13 @@ export default function LinksPage() {
                   onClick={handleDecode}
                   className="px-3.5 py-2 rounded-xl bg-[#0B1210] border border-white/[0.12] text-[#F3F7F5] text-xs font-bold cursor-pointer"
                 >
-                  Decode
+                  Check it
                 </button>
               </div>
               {decodedResult && (
                 <div className="bg-[#050908] rounded-xl p-3 text-xs font-mono space-y-1">
                   <div className="text-[#9FB3AA] break-all">
-                    Contract:{" "}
+                    Splitter contract:{" "}
                     <span className="text-[#34D399]">
                       {decodedResult.contractId}
                     </span>
@@ -1228,14 +1323,14 @@ export default function LinksPage() {
         open={confirmOpen}
         title={
           tab === "create"
-            ? "Confirm Payment Link"
-            : "Confirm Testnet Split Preview"
+            ? "Check before your link goes live"
+            : "Check your practice payment"
         }
-        subtitle={title.trim() || "New Payment Link"}
+        subtitle={title.trim() || "Your new link"}
         recipientAddress={tab === "create" ? publicKey || undefined : undefined}
         recipientLabel={
           tab === "create"
-            ? `Owner wallet ${shortenStellar(publicKey || "", 6)} — correct?`
+            ? `Payments come to you (${shortenStellar(publicKey || "", 6)}) — right?`
             : undefined
         }
         amountFiat={`${amountFmt.primaryFiat} (${amountFmt.secondaryFiat})`}
@@ -1244,7 +1339,7 @@ export default function LinksPage() {
         feeCrypto={feeFmt.xlmText}
         totalFiat={
           tab === "create"
-            ? `${feeFmt.primaryFiat} network fee only (no funds debited)`
+            ? `${feeFmt.primaryFiat} tiny network fee only — your goal amount is not taken from you`
             : `${amountFmt.primaryFiat} (${amountFmt.secondaryFiat})`
         }
         totalCrypto={
@@ -1254,37 +1349,35 @@ export default function LinksPage() {
         }
         extraRows={[
           {
-            label: "Split Rule",
-            value: `${walletPct}% Wallet · ${savingsPct}% Savings · ${spendPct}% Spend`,
+            label: "Your pockets",
+            value: `${walletPct}% Spend · ${savingsPct}% Save · ${spendPct}% Send home`,
             mono: true,
             accent: "emerald",
           },
           ...(tab === "create"
             ? [
                 {
-                  label: "Savings Destination",
+                  label: "Save pocket goes to",
                   value: shortenStellar(effectiveSavingsAddr, 6),
                   subvalue:
                     effectiveSavingsAddr === publicKey
-                      ? "Your connected wallet"
-                      : "Custom address — verify before signing",
+                      ? "You"
+                      : "Someone else — double-check this address",
                   mono: true,
                 },
                 {
-                  label: "Spend Destination",
+                  label: "Send-home pocket goes to",
                   value: shortenStellar(effectiveSpendAddr, 6),
                   subvalue:
                     effectiveSpendAddr === publicKey
-                      ? "Your connected wallet"
-                      : "Custom address — verify before signing",
+                      ? "You"
+                      : "Someone else — double-check this address",
                   mono: true,
                 },
               ]
             : []),
         ]}
-        confirmLabel={
-          tab === "create" ? "Create Link & Sign" : "Run Testnet Split"
-        }
+        confirmLabel={tab === "create" ? "Yes, make my link" : "Yes, try it"}
         simulationParams={
           tab === "create" && canSign && amountValid && splitSum === 100
             ? {

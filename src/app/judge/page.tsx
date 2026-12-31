@@ -136,44 +136,43 @@ export default function JudgePage() {
         <div className="relative space-y-5 max-w-3xl">
           <div className="flex flex-wrap items-center gap-2">
             <span className="mono-label text-[#34D399]">
-              Judge demo · under 3 minutes
+              See it work
             </span>
             <span className="px-2.5 py-1 rounded-lg bg-[#F59E0B]/15 border border-[#F59E0B]/40 text-[#F59E0B] font-mono text-[11px] tracking-[0.08em]">
-              STELLAR TESTNET — NO REAL FUNDS
+              DEMO MONEY — NOTHING REAL AT RISK
             </span>
           </div>
 
           <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-[1.08] text-[#F3F7F5]">
-            One click. One real payment,{" "}
-            <span className="text-[#10B981]">split at receipt.</span>
+            See it work{" "}
+            <span className="text-[#10B981]">in 10 seconds.</span>
           </h1>
 
           <p className="text-[#9FB3AA] text-sm sm:text-lg leading-relaxed">
-            This is the ngPAY Orbit hero flow exactly as an African freelancer
-            would use it: a client pays one Orbit Link, and the income lands
-            already divided across{" "}
-            <strong className="text-[#F3F7F5]">wallet, savings, and spend</strong>{" "}
-            in a single Stellar transaction. No wallet to connect, no keys, no
-            sign-up — the server pays from a fresh Friendbot-funded Testnet
-            account, and you verify the result on the public ledger.
+            Press one button. We send a demo payment to a payment link —
+            the kind a freelancer would share with a client — and you watch
+            it arrive already divided across{" "}
+            <strong className="text-[#F3F7F5]">wallet, savings, and spend</strong>.
+            No sign-up, no wallet to connect, no real money. Just the idea,
+            working in front of you.
           </p>
 
           <ol className="grid sm:grid-cols-3 gap-3 text-sm">
             {[
               {
                 n: "01",
-                title: "Read the link rule",
-                desc: "The server reads the seeded link's split and asset from the router contract on-chain.",
+                title: "You press the button",
+                desc: "That's it. No account, no setup — we handle the demo payment for you.",
               },
               {
                 n: "02",
-                title: "Pay it for real",
-                desc: `An ephemeral Testnet payer sends ${amount} test XLM via deposit_muxed to the link's W... address.`,
+                title: "A payment arrives",
+                desc: `We send ${amount} demo tokens to the link, like a client paying an invoice.`,
               },
               {
                 n: "03",
-                title: "Check the ledger",
-                desc: "We only claim “executed” after the RPC confirms success — then you get the explorer link and before/after balances.",
+                title: "It splits itself",
+                desc: "Wallet, savings and spend each get their share automatically — no manual sorting afterwards.",
               },
             ].map((s) => (
               <li
@@ -197,12 +196,12 @@ export default function JudgePage() {
               {running ? (
                 <>
                   <Loader2 className="w-5 h-5 animate-spin" />
-                  Running on Testnet… {elapsed}s
+                  Sending your demo payment… {elapsed}s
                 </>
               ) : (
                 <>
                   <Play className="w-5 h-5" strokeWidth={2} />
-                  Run the split — {amount} test XLM
+                  Watch it split itself
                 </>
               )}
             </button>
@@ -210,13 +209,13 @@ export default function JudgePage() {
               href="/pay/1001"
               className="min-h-[52px] inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.12] text-[#F3F7F5] font-semibold text-sm transition"
             >
-              Open the sample checkout (Testnet) <ArrowRight className="w-4 h-4" />
+              See what a client sees when paying <ArrowRight className="w-4 h-4" />
             </Link>
           </div>
           <p className="text-xs text-[#9FB3AA]" aria-live="polite">
             {running
-              ? "Funding a fresh Testnet payer and waiting for the ledger to confirm — nothing is claimed until it does."
-              : "Before you click: this usually takes under a minute (a fresh Testnet payer is funded, pays, and waits for ledger confirmation). You can leave this page open and watch it finish."}
+              ? "Your demo payment is on its way — we only celebrate once it's confirmed."
+              : "It uses free demo money on Stellar's test network. Confirmation can take a few extra seconds — stay on this page and watch it land."}
           </p>
 
           {link && (
@@ -224,14 +223,14 @@ export default function JudgePage() {
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <div className="mono-label text-[#34D399]">
-                    Seeded link #{link.linkId} · read live from chain
+                    The demo payment link
                   </div>
                   <div className="text-xl font-extrabold text-[#F3F7F5] mt-1">
                     {link.title}
                   </div>
                   <details className="mt-1">
                     <summary className="cursor-pointer text-xs text-[#9FB3AA] min-h-[44px] flex items-center">
-                      Link address (technical)
+                      Link address (for the curious)
                     </summary>
                     <div className="font-mono text-xs text-[#9FB3AA] break-all">
                       {link.muxedAddress}
@@ -246,8 +245,8 @@ export default function JudgePage() {
                   }`}
                 >
                   {readiness?.ready
-                    ? "ACTIVE · XLM SAC VERIFIED"
-                    : "CHECK LINK CONFIG"}
+                    ? "READY"
+                    : "CHECKING"}
                 </span>
               </div>
               <SplitBar
@@ -263,8 +262,9 @@ export default function JudgePage() {
               <p className="text-xs text-[#9FB3AA] flex items-start gap-1.5">
                 <Info className="w-3.5 h-3.5 text-[#34D399] shrink-0 mt-0.5" />
                 <span>
-                  Savings routes to the freelancer&apos;s chosen savings wallet.
-                  No yield rate is promised or paid on Testnet.
+                  The savings share goes to a savings wallet the freelancer
+                  chose. No interest is promised — it&apos;s simply set aside
+                  automatically.
                 </span>
               </p>
             </div>
@@ -330,7 +330,7 @@ export default function JudgePage() {
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-1">
               <div className="mono-label text-[#34D399] flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4" /> Executed on Stellar Testnet
+                <CheckCircle2 className="w-4 h-4" /> Done — it really happened (demo network)
                 {result.tx.ledger ? ` · ledger ${result.tx.ledger}` : ""}
               </div>
               <h2 className="text-2xl sm:text-3xl font-extrabold text-[#F3F7F5]">
@@ -345,7 +345,8 @@ export default function JudgePage() {
                 transaction, with no manual sorting afterwards.
               </p>
               <p className="text-sm text-[#9FB3AA]">
-                Don&apos;t trust the screenshot. Check the ledger.
+                Don&apos;t take our word for it — the public record below
+                shows exactly what moved.
               </p>
             </div>
             <a
@@ -428,9 +429,8 @@ export default function JudgePage() {
             </table>
           </div>
           <p className="text-xs text-[#9FB3AA]">
-            Balances are Horizon reads and can lag the ledger by a few seconds;
-            the split amounts come from the router contract&apos;s own return
-            value in the confirmed transaction. Payer:{" "}
+            Balances can lag a few seconds behind; the split amounts come
+            straight from the confirmed transaction. Demo payer:{" "}
             <span className="font-mono">{shortenStellar(result.payer, 6)}</span>{" "}
             — {result.payerLabel}.
           </p>
@@ -450,24 +450,24 @@ export default function JudgePage() {
         {[
           {
             icon: Split,
-            title: "Same flow, your own link",
-            desc: "Create a payment link with your own split and share it — clients pay once, income routes itself.",
+            title: "Make one of your own",
+            desc: "Create a payment link with your own split and share it — clients pay once, and your income sorts itself.",
             cta: "Create a payment link",
             href: "/links",
           },
           {
             icon: Send,
-            title: "Same account in Telegram",
-            desc: "Web App and Telegram (Bot + Mini App) run the identical orbit-service engine — no feature drift.",
-            cta: "Open Telegram surface",
+            title: "Or use it in Telegram",
+            desc: "Everything works inside Telegram too — same features as the web app, right where you already chat.",
+            cta: "See ngPAY on Telegram",
             href: "/telegram",
           },
           {
             icon: ShieldCheck,
-            title: "Supporting proof",
-            desc: "Dual-oracle FX guard, policy vault with post-quantum freeze, and x402/MCP agent payments — all labelled Testnet vs. adapter.",
-            cta: "Check rates & guard",
-            href: "/rails",
+            title: "Want the technical proof?",
+            desc: "Contracts, addresses, transaction records and the agent-payment layer — all in one place for developers and judges.",
+            cta: "Open the developers page",
+            href: "/developers",
           },
         ].map((card) => {
           const Icon = card.icon;
@@ -495,11 +495,11 @@ export default function JudgePage() {
       </section>
 
       <p className="text-xs text-[#9FB3AA]">
-        Honest limits: this demo moves free Stellar Testnet XLM only. Mainnet
-        anchors, CCTP execution, and NEAR swaps are adapter-stage; the savings
-        pocket earns no yield today. Are you a freelancer?{" "}
+        The honest limits: this demo uses free test money, real-money
+        cash-out isn&apos;t live yet, and the savings pocket earns no
+        interest today. Get paid by clients abroad?{" "}
         <Link href="/pilot" className="text-[#34D399] hover:underline font-semibold">
-          Join the pilot
+          Join the pilot — we&apos;d love your feedback
         </Link>
         .
       </p>

@@ -35,15 +35,15 @@ const PARITY_MATRIX: Array<{
   botLabel: string;
   botCmd: string;
 }> = [
-  { feature: "Home Menu & Task Picker", webLabel: "Open web home", webHref: "/", botLabel: "/start", botCmd: "/start" },
-  { feature: "My Money (Fiat + XLM Balance & My Links)", webLabel: "Open web home", webHref: "/", botLabel: "/wallet", botCmd: "/wallet" },
-  { feature: "Create an Auto-Splitting Payment Link", webLabel: "Open /links", webHref: "/links", botLabel: "/newlink", botCmd: "/newlink" },
-  { feature: "Confirm & Pay an Invoice (Fiat First)", webLabel: "Open /pay/1001", webHref: "/pay/1001", botLabel: "/pay 1001 $5", botCmd: "/pay 1001 $5" },
-  { feature: "Family & Team Weekly Budgets", webLabel: "Open /vault", webHref: "/vault", botLabel: "/budget", botCmd: "/budget" },
-  { feature: "Protected USD/NGN Exchange Rates", webLabel: "Open /rails", webHref: "/rails", botLabel: "/rates · /quote 50000", botCmd: "/rates" },
-  { feature: "Nigeria NGN On/Off-Ramp (Paj Cash v2)", webLabel: "Open /rails", webHref: "/rails", botLabel: "/ngn · /onramp 20000", botCmd: "/ngn" },
-  { feature: "Testnet Cash-In / Cash-Out Partner", webLabel: "Open /rails", webHref: "/rails", botLabel: "/cashout", botCmd: "/cashout" },
-  { feature: "Ledger Proof & Developer Tools", webLabel: "Advanced sections in the web app", webHref: null, botLabel: "/advanced", botCmd: "/advanced" },
+  { feature: "Start here", webLabel: "Open on web", webHref: "/", botLabel: "/start", botCmd: "/start" },
+  { feature: "See my money & my payment links", webLabel: "Open on web", webHref: "/", botLabel: "/wallet", botCmd: "/wallet" },
+  { feature: "Create a payment link that splits itself", webLabel: "Create a link", webHref: "/links", botLabel: "/newlink", botCmd: "/newlink" },
+  { feature: "Pay an invoice", webLabel: "Try a sample payment", webHref: "/pay/1001", botLabel: "/pay 1001 $5", botCmd: "/pay 1001 $5" },
+  { feature: "Family & team budgets", webLabel: "Open budgets", webHref: "/vault", botLabel: "/budget", botCmd: "/budget" },
+  { feature: "Today's dollar–naira rate", webLabel: "Check the rate", webHref: "/rails", botLabel: "/rates · /quote 50000", botCmd: "/rates" },
+  { feature: "Add or cash out naira (demo)", webLabel: "Try it", webHref: "/rails", botLabel: "/ngn · /onramp 20000", botCmd: "/ngn" },
+  { feature: "Cash in / cash out practice", webLabel: "Try it", webHref: "/rails", botLabel: "/cashout", botCmd: "/cashout" },
+  { feature: "Proof & developer details", webLabel: "Open developers page", webHref: "/developers", botLabel: "/advanced", botCmd: "/advanced" },
 ];
 
 /**
@@ -98,12 +98,12 @@ export default function TelegramBotPage() {
       id: "sim-intro",
       role: "bot",
       text: [
-        "*Before you start — this simulator has its own demo wallet.*",
-        "Demo wallet with play money — we hold the demo keys for you. Never send real money here.",
+        "*Welcome! This is a practice chat with play money.*",
+        "Nothing here is real money — never send real money to a demo wallet.",
         "",
-        "It is separate from your Telegram bot wallet and your web wallet, so balances and links you create here do not carry over to those. It uses the same Stellar Testnet service and rules, so what you practise here works the same way there.",
+        "This practice wallet is separate from the one in Telegram and the one on the web, so what you create here stays here. Everything else works exactly the same way, so it's a safe place to learn.",
         "",
-        "Tap *Start simulator* below to create or reopen this simulator wallet and load the home menu.",
+        "Tap *Start practice chat* below and try getting paid, splitting, and cashing out.",
       ].join("\n"),
     },
   ]);
@@ -215,15 +215,17 @@ export default function TelegramBotPage() {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1.5">
           <div className="mono-label text-[#34D399]">
-            Telegram bot and Mini App — same features as the web app
+            ngPAY Orbit on Telegram
           </div>
           <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-[#F3F7F5]">
-            Use ngPAY Orbit right inside Telegram.
+            Your money, right inside Telegram.
           </h1>
           <p className="text-sm sm:text-base text-[#9FB3AA] max-w-2xl">
-            Create payment links, review &amp; pay invoices in fiat, check
-            balances, and manage family budgets directly in chat or in the
-            Telegram Mini App.
+            You already live in Telegram — now your money can too. Send a
+            client one payment link, watch each payment split itself into
+            wallet, savings and spend, check your balance, and keep family
+            budgets, all without leaving the chat. Prefer a bigger screen?
+            Everything also works on the web app, same features.
           </p>
         </div>
 
@@ -242,10 +244,11 @@ export default function TelegramBotPage() {
       <div className="rounded-2xl bg-[#0B1210] border border-[#F59E0B]/35 px-4 py-3 text-sm text-[#F3F7F5] flex items-start gap-2.5">
         <ShieldAlert className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
         <div>
-          <strong className="text-[#F59E0B]">Official Telegram handle:</strong>{" "}
+          <strong className="text-[#F59E0B]">Stay safe:</strong> our only
+          official handle is{" "}
           <span className="font-mono text-[#34D399]">@{botUsername}</span>. We
-          will <strong>never</strong> ask for your recovery phrase or secret
-          key.
+          We will <strong>never</strong> ask for your recovery phrase or
+          secret key — anyone who does is a scammer.
         </div>
       </div>
 
@@ -267,20 +270,20 @@ export default function TelegramBotPage() {
               <BrandMark className="w-8 h-8 shrink-0" />
               <div>
                 <div className="font-bold text-sm text-[#F3F7F5] flex items-center gap-2">
-                  <span>Interactive Web Simulator</span>
+                  <span>Try it here first — practice chat</span>
                 </div>
                 <div className="text-sm text-[#9FB3AA]">
-                  Same Stellar Testnet service and rules as{" "}
+                  Works just like{" "}
                   <span className="font-mono text-[#34D399]">
                     @{botUsername}
                   </span>
-                  , but with its own separate demo wallet
+                  , but with play money in its own demo wallet
                 </div>
               </div>
             </div>
             <span className="px-2.5 py-1 rounded-lg bg-[#F59E0B]/12 border border-[#F59E0B]/35 font-mono text-sm text-[#F59E0B] inline-flex items-center gap-1">
               <Terminal className="w-3 h-3" />
-              WEB PREVIEW
+              PRACTICE · PLAY MONEY
             </span>
           </div>
 
@@ -383,12 +386,12 @@ export default function TelegramBotPage() {
                 onClick={() => sendCommand("/start", true)}
                 className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#34D399] disabled:opacity-45 text-[#050908] font-extrabold text-sm cursor-pointer transition"
               >
-                Start simulator
+                Start practice chat
               </button>
             )}
             {busy && !initialLoading && (
               <div className="text-sm font-mono text-[#34D399]">
-                Updating from Stellar Testnet...
+                One moment...
               </div>
             )}
           </div>
@@ -428,7 +431,7 @@ export default function TelegramBotPage() {
                 aria-label="Message the Telegram simulator"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Type /pay 1001 $5, /quote 50000, or /help..."
+                placeholder="Try /help, or tap a button above..."
                 className="flex-1 min-h-[44px] px-3.5 py-2 rounded-xl bg-[#050908] border border-white/[0.12] text-sm font-mono text-[#F3F7F5] outline-none focus:border-[#10B981]"
               />
               <button
@@ -448,17 +451,15 @@ export default function TelegramBotPage() {
           <div className="glass-panel rounded-2xl p-5 sm:p-6 space-y-4">
             <h2 className="font-bold text-base text-[#F3F7F5] flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-[#10B981]" />
-              Same Product on Web, Mobile &amp; Telegram
+              Everything you can do, in both places
             </h2>
             <p className="text-sm text-[#9FB3AA] leading-relaxed">
-              The web app, the live Telegram bot (
-              <span className="font-mono text-[#F3F7F5]">@{botUsername}</span>
-              ), and this simulator offer the same features and use the same
-              Stellar Testnet service and rules. They do{" "}
-              <strong className="text-[#F3F7F5]">not</strong> share a wallet:
-              each has its own demo wallet, so a balance or link created in
-              one does not appear in the others. Exchange rates and payment
-              rules are the same everywhere.
+              Web or Telegram — same features, same rates, same rules. One
+              honest caveat while we&apos;re in demo: each place has its{" "}
+              <strong className="text-[#F3F7F5]">own demo wallet</strong>, so
+              play money or a link you create in this practice chat
+              won&apos;t show up in Telegram or on the web. Tap any row to
+              try it in the practice chat.
             </p>
             <div className="divide-y divide-white/[0.06] text-sm">
               {PARITY_MATRIX.map((row) => (
@@ -484,7 +485,7 @@ export default function TelegramBotPage() {
                       aria-label={`Run ${row.botCmd} in the simulator`}
                       className="min-h-[44px] inline-flex items-center px-3 py-2 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-[#10B981]/40 font-mono text-sm text-[#34D399] cursor-pointer disabled:opacity-45"
                     >
-                      Run {row.botLabel} in simulator
+                      Try it: {row.botLabel}
                     </button>
                   </div>
                 </div>

@@ -476,12 +476,12 @@ async function handleTelegramInputInner(params: {
           return {
             text: [
               `${errMsg}`,
-              `Paste a valid 56-character Stellar address starting with \`G\`, or tap *Use Sample Testnet Recipient* below:`,
+              `Paste a valid 56-character Stellar address starting with \`G\`, or tap *Use a sample recipient* below:`,
             ].join("\n"),
             buttons: [
               [
                 {
-                  text: "Use Sample Testnet Recipient",
+                  text: "Use a sample recipient",
                   callback_data: `wiz_budget_ben ${EXAMPLE_BENEFICIARY}`,
                 },
               ],
@@ -657,7 +657,7 @@ async function handleTelegramInputInner(params: {
           `- \`/ngn\` — Nigeria NGN on/off-ramp: buy USDC with Naira or cash out to a Nigerian bank`,
           `- \`/rates\` — Check protected USD/NGN exchange rates`,
           `- \`/quote 50000\` — Estimate what ₦50,000 converts to`,
-          `- \`/cashout\` — Try Testnet cash-in/cash-out partners`,
+          `- \`/cashout\` — Try demo cash-in/cash-out`,
           `- \`/currency NGN\` or \`/currency USD\` — Choose which currency shows first (\`/currency\` alone asks; it never switches silently)`,
           `- \`/help\` — This guide`,
           `- \`/advanced\` — Proof of payment & developer tools`,
@@ -688,7 +688,7 @@ async function handleTelegramInputInner(params: {
         const badAddr = validateStellarAddress(targetAddr);
         if (badAddr) {
           return {
-            text: `${badAddr}\nTap *My money* to top up your own Testnet wallet instead.`,
+            text: `${badAddr}\nTap *My money* to top up your own demo wallet instead.`,
             buttons: [[{ text: "My money", callback_data: "wallet" }]],
           };
         }
@@ -701,7 +701,7 @@ async function handleTelegramInputInner(params: {
         );
         return {
           text: [
-            `*Testnet Top-Up:* ${ok ? "Added free Testnet play tokens" : "Wallet already funded (or faucet busy — retry in 10s)"}`,
+            `*Practice money added:* ${ok ? "Added free practice money" : "Wallet already funded (or faucet busy — retry in 10s)"}`,
             `Balance: *${balFmt.primaryFiat}* (${balFmt.secondaryFiat} · ${balFmt.xlmText})`,
             `Wallet: \`${targetAddr}\``,
           ].join("\n"),
@@ -728,13 +728,13 @@ async function handleTelegramInputInner(params: {
         );
         return {
           text: [
-            `*Stellar Testnet Account Lookup*`,
+            `*Account check (demo)*`,
             `Wallet: \`${args[0]}\``,
-            `Status: ${bal.funded ? "Active on Testnet" : "Not activated yet"}`,
+            `Status: ${bal.funded ? "Active (demo)" : "Not activated yet"}`,
             `Balance: *${balFmt.primaryFiat}* (${balFmt.secondaryFiat} · ${balFmt.xlmText})`,
           ].join("\n"),
           buttons: [
-            [{ text: "Add Free Testnet Tokens", callback_data: `fund ${args[0]}` }],
+            [{ text: "Add free practice money", callback_data: `fund ${args[0]}` }],
             [{ text: "See proof of payment", url: stellarExpertAccountUrl(args[0]) }],
           ],
         };
@@ -768,7 +768,7 @@ async function handleTelegramInputInner(params: {
 
       return {
         text: [
-          `*My Money (Stellar Testnet)*`,
+          `*My money (demo)*`,
           testnetLine(),
           ``,
           `Balance: *${balFmt.primaryFiat}*`,
@@ -789,7 +789,7 @@ async function handleTelegramInputInner(params: {
           ],
           [
             { text: "Refresh balance", callback_data: "wallet" },
-            { text: "Top up Testnet tokens", callback_data: `fund ${w.publicKey}` },
+            { text: "Add practice money", callback_data: `fund ${w.publicKey}` },
           ],
           [
             miniAppBtn("Open App", "/", baseUrl),
@@ -816,7 +816,7 @@ async function handleTelegramInputInner(params: {
 
       return {
         text: [
-          `*Pay Someone (Stellar Testnet)*`,
+          `*Pay someone (demo)*`,
           testnetLine(),
           ``,
           `Send \`/pay <linkId> <amount>\` to review any invoice before paying — for example:`,
@@ -939,7 +939,7 @@ async function handleTelegramInputInner(params: {
           ``,
           `Auto-split: ${Number(l.split_wallet_bps) / 100}% Wallet · ${Number(l.split_yield_bps) / 100}% Savings · ${Number(l.split_spend_bps) / 100}% Spend`,
           ``,
-          `Tap *Confirm & Pay* below to send on Stellar Testnet, or *Cancel*.`,
+          `Tap *Confirm & Pay* below to send this demo payment, or *Cancel*.`,
         ].join("\n"),
         buttons: [
           [
@@ -1025,7 +1025,7 @@ async function handleTelegramInputInner(params: {
 
       return {
         text: [
-          `*Payment Receipt — Settled on Stellar Testnet*`,
+          `*Paid — your receipt (demo)*`,
           testnetLine(),
           ``,
           `Invoice: *#${linkId}*`,
@@ -1109,7 +1109,7 @@ async function handleTelegramInputInner(params: {
           `Link type: *${defaultTitle}*`,
           ``,
           `How should every incoming payment split between *Wallet / Savings / Spend*?`,
-          `_Savings sends that slice to your wallet — no yield rate is promised on Testnet._`,
+          `_Savings sends that slice to your wallet — it does not earn interest._`,
         ].join("\n"),
         buttons: [
           [
@@ -1242,7 +1242,7 @@ async function handleTelegramInputInner(params: {
           `Owner wallet: \`${shortenStellar(userWallet.publicKey, 6)}\``,
           `Network fee: ${feeFmt.primaryFiat} (${feeFmt.xlmText}) · ngPAY fee: $0`,
           ``,
-          `Tap *Confirm & Create Link* to publish on Stellar Testnet.`,
+          `Tap *Confirm & Create Link* to make your link.`,
         ].join("\n"),
         buttons: [
           [
@@ -1370,12 +1370,12 @@ async function handleTelegramInputInner(params: {
           `*Step 2 of 3 — Who Is This Budget For?*`,
           `Weekly limit: *${formatUsd(capUsd)} / week* (Deposit: *${formatUsd(capUsd * 2)}*)`,
           ``,
-          `Reply with the recipient's Stellar wallet address (starts with \`G\`, 56 chars) — or tap below to test with a sample Testnet recipient:`,
+          `Reply with the recipient's Stellar wallet address (starts with \`G\`, 56 chars) — or tap below to test with a sample recipient:`,
         ].join("\n"),
         buttons: [
           [
             {
-              text: "Use Sample Testnet Recipient",
+              text: "Use a sample recipient",
               callback_data: `wiz_budget_ben ${EXAMPLE_BENEFICIARY}`,
             },
           ],
@@ -1468,7 +1468,7 @@ async function handleTelegramInputInner(params: {
 
       return {
         text: [
-          `*Weekly Budget Funded on Stellar Testnet!*`,
+          `*Family Allowance started! (demo)*`,
           testnetLine(),
           ``,
           `Recipient: \`${shortenStellar(cfg.beneficiary, 6)}\``,
@@ -1538,7 +1538,7 @@ async function handleTelegramInputInner(params: {
 
       return {
         text: [
-          `*Orbit Links — Active on Stellar Testnet*`,
+          `*My payment links (demo)*`,
           `Active links: *${state.stats.total_links}* · Total routed: *${volFmt.primaryFiat}* (${volFmt.xlmText})`,
           ``,
           ...(lines.length ? lines : ["No links created yet."]),
@@ -1604,7 +1604,7 @@ async function handleTelegramInputInner(params: {
           `*Confirm New Payment Link & Test Split*`,
           testnetLine(),
           ``,
-          `This will create a new payment link owned by your Testnet wallet and send a sample split payment to verify it works.`,
+          `This will create a new payment link owned by your demo wallet and send a sample split payment to verify it works.`,
           `Split rule: *${wPct}% Wallet · ${sPct}% Savings · ${pPct}% Spend*`,
           `Sample payment: *${amtFmt.primaryFiat}* (${amtFmt.secondaryFiat} · ${amtFmt.xlmText})`,
           `Network fee: ${feeFmt.primaryFiat} (${feeFmt.xlmText})`,
@@ -1853,7 +1853,7 @@ async function handleTelegramInputInner(params: {
 
       return {
         text: [
-          `*FX Guard — Protected Exchange Rates (Stellar Testnet)*`,
+          `*Today's dollar–naira rate (demo)*`,
           `Compares two independent feeds. If they disagree, quotes stop instead of guessing.`,
           ``,
           `- USD / NGN: *${formatNgn(ngnPerUsd)}*`,
@@ -1908,7 +1908,7 @@ async function handleTelegramInputInner(params: {
           ],
           [
             miniAppBtn("Open Full NGN Ramp", "/rails", baseUrl),
-            { text: "Testnet SEP-24 Partner", callback_data: "cashout" },
+            { text: "Demo cash-in/out partner", callback_data: "cashout" },
           ],
           [{ text: "Home", callback_data: "start" }],
         ],
@@ -2108,7 +2108,7 @@ async function handleTelegramInputInner(params: {
             `*Testnet Cash-${cmd === "deposit" ? "In" : "Out"} Session Ready (${session.assetCode})*`,
             testnetLine(),
             ``,
-            `Partner: \`${session.domain}\` (Stellar Testnet demo partner)`,
+            `Partner: \`${session.domain}\` (demo partner)`,
             `Wallet: \`${shortenStellar(session.account, 5)}\``,
             `Open the partner page below to preview the test flow.`,
           ].join("\n"),
@@ -2137,8 +2137,8 @@ async function handleTelegramInputInner(params: {
             miniAppBtn("Open NGN Ramp App", "/rails", baseUrl),
           ],
           [
-            { text: "Try Testnet Cash-In", callback_data: "deposit SRT" },
-            { text: "Try Testnet Cash-Out", callback_data: "withdraw SRT" },
+            { text: "Try demo cash-in", callback_data: "deposit SRT" },
+            { text: "Try demo cash-out", callback_data: "withdraw SRT" },
           ],
         ],
       };

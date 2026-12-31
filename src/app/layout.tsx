@@ -23,11 +23,11 @@ const jetbrains = JetBrains_Mono({
 export const metadata: Metadata = {
   metadataBase: new URL("https://ngpay-orbit.igbozeigboze.workers.dev"),
   title: {
-    default: "ngPAY Orbit — Money That Routes Itself",
+    default: "ngPAY Orbit — Get Paid. Your Money Sorts Itself.",
     template: "%s · ngPAY Orbit",
   },
   description:
-    "One link. Every destination. Africa-to-global programmable money on Stellar — installable web app plus Telegram Bot + Mini App, currently on Stellar Testnet.",
+    "Share one payment link and get paid into three pockets — ready money, savings and everyday spending — sorted automatically. For freelancers, families and small businesses. Works on the web and in Telegram. Demo mode: practice money, no real funds move yet.",
   manifest: "/manifest.webmanifest",
   icons: {
     icon: "/icon.svg",
@@ -42,18 +42,18 @@ export const metadata: Metadata = {
     statusBarStyle: "black-translucent",
   },
   openGraph: {
-    title: "ngPAY Orbit — Money That Routes Itself",
+    title: "ngPAY Orbit — Get Paid. Your Money Sorts Itself.",
     description:
-      "One link. Every destination. Africa-to-global programmable money, built on Stellar.",
+      "One payment link. Money that lands already sorted into ready money, savings and spending. Demo mode — practice money only.",
     images: [
       { url: "/brand/og.png", width: 1200, height: 630, type: "image/png", alt: "ngPAY Orbit" },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "ngPAY Orbit — Money That Routes Itself",
+    title: "ngPAY Orbit — Get Paid. Your Money Sorts Itself.",
     description:
-      "One link. Every destination. Africa-to-global programmable money, built on Stellar.",
+      "One payment link. Money that lands already sorted into ready money, savings and spending. Demo mode — practice money only.",
     images: ["/brand/og.png"],
   },
 };

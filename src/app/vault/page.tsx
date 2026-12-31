@@ -136,28 +136,25 @@ export default function VaultPage() {
   const [keyBackedUp, setKeyBackedUp] = useState(false);
   const errorRef = useRef<HTMLDivElement | null>(null);
 
-  const loadVault = useCallback(
-    async (sponsor = "", beneficiary = "") => {
-      try {
-        const qs = new URLSearchParams();
-        if (sponsor.startsWith("G")) qs.set("sponsor", sponsor);
-        if (beneficiary.startsWith("G")) qs.set("beneficiary", beneficiary);
-        const res = await fetch(`/api/vault?${qs.toString()}`);
-        const data = await res.json();
-        if (data?.events) setEvents(data.events);
-        if (sponsor && beneficiary) {
-          setPolicy(data?.policy || null);
-          setHasPqGuardian(Boolean(data?.hasPqGuardian));
-          setPolicyChecked(true);
-        }
-      } catch {
-        // ignore transient read error
-      } finally {
-        setLoadingEvents(false);
+  const loadVault = useCallback(async (sponsor = "", beneficiary = "") => {
+    try {
+      const qs = new URLSearchParams();
+      if (sponsor.startsWith("G")) qs.set("sponsor", sponsor);
+      if (beneficiary.startsWith("G")) qs.set("beneficiary", beneficiary);
+      const res = await fetch(`/api/vault?${qs.toString()}`);
+      const data = await res.json();
+      if (data?.events) setEvents(data.events);
+      if (sponsor && beneficiary) {
+        setPolicy(data?.policy || null);
+        setHasPqGuardian(Boolean(data?.hasPqGuardian));
+        setPolicyChecked(true);
       }
-    },
-    []
-  );
+    } catch {
+      // ignore transient read error
+    } finally {
+      setLoadingEvents(false);
+    }
+  }, []);
 
   useEffect(() => {
     loadVault();
@@ -228,20 +225,32 @@ export default function VaultPage() {
       : 10;
 
   const feeXlm = STELLAR_CONFIG.estimatedFeeXlm;
-  const fundFmt = formatFiatFirstFromXlm(fundXlm, { ngnPerUsd, xlmUsd }, currency);
-  const capFmt = formatFiatFirstFromXlm(capXlm, { ngnPerUsd, xlmUsd }, currency);
-  const feeFmt = formatFiatFirstFromXlm(feeXlm, { ngnPerUsd, xlmUsd }, currency);
+  const fundFmt = formatFiatFirstFromXlm(
+    fundXlm,
+    { ngnPerUsd, xlmUsd },
+    currency,
+  );
+  const capFmt = formatFiatFirstFromXlm(
+    capXlm,
+    { ngnPerUsd, xlmUsd },
+    currency,
+  );
+  const feeFmt = formatFiatFirstFromXlm(
+    feeXlm,
+    { ngnPerUsd, xlmUsd },
+    currency,
+  );
   const totalFmt = formatFiatFirstFromXlm(
     fundXlm + feeXlm,
     { ngnPerUsd, xlmUsd },
-    currency
+    currency,
   );
 
   const benValidation = beneficiaryInput.trim()
-    ? validateStellarAddress(beneficiaryInput, "Recipient wallet")
+    ? validateStellarAddress(beneficiaryInput, "Their wallet address")
     : null;
   const merchValidation = merchantInput.trim()
-    ? validateStellarAddress(merchantInput, "Approved merchant wallet")
+    ? validateStellarAddress(merchantInput, "That shop's wallet address")
     : null;
 
   const handleRequestCreate = (e: React.FormEvent) => {
@@ -249,13 +258,16 @@ export default function VaultPage() {
     setError(null);
     setTxNotice(null);
 
-    const benErr = validateStellarAddress(beneficiaryInput, "Recipient wallet");
+    const benErr = validateStellarAddress(
+      beneficiaryInput,
+      "Their wallet address",
+    );
     if (benErr) {
       setError({
         code: "INVALID_ADDRESS",
         message: benErr,
         nextStep:
-          "Ask your family member or teammate for their Stellar G... address, or click 'Load example' to try with a sample Testnet address.",
+          "Ask them to open ngPAY Orbit and copy their wallet address to you (it starts with G), or tap 'Fill in an example for me' to practise first.",
       });
       return;
     }
@@ -263,24 +275,26 @@ export default function VaultPage() {
       setError({
         code: "INVALID_ADDRESS",
         message: merchValidation,
-        nextStep: "Fix the approved merchant address or leave it blank to allow any merchant.",
+        nextStep:
+          "Check that shop address, or clear the box so they can spend anywhere.",
       });
       return;
     }
     if (fundXlm <= 0 || capXlm <= 0) {
       setError({
         code: "INVALID_AMOUNT",
-        message: `Enter both a Total Deposit and a Weekly Spending Limit in ${currency}.`,
-        nextStep: "Both amounts must be greater than zero.",
+        message: `Tell us two amounts in ${currency}: how much you are putting in, and the most they can spend each week.`,
+        nextStep: "Both just need to be more than zero.",
       });
       return;
     }
     if (capNum > fundNum) {
       setError({
         code: "CAP_EXCEEDS_DEPOSIT",
-        message: "The weekly spending limit is bigger than the total deposit.",
+        message:
+          "They could spend more in one week than you put in altogether.",
         nextStep:
-          "Lower the weekly limit to at most the deposit amount, or increase the deposit — otherwise the first week could drain the whole budget.",
+          "Lower the weekly amount, or put in more to start — otherwise the first week could empty it.",
       });
       return;
     }
@@ -298,16 +312,17 @@ export default function VaultPage() {
     if (fundXlm <= 0 || capXlm <= 0) {
       setError({
         code: "INVALID_AMOUNT",
-        message: "Enter sample amounts or click 'Load example' first.",
-        nextStep: "Both deposit and weekly cap must be greater than zero.",
+        message:
+          "Type some pretend amounts first, or tap 'Fill in an example for me'.",
+        nextStep: "Both amounts just need to be more than zero.",
       });
       return;
     }
     if (capNum > fundNum) {
       setError({
         code: "CAP_EXCEEDS_DEPOSIT",
-        message: "The weekly limit is bigger than the deposit.",
-        nextStep: "Lower the weekly limit or raise the deposit so the limit is at most the deposit.",
+        message: "The weekly amount is bigger than what you put in.",
+        nextStep: "Lower the weekly amount or raise the starting amount.",
       });
       return;
     }
@@ -330,7 +345,7 @@ export default function VaultPage() {
           merchantAllowlist: merchantInput.trim() ? [merchantInput.trim()] : [],
         });
         setTxNotice({
-          label: `Spending budget funded (${fundFmt.primaryFiat}) on Stellar Testnet.`,
+          label: `Allowance started with ${fundFmt.primaryFiat} (practice money). They can spend up to the weekly amount from now on.`,
           hash: res.hash,
           explorerUrl: res.explorerUrl,
         });
@@ -352,13 +367,18 @@ export default function VaultPage() {
         });
         const data = await res.json();
         if (!res.ok) {
-          throw new Error(data?.error || "Testnet budget walkthrough failed.");
+          throw new Error(
+            data?.error || "That practice run did not finish. Try again.",
+          );
         }
         setDemoResult(data);
         setLookupSponsor(data.accounts.sponsor);
         setLookupBeneficiary(data.accounts.beneficiary);
         await loadVault(data.accounts.sponsor, data.accounts.beneficiary);
-      } else if ((confirmKind === "freeze" || confirmKind === "unfreeze") && policy) {
+      } else if (
+        (confirmKind === "freeze" || confirmKind === "unfreeze") &&
+        policy
+      ) {
         const frozen = confirmKind === "freeze";
         const res = await executeContractCall({
           operation: "vault_set_frozen",
@@ -367,8 +387,8 @@ export default function VaultPage() {
         });
         setTxNotice({
           label: frozen
-            ? "Spending budget paused immediately."
-            : "Spending budget reactivated.",
+            ? "Paused. They cannot spend from this allowance until you start it again."
+            : "Running again — they can spend up to the weekly amount.",
           hash: res.hash,
           explorerUrl: res.explorerUrl,
         });
@@ -388,9 +408,9 @@ export default function VaultPage() {
   const downloadBackupKey = () => {
     if (!pqKeys) return;
     const lines = [
-      "ngPAY Orbit — Backup Emergency Lock Key (Stellar Testnet)",
-      "Keep this file private. Anyone with this secret can freeze your budget.",
-      "This key exists only in your browser session — if you lose this backup, the backup lock cannot be used after a reload.",
+      "ngPAY Orbit — Spare pause key for your Family Allowance (practice mode)",
+      "Keep this file private, like house keys. Anyone with it can pause your allowance.",
+      "We cannot get this key back for you. If you lose this file, the spare pause button will not work after you reload the page.",
       "",
       `Public key (hex): ${pqKeys.publicKeyHex}`,
       `Secret key (hex): ${pqKeys.secretKeyHex}`,
@@ -429,13 +449,17 @@ export default function VaultPage() {
         mlDsa65PubkeyHex: keys.publicKeyHex,
       });
       setTxNotice({
-        label: "Backup emergency lock key activated on Stellar Testnet.",
+        label:
+          "Your spare pause key is ready. Save it somewhere safe now — we cannot recover it for you.",
         hash: tx.hash,
         explorerUrl: tx.explorerUrl,
       });
       if (publicKey && (policy?.beneficiary || beneficiaryInput.trim())) {
         setLookupSponsor(publicKey);
-        await loadVault(publicKey, policy?.beneficiary || beneficiaryInput.trim());
+        await loadVault(
+          publicKey,
+          policy?.beneficiary || beneficiaryInput.trim(),
+        );
       }
       haptic("success");
     } catch (err) {
@@ -449,11 +473,12 @@ export default function VaultPage() {
   const handleEmergencyFreeze = async () => {
     if (!pqKeys || !publicKey) return;
     const targetBen = policy?.beneficiary || beneficiaryInput.trim();
-    const benErr = validateStellarAddress(targetBen, "Recipient wallet");
+    const benErr = validateStellarAddress(targetBen, "Their wallet address");
     if (benErr) {
       setError({
         code: "INVALID_ADDRESS",
-        message: "Select or enter the budget recipient's address to lock.",
+        message:
+          "Whose allowance should we pause? Add their wallet address first.",
         nextStep: benErr,
       });
       return;
@@ -480,7 +505,8 @@ export default function VaultPage() {
         signatureHex: signed.signatureHex,
       });
       setTxNotice({
-        label: "Emergency lock confirmed on Stellar Testnet.",
+        label:
+          "Paused with your spare key. They cannot spend until you start it again.",
         hash: tx.hash,
         explorerUrl: tx.explorerUrl,
       });
@@ -496,13 +522,19 @@ export default function VaultPage() {
 
   const handleLookupCheck = () => {
     setError(null);
-    const spErr = validateStellarAddress(lookupSponsor, "Sponsor wallet");
-    const benErr = validateStellarAddress(lookupBeneficiary, "Recipient wallet");
+    const spErr = validateStellarAddress(lookupSponsor, "Your wallet address");
+    const benErr = validateStellarAddress(
+      lookupBeneficiary,
+      "Their wallet address",
+    );
     if (spErr || benErr) {
       setError({
         code: "INVALID_ADDRESS",
-        message: spErr || benErr || "Enter valid Stellar G... addresses.",
-        nextStep: "Or tap 'Load example budget' to inspect a live Testnet budget.",
+        message:
+          spErr ||
+          benErr ||
+          "We need both wallet addresses to find the allowance.",
+        nextStep: "Or tap 'See an example' to look at a practice allowance.",
       });
       return;
     }
@@ -512,22 +544,37 @@ export default function VaultPage() {
   const maxCapXlm = policy ? fromStroops(policy.max_per_period) : 0;
   const winSpentXlm = policy ? fromStroops(policy.window_spent) : 0;
   const remBalXlm = policy ? fromStroops(policy.balance) : 0;
-  const usedPct = maxCapXlm > 0 ? Math.min(100, (winSpentXlm / maxCapXlm) * 100) : 0;
+  const usedPct =
+    maxCapXlm > 0 ? Math.min(100, (winSpentXlm / maxCapXlm) * 100) : 0;
 
   return (
     <div className="space-y-7">
       <div className="space-y-1.5">
         <div className="mono-label text-[#34D399]">
-          Orbit Vault · Family &amp; Team Budgets · Live on Stellar Testnet
+          Family Allowance · Practice mode — no real money yet
         </div>
         <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-[#F3F7F5]">
-          Send money with a weekly spending limit — and a 1-tap pause.
+          Give family money they can&apos;t overspend.
         </h1>
         <p className="text-sm sm:text-base text-[#9FB3AA] max-w-2xl">
-          Set a weekly allowance for a family member, teammate, or vendor, with
-          optional approved recipients and an emergency lock if a phone or key
-          is ever lost.
+          Put money aside for your child, parent or teammate, set the most they
+          can spend each week, and pause it instantly if a phone is lost or
+          plans change. No more &ldquo;the money finished in two days.&rdquo;
         </p>
+        <ol className="flex flex-wrap gap-2 pt-1 text-xs font-semibold text-[#9FB3AA]">
+          {[
+            "1 · Who is it for?",
+            "2 · How much, and the weekly most?",
+            "3 · Check & start",
+          ].map((step) => (
+            <li
+              key={step}
+              className="px-3 py-1.5 rounded-full bg-[#0B1210] border border-white/[0.1] text-[#F3F7F5]"
+            >
+              {step}
+            </li>
+          ))}
+        </ol>
       </div>
 
       {/* P0 #4: Upfront Wallet-Gate Signposting BEFORE the form */}
@@ -537,12 +584,11 @@ export default function VaultPage() {
             <Wallet className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" />
             <div>
               <strong className="text-[#F3F7F5]">
-                You&apos;ll connect a Stellar wallet to set up a budget — about
-                30 seconds.
+                One last thing before the allowance starts: connect your wallet
+                — about 30 seconds.
               </strong>{" "}
               <span className="text-[#9FB3AA]">
-                No wallet yet? Start a free Testnet demo wallet in the connect
-                menu.
+                No wallet yet? Start free with practice money.
               </span>
             </div>
           </div>
@@ -552,7 +598,7 @@ export default function VaultPage() {
             className="min-h-[42px] px-4 py-2 rounded-xl bg-[#10B981] hover:bg-[#34D399] text-[#050908] font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition"
           >
             <HelpCircle className="w-3.5 h-3.5" />
-            Connect or Start Wallet
+            Get started free
           </button>
         </div>
       )}
@@ -569,7 +615,7 @@ export default function VaultPage() {
             rel="noreferrer"
             className="text-[#38BDF8] hover:underline font-mono inline-flex items-center gap-1"
           >
-            Verify on Ledger ({shortenStellar(txNotice.hash, 5)})
+            See proof ({shortenStellar(txNotice.hash, 5)})
             <ExternalLink className="w-3 h-3" />
           </a>
         </div>
@@ -593,7 +639,7 @@ export default function VaultPage() {
                 }`}
               >
                 <Wallet className="w-3.5 h-3.5" />
-                Set a Budget
+                Set up an allowance
               </button>
               <button
                 type="button"
@@ -608,7 +654,7 @@ export default function VaultPage() {
                 }`}
               >
                 <Play className="w-3.5 h-3.5" />
-                Guided Walkthrough
+                See how it works
               </button>
             </div>
 
@@ -618,23 +664,26 @@ export default function VaultPage() {
               className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#050908] hover:bg-white/[0.06] border border-white/[0.12] text-xs font-semibold text-[#34D399] inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              Load example
+              Fill in an example for me
             </button>
           </div>
 
           {modeTab === "budget" ? (
             <div className="space-y-6">
               <form onSubmit={handleRequestCreate} className="space-y-4">
+                <h2 className="text-sm font-extrabold text-[#F3F7F5]">
+                  Step 1 · Who is this allowance for?
+                </h2>
                 <div className="grid sm:grid-cols-2 gap-3.5">
                   <div>
                     <label className="block text-xs font-medium text-[#9FB3AA] mb-1.5">
-                      Recipient Wallet (Family / Staff · starts with G)
+                      Their wallet address
                     </label>
                     <input
                       value={beneficiaryInput}
                       onChange={(e) => setBeneficiaryInput(e.target.value)}
                       required
-                      placeholder="Paste recipient Stellar address (G...)"
+                      placeholder="Paste their address (starts with G)"
                       className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.12] font-mono text-xs text-[#F3F7F5] placeholder:text-[#9FB3AA]/50 outline-none focus:border-[#10B981]"
                     />
                     {benValidation ? (
@@ -643,27 +692,32 @@ export default function VaultPage() {
                       </p>
                     ) : (
                       <p className="text-xs text-[#9FB3AA] mt-1 leading-relaxed">
-                        Their Stellar wallet address — 56 characters starting
-                        with G. They need a Stellar wallet to receive and
-                        spend: they can start a free Testnet demo wallet in
-                        the Telegram bot/Mini App or here on the web, then
-                        send you the address.
+                        Ask them to open ngPAY Orbit (web or Telegram — same
+                        account) and copy their wallet address to you. No wallet
+                        yet? They can start free with practice money in about 30
+                        seconds, then send you the address. It starts with G —
+                        that is how you know you copied the right thing.
                       </p>
                     )}
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-[#9FB3AA] mb-1.5">
-                      Approved Merchant Wallet (optional · G...)
+                      Only let them spend at one place? (optional)
                     </label>
                     <input
                       value={merchantInput}
                       onChange={(e) => setMerchantInput(e.target.value)}
-                      placeholder="Optional — restrict spending to this G..."
+                      placeholder="Leave blank = spend anywhere"
                       className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.12] font-mono text-xs text-[#F3F7F5] placeholder:text-[#9FB3AA]/50 outline-none focus:border-[#10B981]"
                     />
-                    {merchValidation && (
+                    {merchValidation ? (
                       <p className="text-xs text-[#F87171] mt-1">
                         {merchValidation}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-[#9FB3AA] mt-1 leading-relaxed">
+                        Most people leave this blank. Add one shop or person
+                        only if the money must go nowhere else.
                       </p>
                     )}
                   </div>
@@ -673,7 +727,7 @@ export default function VaultPage() {
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-medium text-[#9FB3AA]">
-                      Budget Amounts ({currency} · Testnet demo)
+                      Step 2 · How much? ({currency})
                     </span>
                     <div className="inline-flex rounded-lg bg-[#050908] border border-white/[0.1] p-0.5 font-mono text-[11px]">
                       {(["USD", "NGN"] as const).map((cur) => (
@@ -696,7 +750,7 @@ export default function VaultPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div>
                       <label className="block text-xs text-[#9FB3AA] mb-1.5">
-                        Total Budget Deposit ({currency})
+                        How much are you putting in altogether?
                       </label>
                       <div className="relative">
                         <span className="absolute left-3.5 top-1/2 -translate-y-1/2 font-mono font-bold text-[#9FB3AA]">
@@ -708,20 +762,22 @@ export default function VaultPage() {
                           step="any"
                           value={fundFiat}
                           onChange={(e) => setFundFiat(e.target.value)}
-                          placeholder={currency === "NGN" ? "e.g. 20000" : "e.g. 15"}
+                          placeholder={
+                            currency === "NGN" ? "e.g. 20000" : "e.g. 15"
+                          }
                           className="w-full min-h-[44px] pl-8 pr-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.12] font-mono text-sm text-[#F3F7F5] placeholder:text-[#9FB3AA]/50"
                         />
                       </div>
                       <div className="font-mono text-[11px] text-[#9FB3AA] mt-1">
                         {fundXlm > 0
                           ? `≈ ${fundFmt.secondaryFiat} · ${fundFmt.xlmText}`
-                          : "XLM equivalent appears here"}
+                          : "We will show this in dollars and naira"}
                       </div>
                     </div>
 
                     <div>
                       <label className="block text-xs text-[#9FB3AA] mb-1.5">
-                        Weekly Spending Limit ({currency})
+                        Most they can spend each week
                       </label>
                       <div className="relative">
                         <span className="absolute left-3.5 top-1/2 -translate-y-1/2 font-mono font-bold text-[#9FB3AA]">
@@ -733,14 +789,16 @@ export default function VaultPage() {
                           step="any"
                           value={weeklyCapFiat}
                           onChange={(e) => setWeeklyCapFiat(e.target.value)}
-                          placeholder={currency === "NGN" ? "e.g. 10000" : "e.g. 7"}
+                          placeholder={
+                            currency === "NGN" ? "e.g. 10000" : "e.g. 7"
+                          }
                           className="w-full min-h-[44px] pl-8 pr-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.12] font-mono text-sm text-[#F3F7F5] placeholder:text-[#9FB3AA]/50"
                         />
                       </div>
                       <div className="font-mono text-[11px] text-[#9FB3AA] mt-1">
                         {capXlm > 0
-                          ? `≈ ${capFmt.secondaryFiat} · ${capFmt.xlmText} / week`
-                          : "Resets every 7 days"}
+                          ? `≈ ${capFmt.secondaryFiat} each week · resets every 7 days`
+                          : "Resets every 7 days — unspent money stays put"}
                       </div>
                     </div>
                   </div>
@@ -761,29 +819,46 @@ export default function VaultPage() {
                   </div>
                 )}
 
+                {fundNum > 0 && capNum > 0 && capNum <= fundNum && (
+                  <p
+                    className="text-sm text-[#F3F7F5] leading-relaxed"
+                    aria-live="polite"
+                  >
+                    In plain words: you put in{" "}
+                    <strong className="font-mono">
+                      {fundFmt.primaryFiat} ({fundFmt.secondaryFiat})
+                    </strong>
+                    , they can spend up to{" "}
+                    <strong className="font-mono">
+                      {capFmt.primaryFiat} ({capFmt.secondaryFiat})
+                    </strong>{" "}
+                    a week — about {Math.max(1, Math.floor(fundNum / capNum))}{" "}
+                    week{Math.floor(fundNum / capNum) === 1 ? "" : "s"} of
+                    allowance — and you can pause it instantly, any time.
+                  </p>
+                )}
                 <button
                   disabled={busy}
                   type="submit"
                   className="w-full min-h-[48px] py-3 rounded-xl bg-[#10B981] hover:bg-[#34D399] disabled:opacity-45 text-[#050908] font-extrabold text-sm cursor-pointer transition"
                 >
                   {busy
-                    ? "Funding Budget..."
+                    ? "Starting their allowance…"
                     : canSign
-                    ? "Review & Fund Budget"
-                    : "Connect Wallet to Set Up Budget"}
+                      ? "Step 3 · Check & start allowance"
+                      : "Get started & set up allowance"}
                 </button>
                 <p className="text-xs text-[#9FB3AA] leading-relaxed">
-                  How they spend it: the recipient spends from this budget
-                  through ngPAY Orbit on Telegram or the web app, up to the
-                  weekly limit and only to approved merchants if you set one.
-                  Honest current state: this is live on Stellar Testnet with
-                  test tokens — no real money moves yet, and you can pause
-                  the budget any time below.
+                  How they spend it: from ngPAY Orbit on the web or Telegram
+                  (same account, either way), up to the weekly amount — and only
+                  at the one place you named, if you named one. Right now this
+                  runs on practice money, so no real funds move yet. You can
+                  pause it instantly below, whenever you need to.
                 </p>
                 {capNum > 0 && fundNum > 0 && capNum > fundNum && (
                   <p className="text-xs text-[#F59E0B]">
-                    Weekly limit is bigger than the deposit — lower the limit
-                    or raise the deposit before funding.
+                    That weekly amount is more than you are putting in — lower
+                    it, or put in more to start.
                   </p>
                 )}
               </form>
@@ -793,36 +868,35 @@ export default function VaultPage() {
                 <div className="flex items-center justify-between gap-2">
                   <div className="font-bold text-sm text-[#F3F7F5] flex items-center gap-2">
                     <KeyRound className="w-4 h-4 text-[#F59E0B]" />
-                    Backup Emergency Lock
+                    Extra safety: a spare pause button
                   </div>
                   <span className="font-mono text-[11px] text-[#9FB3AA]">
-                    OPTIONAL SAFETY KEY
+                    OPTIONAL
                   </span>
                 </div>
                 <p className="text-xs text-[#9FB3AA] leading-relaxed">
-                  Add a separate backup lock key so you can pause this budget
-                  instantly if your main wallet or phone is ever lost or stolen.
+                  Make a spare key that can pause this allowance instantly —
+                  even if your main wallet or phone is lost or stolen. Think of
+                  it as a spare house key, kept somewhere safe.
                 </p>
                 <div className="rounded-xl bg-[#F59E0B]/12 border border-[#F59E0B]/40 px-3.5 py-3 text-xs text-[#F3F7F5] flex items-start gap-2.5">
                   <AlertTriangle className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
                   <div className="leading-relaxed">
                     <strong className="text-[#F59E0B]">
-                      Back this key up before you rely on it.
+                      Save this spare key somewhere safe.
                     </strong>{" "}
-                    The backup key is generated in your browser and held only
-                    for this page session —{" "}
-                    <strong>reloading the page loses it</strong> unless you
-                    download or copy it right after activating. There is no
-                    recovery: we never see the secret.
+                    It is made on your device and we never see it — so{" "}
+                    <strong>we cannot get it back for you</strong>. If you
+                    reload this page without downloading or copying it, it is
+                    gone. Download it right after you make it.
                   </div>
                 </div>
                 {guardianConfirm && !pqKeys && (
                   <div className="rounded-xl bg-[#0B1210] border border-[#F59E0B]/40 p-3.5 text-xs space-y-2.5">
                     <p className="text-[#F3F7F5] leading-relaxed">
-                      Activate a new backup lock key for your wallet? This
-                      replaces any previous backup key, and the new secret
-                      will exist only in this browser session until you back
-                      it up.
+                      Make a new spare pause key? It replaces any old one, and
+                      until you download or copy it, it exists only on this page
+                      — reload and it is gone.
                     </p>
                     <div className="flex flex-wrap gap-2">
                       <button
@@ -831,7 +905,7 @@ export default function VaultPage() {
                         onClick={handleBindGuardian}
                         className="min-h-[38px] px-3.5 py-2 rounded-lg bg-[#F59E0B] text-[#050908] font-bold cursor-pointer disabled:opacity-45"
                       >
-                        Yes, activate backup lock
+                        Yes, make my spare key
                       </button>
                       <button
                         type="button"
@@ -850,7 +924,7 @@ export default function VaultPage() {
                     onClick={() => setGuardianConfirm(true)}
                     className="min-h-[42px] py-2.5 px-3 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-[#F59E0B]/40 disabled:opacity-45 text-[#F59E0B] font-bold text-xs cursor-pointer"
                   >
-                    1. Activate Backup Lock Key
+                    1. Make my spare pause key
                   </button>
                   <button
                     type="button"
@@ -859,32 +933,31 @@ export default function VaultPage() {
                     className="min-h-[42px] py-2.5 px-3 rounded-xl bg-[#F87171]/15 hover:bg-[#F87171]/25 border border-[#F87171]/40 disabled:opacity-40 text-[#F87171] font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <Snowflake className="w-3.5 h-3.5" />
-                    2. Trigger Emergency Lock
+                    2. Pause everything now
                   </button>
                 </div>
                 {!canSign && (
                   <p className="text-xs text-[#9FB3AA]">
-                    Connect a wallet above to activate or trigger the backup
-                    lock.
+                    Get started above first — then you can make a spare key and
+                    use it to pause everything.
                   </p>
                 )}
                 {canSign && !pqKeys && (
                   <p className="text-xs text-[#9FB3AA]">
-                    &ldquo;Trigger Emergency Lock&rdquo; unlocks after step 1
-                    creates your backup key in this session.
+                    &ldquo;Pause everything now&rdquo; works after step 1 makes
+                    your spare key.
                   </p>
                 )}
                 {pqKeys && (
                   <div className="space-y-2.5">
                     <div className="font-mono text-xs text-[#34D399]">
-                      Backup lock key ready — generated in your browser,
-                      secret never sent to our server, held only for this
-                      page session.
+                      Your spare pause key is ready — made on your device, never
+                      sent to us.
                     </div>
                     {!keyBackedUp && (
                       <p className="text-xs text-[#F59E0B] font-semibold">
-                        Not backed up yet — download or copy it now; a reload
-                        loses it.
+                        Not saved yet — download or copy it now. Reloading this
+                        page loses it, and we cannot recover it.
                       </p>
                     )}
                     <div className="flex flex-wrap gap-2">
@@ -894,7 +967,7 @@ export default function VaultPage() {
                         className="min-h-[38px] px-3.5 py-2 rounded-lg bg-[#F59E0B] text-[#050908] font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" />
-                        Download backup key
+                        Download my spare key
                       </button>
                       <button
                         type="button"
@@ -910,8 +983,8 @@ export default function VaultPage() {
                           <Copy className="w-3.5 h-3.5" />
                         )}
                         {copiedAddr === "pqsecret"
-                          ? "Secret copied — store it safely"
-                          : "Copy secret key"}
+                          ? "Copied — keep it somewhere safe"
+                          : "Copy my spare key"}
                       </button>
                     </div>
                   </div>
@@ -920,20 +993,21 @@ export default function VaultPage() {
                 <details className="pt-2 border-t border-white/[0.06] group">
                   <summary className="list-none cursor-pointer flex items-center justify-between text-xs text-[#9FB3AA] hover:text-[#F3F7F5]">
                     <span className="mono-label">
-                      Advanced / How the backup lock works (ML-DSA-65)
+                      Details for the curious — how the spare key works
                     </span>
                     <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" />
                   </summary>
                   <p className="mt-2 text-xs text-[#9FB3AA] leading-relaxed">
-                    Uses Stellar Protocol 30&apos;s native post-quantum
-                    signature check (NIST FIPS 204 ML-DSA-65, 1,952-byte public
-                    key &amp; 3,309-byte signature) verified directly inside the
-                    Orbit Vault smart contract.{" "}
-                    <strong className="text-[#F59E0B]">Custody note:</strong>{" "}
-                    The backup key is generated and used only in your browser —
-                    the secret never leaves this device and is lost when you
-                    reload. Mainnet custody will additionally require a backed-up
-                    / hardware-held guardian key.
+                    The spare key uses Stellar Protocol 30&apos;s built-in
+                    post-quantum signature check (NIST FIPS 204 ML-DSA-65),
+                    verified inside the allowance contract itself.{" "}
+                    <strong className="text-[#F59E0B]">
+                      The important part:
+                    </strong>{" "}
+                    the key is made and used only on your device — the secret
+                    never leaves it, and it is lost on reload unless you saved
+                    it. Before real money, keep it backed up or on a hardware
+                    key.
                   </p>
                 </details>
               </div>
@@ -941,16 +1015,16 @@ export default function VaultPage() {
           ) : (
             <form onSubmit={handleRequestWalkthrough} className="space-y-4">
               <p className="text-xs sm:text-sm text-[#9FB3AA] leading-relaxed">
-                See all 4 budget steps settle on Stellar Testnet with zero
-                setup: fund a weekly allowance, pay an approved merchant, bind a
-                backup emergency lock, and pause the budget using that backup
-                signature.
+                Watch a whole allowance story with practice money and zero
+                setup: put money in, they spend some, you make a spare pause
+                key, then pause it with that key. Four steps, all real on the
+                practice network — just no real money.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs text-[#9FB3AA] mb-1">
-                    Deposit ({currency})
+                    Putting in ({currency})
                   </label>
                   <input
                     type="number"
@@ -964,7 +1038,7 @@ export default function VaultPage() {
                 </div>
                 <div>
                   <label className="block text-xs text-[#9FB3AA] mb-1">
-                    Weekly Limit ({currency})
+                    Weekly most ({currency})
                   </label>
                   <input
                     type="number"
@@ -978,7 +1052,7 @@ export default function VaultPage() {
                 </div>
                 <div>
                   <label className="block text-xs text-[#9FB3AA] mb-1">
-                    Sample Spend ({currency})
+                    They spend ({currency})
                   </label>
                   <input
                     type="number"
@@ -1012,32 +1086,33 @@ export default function VaultPage() {
                 className="w-full min-h-[48px] py-3.5 rounded-xl bg-[#F59E0B] hover:bg-[#F59E0B]/90 disabled:opacity-45 text-[#050908] font-extrabold text-sm cursor-pointer"
               >
                 {busy
-                  ? "Running 4 Live Testnet Steps (~25s)..."
-                  : "Review & Run Testnet Budget Walkthrough"}
+                  ? "Running the 4 practice steps…"
+                  : "Check & watch it work"}
               </button>
 
               {demoResult && (
                 <div className="rounded-2xl bg-[#10B981]/10 border border-[#10B981]/35 p-4 space-y-3 text-xs">
                   <div className="flex items-center gap-2 font-bold text-[#34D399]">
                     <CheckCircle2 className="w-4 h-4" />
-                    All 4 steps settled on Stellar Testnet.
+                    Done — all 4 steps worked. Tap any proof to check it
+                    yourself.
                   </div>
                   <div className="space-y-1.5 font-mono text-xs">
                     {[
                       {
-                        label: "1. Funded weekly budget",
+                        label: "1. Allowance started",
                         tx: demoResult.txs.createAllowance,
                       },
                       {
-                        label: "2. Paid approved merchant",
+                        label: "2. They spent some of it",
                         tx: demoResult.txs.spendAllowance,
                       },
                       {
-                        label: "3. Activated backup lock key",
+                        label: "3. Spare pause key made",
                         tx: demoResult.txs.setPqGuardian,
                       },
                       {
-                        label: "4. Locked budget with backup key",
+                        label: "4. Paused with the spare key",
                         tx: demoResult.txs.pqEmergencyFreeze,
                       },
                     ].map((row) => (
@@ -1064,41 +1139,41 @@ export default function VaultPage() {
           )}
         </div>
 
-        {/* Right: Check an Active Budget + Recent Receipts */}
+        {/* Right: Check an allowance + Recent Receipts */}
         <div className="lg:col-span-5 min-w-0 space-y-5">
           <div className="orbit-card rounded-2xl p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <h2 className="font-bold text-base text-[#F3F7F5] flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-[#10B981]" />
-                Check an Active Budget
+                Check an allowance
               </h2>
               <button
                 type="button"
                 onClick={loadExampleLookup}
                 className="text-xs font-semibold text-[#34D399] hover:underline cursor-pointer"
               >
-                Load example
+                See an example
               </button>
             </div>
 
             {publicKey && (
               <p className="text-xs text-[#9FB3AA]">
-                Your connected wallet is filled in as the budget owner —
-                add the recipient to see your budget.
+                We filled in your wallet for you — add theirs to see the
+                allowance.
               </p>
             )}
             <div className="space-y-2 text-xs">
               <input
                 value={lookupSponsor}
                 onChange={(e) => setLookupSponsor(e.target.value)}
-                placeholder="Budget owner wallet (G...)"
+                placeholder="Your wallet address (starts with G)"
                 className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#050908] border border-white/[0.12] font-mono text-xs text-[#F3F7F5] placeholder:text-[#9FB3AA]/50"
               />
               <div className="flex gap-2">
                 <input
                   value={lookupBeneficiary}
                   onChange={(e) => setLookupBeneficiary(e.target.value)}
-                  placeholder="Recipient wallet (G...)"
+                  placeholder="Their wallet address (starts with G)"
                   className="flex-1 min-h-[42px] px-3 py-2 rounded-xl bg-[#050908] border border-white/[0.12] font-mono text-xs text-[#F3F7F5] placeholder:text-[#9FB3AA]/50"
                 />
                 <button
@@ -1107,7 +1182,7 @@ export default function VaultPage() {
                   className="px-3.5 py-2 rounded-xl bg-[#0B1210] border border-white/[0.12] hover:bg-white/[0.06] text-[#F3F7F5] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
                 >
                   <Search className="w-3.5 h-3.5" />
-                  Check
+                  Show me
                 </button>
               </div>
             </div>
@@ -1117,7 +1192,7 @@ export default function VaultPage() {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="mono-label text-[#9FB3AA]">
-                      Remaining Balance
+                      Left to spend
                     </div>
                     <div className="text-xl font-extrabold font-mono text-[#F3F7F5] mt-0.5">
                       {formatPrimaryFiat(remBalXlm)}
@@ -1135,12 +1210,12 @@ export default function VaultPage() {
                           : "bg-[#10B981]/20 text-[#34D399]"
                       }`}
                     >
-                      {policy.frozen ? "PAUSED" : "ACTIVE"}
+                      {policy.frozen ? "Paused" : "Running"}
                     </span>
                     {hasPqGuardian && (
                       <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[#F59E0B]">
                         <Lock className="w-3 h-3" />
-                        BACKUP LOCK ON
+                        SPARE PAUSE KEY ON
                       </span>
                     )}
                   </div>
@@ -1149,11 +1224,11 @@ export default function VaultPage() {
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap justify-between gap-1 font-mono text-xs text-[#9FB3AA]">
                     <span>
-                      Spent: {formatPrimaryFiat(winSpentXlm)} (
+                      Spent this week: {formatPrimaryFiat(winSpentXlm)} (
                       {winSpentXlm.toFixed(1)} XLM)
                     </span>
                     <span>
-                      Limit: {formatPrimaryFiat(maxCapXlm)} (
+                      Weekly most: {formatPrimaryFiat(maxCapXlm)} (
                       {maxCapXlm.toFixed(1)} XLM)
                     </span>
                   </div>
@@ -1167,9 +1242,11 @@ export default function VaultPage() {
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#9FB3AA]">
                   <span>
-                    Approved merchants:{" "}
+                    Can spend:{" "}
                     <strong className="text-[#F3F7F5]">
-                      {policy.merchant_allowlist?.length || 0}
+                      {policy.merchant_allowlist?.length
+                        ? `only at ${policy.merchant_allowlist.length} approved place${policy.merchant_allowlist.length === 1 ? "" : "s"}`
+                        : "anywhere"}
                     </strong>
                   </span>
                   <button
@@ -1182,7 +1259,7 @@ export default function VaultPage() {
                     ) : (
                       <Copy className="w-3 h-3" />
                     )}
-                    {copiedAddr === "ben" ? "Copied" : "Copy recipient"}
+                    {copiedAddr === "ben" ? "Copied" : "Copy their address"}
                   </button>
                 </div>
 
@@ -1195,25 +1272,25 @@ export default function VaultPage() {
                     }
                     className="w-full min-h-[42px] py-2.5 rounded-xl bg-[#0B1210] border border-white/[0.12] hover:bg-white/[0.06] font-bold text-xs text-[#F3F7F5] cursor-pointer"
                   >
-                    {policy.frozen ? "Unpause Budget" : "Pause Budget Now"}
+                    {policy.frozen ? "Start it again" : "Pause it instantly"}
                   </button>
                 )}
               </div>
             ) : (
               <p className="text-xs text-[#9FB3AA]">
                 {policyChecked
-                  ? "No active budget found for those two Stellar addresses."
-                  : "Enter a budget owner and recipient wallet above, or tap 'Load example' to inspect a live Testnet budget."}
+                  ? "No allowance found for those two addresses. Check both are copied in full — or set one up on the left; it takes a minute."
+                  : "Add your address and theirs above to see an allowance — or tap 'See an example' to look at a practice one first."}
               </p>
             )}
           </div>
 
           <div className="glass-panel rounded-2xl p-5 sm:p-6 space-y-3">
             <div className="mono-label text-[#9FB3AA]">
-              Recent Budget Receipts (Stellar Testnet)
+              Recent allowance activity (practice mode)
             </div>
             {loadingEvents ? (
-              <div className="space-y-2" aria-label="Loading budget receipts">
+              <div className="space-y-2" aria-label="Loading recent activity">
                 {[0, 1, 2].map((i) => (
                   <div
                     key={i}
@@ -1222,7 +1299,10 @@ export default function VaultPage() {
                 ))}
               </div>
             ) : events.length === 0 ? (
-              <p className="text-xs text-[#9FB3AA]">No recent receipts yet.</p>
+              <p className="text-xs text-[#9FB3AA]">
+                Nothing yet — activity will show up here once an allowance is
+                used.
+              </p>
             ) : (
               <div className="space-y-2 max-h-56 overflow-y-auto font-mono text-xs">
                 {events.slice(0, 6).map((ev) => {
@@ -1236,9 +1316,9 @@ export default function VaultPage() {
                       className="flex items-center justify-between gap-2 bg-[#050908] rounded-lg px-3 py-2 border border-white/[0.06]"
                     >
                       <span className="text-[#F3F7F5] truncate">
-                        {String(ev.topics?.[0] || "budget_event").replace(
+                        {String(ev.topics?.[0] || "allowance activity").replace(
                           /_/g,
-                          " "
+                          " ",
                         )}
                         {hasAmt
                           ? ` · ${formatPrimaryFiat(amtXlm)} (${amtXlm.toFixed(1)} XLM)`
@@ -1267,29 +1347,29 @@ export default function VaultPage() {
         open={confirmKind !== null}
         title={
           confirmKind === "create"
-            ? "Confirm Spending Budget"
+            ? "Check before you start"
             : confirmKind === "walkthrough"
-            ? "Confirm Testnet Walkthrough"
-            : confirmKind === "freeze"
-            ? "Pause Spending Budget?"
-            : "Unpause Spending Budget?"
+              ? "Check your practice run"
+              : confirmKind === "freeze"
+                ? "Pause this allowance?"
+                : "Start this allowance again?"
         }
-        subtitle="Review recipient, limit, and fees before signing"
+        subtitle="Check who it is for and the weekly amount — nothing happens until you say yes"
         recipientAddress={
           confirmKind === "create"
             ? beneficiaryInput.trim()
             : confirmKind === "freeze" || confirmKind === "unfreeze"
-            ? policy?.beneficiary
-            : undefined
+              ? policy?.beneficiary
+              : undefined
         }
         recipientLabel={
           confirmKind === "create"
-            ? `Funding budget for ${shortenStellar(beneficiaryInput.trim(), 6)} — correct?`
-            : "Budget recipient"
+            ? `Allowance for ${shortenStellar(beneficiaryInput.trim(), 6)} — is that the right person?`
+            : "Whose allowance this is"
         }
         amountFiat={
           confirmKind === "freeze" || confirmKind === "unfreeze"
-            ? "$0.00 (status change only)"
+            ? "$0.00 — you are only pausing/starting, no money moves"
             : `${fundFmt.primaryFiat} (${fundFmt.secondaryFiat})`
         }
         amountCrypto={
@@ -1301,7 +1381,7 @@ export default function VaultPage() {
         feeCrypto={feeFmt.xlmText}
         totalFiat={
           confirmKind === "freeze" || confirmKind === "unfreeze"
-            ? `${feeFmt.primaryFiat} network fee`
+            ? `${feeFmt.primaryFiat} tiny network fee`
             : `${totalFmt.primaryFiat} (${totalFmt.secondaryFiat})`
         }
         totalCrypto={
@@ -1313,8 +1393,8 @@ export default function VaultPage() {
           confirmKind === "create" || confirmKind === "walkthrough"
             ? [
                 {
-                  label: "Weekly Limit",
-                  value: `${capFmt.primaryFiat} / week`,
+                  label: "Most they can spend each week",
+                  value: `${capFmt.primaryFiat} (${capFmt.secondaryFiat}) a week`,
                   subvalue: `≈ ${capFmt.xlmText}`,
                   mono: true,
                   accent: "emerald",
@@ -1322,7 +1402,7 @@ export default function VaultPage() {
                 ...(confirmKind === "create" && merchantInput.trim()
                   ? [
                       {
-                        label: "Approved Merchant Only",
+                        label: "Can only spend at",
                         value: shortenStellar(merchantInput.trim(), 6),
                         mono: true,
                       },
@@ -1334,12 +1414,12 @@ export default function VaultPage() {
         danger={confirmKind === "freeze"}
         confirmLabel={
           confirmKind === "create"
-            ? "Confirm & Fund Budget"
+            ? "Yes, start the allowance"
             : confirmKind === "walkthrough"
-            ? "Run Walkthrough"
-            : confirmKind === "freeze"
-            ? "Pause Budget"
-            : "Unpause Budget"
+              ? "Yes, watch it work"
+              : confirmKind === "freeze"
+                ? "Yes, pause it instantly"
+                : "Yes, start it again"
         }
         simulationParams={
           confirmKind === "create" && canSign && fundXlm > 0 && capXlm > 0
@@ -1354,14 +1434,14 @@ export default function VaultPage() {
                   : [],
               }
             : (confirmKind === "freeze" || confirmKind === "unfreeze") &&
-              canSign &&
-              policy
-            ? {
-                operation: "vault_set_frozen",
-                beneficiary: policy.beneficiary,
-                frozen: confirmKind === "freeze",
-              }
-            : null
+                canSign &&
+                policy
+              ? {
+                  operation: "vault_set_frozen",
+                  beneficiary: policy.beneficiary,
+                  frozen: confirmKind === "freeze",
+                }
+              : null
         }
         busy={busy}
         onConfirm={executeConfirmedAction}

@@ -8,7 +8,7 @@ export interface SplitBarProps {
   yieldPct: number;
   spendPct: number;
   compact?: boolean;
-  /** Defaults to "SAVINGS" until a live audited yield source exists */
+  /** Life-bucket label for the middle pocket. "SAVE" — no yield is promised. */
   savingsLabel?: string;
   amounts?: {
     wallet?: string;
@@ -27,7 +27,7 @@ export function SplitBar({
   yieldPct,
   spendPct,
   compact = false,
-  savingsLabel = "SAVINGS",
+  savingsLabel = "SAVE",
   amounts,
 }: SplitBarProps) {
   const sum = Math.max(1, walletPct + yieldPct + spendPct);
@@ -42,7 +42,7 @@ export function SplitBar({
           compact ? "h-2.5" : "h-3"
         }`}
         role="img"
-        aria-label={`Split: ${w}% Wallet, ${y}% ${savingsLabel}, ${s}% Spend`}
+        aria-label={`How it splits: ${w}% Spend, ${y}% ${savingsLabel}, ${s}% Send home`}
       >
         {w > 0 && (
           <div
@@ -71,7 +71,7 @@ export function SplitBar({
             style={{ backgroundColor: "#10B981" }}
           />
           <span>
-            {w}% WALLET{amounts?.wallet ? ` · ${amounts.wallet}` : ""}
+            {w}% SPEND{amounts?.wallet ? ` · ${amounts.wallet}` : ""}
           </span>
         </span>
         <span className="inline-flex items-center gap-1.5 text-[#34D399]">
@@ -90,7 +90,7 @@ export function SplitBar({
             style={{ backgroundColor: "#F59E0B" }}
           />
           <span>
-            {s}% SPEND{amounts?.spend ? ` · ${amounts.spend}` : ""}
+            {s}% SEND HOME{amounts?.spend ? ` · ${amounts.spend}` : ""}
           </span>
         </span>
       </div>
