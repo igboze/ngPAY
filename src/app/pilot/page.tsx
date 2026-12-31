@@ -104,43 +104,45 @@ export default function PilotPage() {
         <div className="relative grid lg:grid-cols-12 gap-8">
           <div className="lg:col-span-6 space-y-5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="mono-label text-[#34D399]">Freelancer pilot</span>
+              <span className="mono-label text-[#34D399]">For freelancers &amp; remote workers</span>
               <span className="px-2.5 py-1 rounded-lg bg-[#F59E0B]/15 border border-[#F59E0B]/40 text-[#F59E0B] font-mono text-[11px] tracking-[0.08em]">
-                STARTS ON STELLAR TESTNET
+                FREE TO JOIN · STARTS WITH DEMO MONEY
               </span>
             </div>
             <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-[1.08] text-[#F3F7F5]">
-              Get paid once.{" "}
-              <span className="text-[#10B981]">Split at receipt.</span>
+              You did the work.{" "}
+              <span className="text-[#10B981]">Getting paid shouldn&apos;t be the hard part.</span>
             </h1>
             <p className="text-[#9FB3AA] text-sm sm:text-lg leading-relaxed">
-              If clients abroad pay you, you know the routine: money lands,
-              then you manually move it — some to spend, some to save, some
-              stays for bills. ngPAY Orbit does that division in the payment
-              itself: one link, and every payment arrives already split across
-              wallet, savings, and spend.
+              If clients abroad pay you, you know the routine: money lands
+              days late, fees nibble at it, then you manually move it around
+              — some to spend, some to save, some for bills. We&apos;re
+              building ngPAY Orbit so one payment link does that sorting for
+              you: every payment arrives already split across wallet,
+              savings, and spend. Join the pilot and help us build the
+              version that actually fits how you get paid.
             </p>
             <div className="orbit-card rounded-2xl p-5 space-y-3">
               <div className="mono-label text-[#34D399]">
-                Example split — you choose your own
+                Imagine every payment arriving like this — you choose the split
               </div>
               <SplitBar walletPct={60} yieldPct={25} spendPct={15} />
               <p className="text-xs text-[#9FB3AA] flex items-start gap-1.5">
                 <Info className="w-3.5 h-3.5 text-[#34D399] shrink-0 mt-0.5" />
                 <span>
-                  Savings routes to your chosen savings wallet. No yield rate
-                  is promised today — we&apos;ll only ever quote one when a
-                  real, disclosed source is live.
+                  The savings part goes to a savings wallet you choose. We
+                  don&apos;t promise interest today — if that ever changes,
+                  we&apos;ll show exactly where it comes from.
                 </span>
               </p>
             </div>
             <ul className="space-y-2.5 text-sm text-[#9FB3AA]">
               {[
-                "Cohorts open in waves, not all at once. We email you before your cohort opens — we are not promising a start date today, because we would rather email you a real one than a guessed one.",
-                "Pilot cohorts start on Stellar Testnet with free test funds — no real money moves until a mainnet corridor is live and we tell you plainly.",
-                "Cash-out in plain terms: you cannot cash out real money through ngPAY Orbit yet. The mainnet corridor that would let you do that is not live; joining the pilot is how you hear when it opens.",
-                "Same account and rules on the installable web app and Telegram (Bot + Mini App).",
-                "We'll ask what actually hurts about getting paid today, and build the corridor around real answers — not assumptions.",
+                "What you get: early access in small groups, a direct line to tell us what hurts about getting paid today, and first word when real-money cash-out opens.",
+                "What you'll do: try the demo with free play money, get paid through a test link, and tell us honestly what confused or delighted you. No crypto knowledge needed.",
+                "What it costs: nothing. No card, no wallet to set up, no real money at risk while we're in demo.",
+                "The honest bit: you can't cash out real money through ngPAY Orbit yet. Joining the pilot is how you hear the moment that changes.",
+                "Use it where you already are: the web app and Telegram both work, with the same features.",
               ].map((line) => (
                 <li key={line} className="flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
@@ -149,19 +151,19 @@ export default function PilotPage() {
               ))}
             </ul>
             <div className="rounded-2xl bg-[#050908]/70 border border-white/[0.08] p-4 space-y-2">
-              <div className="font-bold text-[#F3F7F5] text-sm">What happens next</div>
+              <div className="font-bold text-[#F3F7F5] text-sm">What happens after you join</div>
               <ol className="list-decimal pl-5 space-y-1.5 text-sm text-[#9FB3AA] leading-relaxed">
-                <li>You join the list — nothing is charged and no wallet is needed.</li>
-                <li>We email you before your cohort opens. Cohorts open in waves; there is no fixed date we can honestly promise today.</li>
-                <li>Your cohort starts on Stellar Testnet with free test funds, so you can try real splits with no real money at risk.</li>
-                <li>Real-money payments and cash-out only begin when a mainnet corridor is live — we will say so plainly by email before that happens.</li>
+                <li>You join the list — two minutes, nothing charged, no wallet needed.</li>
+                <li>We email you before your group opens. Groups open in waves; we&apos;d rather email you a real date than guess one today.</li>
+                <li>You practise with free demo money: create a link, get &ldquo;paid&rdquo;, watch it split itself.</li>
+                <li>Real payments and cash-out begin only when that service is live — we&apos;ll tell you plainly by email first.</li>
               </ol>
             </div>
             <Link
               href="/judge"
               className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#34D399] hover:underline min-h-[44px]"
             >
-              <Split className="w-4 h-4" /> See a real split (demo) first
+              <Split className="w-4 h-4" /> See it work first (10-second demo)
               <ArrowRight className="w-4 h-4" />
             </Link>
           </div>
@@ -170,12 +172,11 @@ export default function PilotPage() {
             <div className="glass-panel rounded-3xl p-5 sm:p-7 space-y-5">
               <div>
                 <h2 className="text-xl font-extrabold text-[#F3F7F5]">
-                  Join the pilot list
+                  Count me in
                 </h2>
                 <p className="text-sm text-[#9FB3AA] mt-1">
-                  Tell us how you get paid today. Cohorts open in waves and
-                  we&apos;ll email you before yours opens — no start date is
-                  promised today.
+                  Tell us a little about how you get paid today. We open
+                  small groups in waves and email you before yours starts.
                 </p>
               </div>
 
@@ -183,10 +184,10 @@ export default function PilotPage() {
                 <div role="status" className="rounded-2xl bg-[#F59E0B]/10 border border-[#F59E0B]/40 p-4 flex items-start gap-2.5">
                   <TriangleAlert className="w-5 h-5 text-[#F59E0B] shrink-0 mt-0.5" />
                   <p className="text-sm text-[#F3F7F5]">
-                    Signup storage isn&apos;t configured on this deployment
-                    yet, so the form can&apos;t save your details right now.
-                    We&apos;d rather say that plainly than lose your signup —
-                    please check back once the operator binds storage.
+                    Signups aren&apos;t open on this version yet, so we
+                    can&apos;t save your details right now. We&apos;d rather
+                    tell you plainly than lose your signup — please check
+                    back soon, or reach us via the support page.
                   </p>
                 </div>
               )}
@@ -224,7 +225,7 @@ export default function PilotPage() {
                       href="/judge"
                       className="min-h-[44px] inline-flex items-center gap-1.5 text-sm font-semibold text-[#34D399] hover:underline"
                     >
-                      See a real split (demo) <ArrowRight className="w-4 h-4" />
+                      See it work (demo) <ArrowRight className="w-4 h-4" />
                     </Link>
                   </div>
                 </div>
@@ -407,9 +408,9 @@ export default function PilotPage() {
                         <Loader2 className="w-5 h-5 animate-spin" /> Saving…
                       </>
                     ) : status.configured === false ? (
-                      "Signup not open on this deployment yet"
+                      "Signups not open yet — check back soon"
                     ) : (
-                      "Join the pilot list"
+                      "Count me in"
                     )}
                   </button>
                 </form>

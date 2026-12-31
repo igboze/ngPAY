@@ -72,19 +72,19 @@ export function WalletModal() {
                 id="wallet-modal-title"
                 className="font-extrabold text-base text-[#F3F7F5]"
               >
-                Connect a Stellar Wallet
+                Get started — about 30 seconds
               </h2>
               <p className="text-xs text-[#9FB3AA]">
                 {STELLAR_CONFIG.isTestnet
-                  ? "Stellar Testnet demo — no real funds move."
-                  : "Approve transactions directly from your wallet."}
+                  ? "Practice mode: no real money moves while you try things out."
+                  : "You approve every payment yourself — nobody else can."}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={closeWalletModal}
-            aria-label="Close wallet modal"
+            aria-label="Close"
             className="p-2 rounded-xl bg-[#050908] border border-white/[0.08] text-[#9FB3AA] hover:text-[#F3F7F5] cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -97,9 +97,10 @@ export function WalletModal() {
           <div className="rounded-xl bg-[#050908] border border-white/[0.08] px-3.5 py-2.5 text-xs text-[#9FB3AA] flex items-start gap-2">
             <ShieldCheck className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" />
             <span>
-              <strong className="text-[#F3F7F5]">Why connect?</strong> Your
-              wallet signs approvals so only you can move money. ngPAY Orbit
-              never asks for your recovery phrase.
+              <strong className="text-[#F3F7F5]">Why do I need this?</strong>{" "}
+              Your wallet is how you approve payments, so only you can move your
+              money. We will never ask for your recovery phrase — never share it
+              with anyone.
             </span>
           </div>
 
@@ -128,20 +129,22 @@ export function WalletModal() {
                   </div>
                   <div className="min-w-0">
                     <div className="font-bold text-sm text-[#F3F7F5]">
-                      Try Instant Free Testnet Wallet
+                      Start with practice money — free
                     </div>
                     <div className="text-xs text-[#9FB3AA]">
-                      Includes ≈ {formatDualFiatFromXlm(10000)} (10,000 test XLM)
+                      Comes with free practice tokens (≈{" "}
+                      {formatDualFiatFromXlm(10000)}) so you can try everything
+                      safely
                     </div>
                   </div>
                 </div>
                 <ArrowRight className="w-4 h-4 text-[#34D399] shrink-0" />
               </button>
               <p className="text-[11px] text-[#9FB3AA] border-t border-white/[0.08] pt-2 leading-relaxed">
-                <strong className="text-[#F59E0B]">Demo limits:</strong> Testnet
-                only (no real money). This temporary key lives only in this
-                browser session (sessionStorage) and is gone when the session
-                ends — never use a demo wallet for real funds.
+                <strong className="text-[#F59E0B]">Practice only:</strong> this
+                is play money, not real money. It lives only in this browser
+                session and disappears when the session ends — never put real
+                money in a practice wallet.
               </p>
             </div>
           )}
@@ -155,7 +158,7 @@ export function WalletModal() {
             >
               <span className="inline-flex items-center gap-2">
                 <HelpCircle className="w-4 h-4 text-[#F59E0B]" />
-                I don&apos;t have a Stellar wallet yet (2-min guide)
+                New here? I don&apos;t have a wallet yet
               </span>
               <ChevronDown
                 className={`w-4 h-4 text-[#9FB3AA] transition-transform ${
@@ -166,19 +169,23 @@ export function WalletModal() {
             {showNoWalletGuide && (
               <div className="px-4 pb-4 pt-1 border-t border-white/[0.06] space-y-2.5 text-xs text-[#9FB3AA] leading-relaxed">
                 <p>
-                  A Stellar wallet is a free app that holds your digital dollars
-                  and lets you approve payments with one click — like a mobile
-                  banking PIN you control.
+                  A wallet is a free app that holds your money and lets you
+                  approve payments with one tap — like a banking app where you
+                  hold the PIN.
                 </p>
                 <ol className="list-decimal pl-4 space-y-1.5 text-[#F3F7F5]/90">
                   <li>
-                    <strong className="text-[#F3F7F5]">Fastest (no install):</strong>{" "}
-                    Tap <strong>Try Instant Free Testnet Wallet</strong> above
-                    to test everything with play money, or use{" "}
-                    <strong>Albedo</strong> below (runs in a browser tab).
+                    <strong className="text-[#F3F7F5]">
+                      Fastest (nothing to install):
+                    </strong>{" "}
+                    Tap <strong>Start with practice money — free</strong> above
+                    to try everything safely, or use <strong>Albedo</strong>{" "}
+                    below (runs in a browser tab).
                   </li>
                   <li>
-                    <strong className="text-[#F3F7F5]">Browser extension (2 min):</strong>{" "}
+                    <strong className="text-[#F3F7F5]">
+                      Get your own wallet (2 minutes):
+                    </strong>{" "}
                     Install{" "}
                     <a
                       href="https://www.freighter.app/"
@@ -188,14 +195,17 @@ export function WalletModal() {
                     >
                       Freighter
                     </a>{" "}
-                    (official Stellar wallet), save your recovery phrase offline,
-                    and switch its network to{" "}
-                    <span className="font-mono text-[#F3F7F5]">Testnet</span>.
+                    (the official Stellar wallet app), write your recovery
+                    phrase down somewhere safe offline, and switch its network
+                    to <span className="font-mono text-[#F3F7F5]">Testnet</span>
+                    .
                   </li>
                   <li>
-                    <strong className="text-[#F3F7F5]">Return here &amp; tap Connect:</strong>{" "}
-                    New Testnet wallets are topped up automatically with free
-                    test XLM on first use.
+                    <strong className="text-[#F3F7F5]">
+                      Come back here and tap your wallet below:
+                    </strong>{" "}
+                    New practice wallets get free practice tokens automatically
+                    the first time you use them.
                   </li>
                 </ol>
               </div>
@@ -205,7 +215,7 @@ export function WalletModal() {
           <div className="flex items-center gap-3 pt-1">
             <div className="h-px flex-1 bg-white/[0.08]" />
             <span className="mono-label text-[#9FB3AA]">
-              Or Use Your Stellar Wallet
+              Already have a wallet app?
             </span>
             <div className="h-px flex-1 bg-white/[0.08]" />
           </div>
@@ -232,7 +242,7 @@ export function WalletModal() {
                         {opt.available && !opt.webBased && (
                           <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[#34D399] shrink-0">
                             <CheckCircle2 className="w-3 h-3" />
-                            READY
+                            ON THIS DEVICE
                           </span>
                         )}
                       </div>
@@ -242,7 +252,7 @@ export function WalletModal() {
                     </div>
                   </div>
                   <span className="font-mono text-xs text-[#10B981] shrink-0">
-                    {connecting ? "..." : "Connect"}
+                    {connecting ? "Opening…" : "Use this"}
                   </span>
                 </button>
 
@@ -262,7 +272,7 @@ export function WalletModal() {
           </div>
 
           <p className="text-xs text-[#9FB3AA] text-center pt-1">
-            Using an extension? Make sure its network is set to{" "}
+            Using a wallet app? Make sure it is set to{" "}
             <span className="font-mono text-[#F3F7F5]">Stellar Testnet</span>.
           </p>
         </div>

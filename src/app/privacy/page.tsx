@@ -1,8 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { AlertTriangle, CheckCircle2 } from "lucide-react";
 
-export const metadata: Metadata = { title: "Privacy" };
-import { Shield, AlertTriangle } from "lucide-react";
+export const metadata: Metadata = { title: "Privacy — what we keep and why" };
+
+const SHORT_VERSION = [
+  "Your payment links, splits and budgets live on the public Stellar test network — anyone can see them, so don't put private details in link titles.",
+  "The only form that stores your personal details is the freelancer pilot signup, and only so we can email you about the pilot.",
+  "Your browser remembers small things like your preferred currency, on your device only.",
+  "Messaging the Telegram bot means Telegram sees those messages, and we use your Telegram ID to keep your demo wallet consistent.",
+  "We never ask for your recovery phrase or secret key. Anyone who does is a scammer.",
+];
 
 export default function PrivacyPage() {
   return (
@@ -10,91 +18,88 @@ export default function PrivacyPage() {
       <div className="space-y-2">
         <div className="mono-label text-[#34D399]">Privacy</div>
         <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[#F3F7F5]">
-          How your information is handled.
+          What we keep, and why.
         </h1>
-        <p className="text-sm text-[#9FB3AA]">
-          Plain-English summary of what stays on your device, what is public on
-          Stellar, what the pilot form stores, and what the Telegram bot
-          processes.
+        <p className="text-sm text-[#9FB3AA] leading-relaxed">
+          The short version first — then the detail, including the one place
+          we store personal information.
         </p>
       </div>
 
+      <section className="orbit-card rounded-2xl p-6 space-y-3">
+        <h2 className="font-bold text-[#F3F7F5]">The short version</h2>
+        <ul className="space-y-2.5 text-sm text-[#9FB3AA] leading-relaxed">
+          {SHORT_VERSION.map((line) => (
+            <li key={line} className="flex items-start gap-2">
+              <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+              <span>{line}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+
       <div className="glass-panel rounded-2xl p-6 space-y-5 text-sm text-[#9FB3AA] leading-relaxed">
         <section className="space-y-1.5">
-          <h2 className="font-bold text-[#F3F7F5] flex items-center gap-2">
-            <Shield className="w-4 h-4 text-[#10B981]" />
-            1. Financial state on-chain — with one exception
-          </h2>
+          <h2 className="font-bold text-[#F3F7F5]">1. Payment activity is public</h2>
           <p>
-            Payment links, split rules, and spending budgets are stored
-            directly on the public Stellar Testnet ledger, not in a private
-            ngPAY database. The one exception is the freelancer pilot signup
-            form, described next — so &ldquo;zero database&rdquo; would not be
-            an honest description of the whole product.
+            Payment links, split percentages, budgets and transaction amounts
+            are recorded on the public Stellar test network, not in a private
+            ngPAY database. That means anyone can look them up on a public
+            explorer. It&apos;s great for proving a payment happened — and a
+            good reason never to put your home address, ID number or other
+            private details in a payment link title.
           </p>
         </section>
 
         <section className="space-y-1.5">
-          <h2 className="font-bold text-[#F3F7F5]">
-            2. Public Blockchain Data
-          </h2>
+          <h2 className="font-bold text-[#F3F7F5]">2. The pilot signup form</h2>
           <p>
-            Stellar addresses, link titles, split percentages, and transaction
-            amounts you submit on-chain are publicly visible on Stellar block
-            explorers. Avoid putting private personal details (such as home
-            addresses or national ID numbers) into payment link titles.
-          </p>
-        </section>
-
-        <section className="space-y-1.5">
-          <h2 className="font-bold text-[#F3F7F5]">
-            3. Pilot Signup Storage (Cloudflare KV)
-          </h2>
-          <p>
-            If you join the freelancer pilot, the details you submit — name,
-            email, country, main work, how clients pay you today, and
-            optionally your income band and a short note, plus your consent
-            and the signup time — are stored in a Cloudflare KV namespace
-            (the <span className="font-mono">AGENT_STORE</span> binding) so we
-            can email you before your cohort opens. No payment data and no
-            wallet keys are collected by that form.
+            If you join the freelancer pilot, we store what you submit —
+            name, email, country, your main work, how clients pay you today,
+            and optionally an income band and a short note, plus your consent
+            and signup time. It&apos;s kept with our hosting provider
+            (Cloudflare) and used only to email you about the pilot. The form
+            never collects payment details or wallet keys.
           </p>
           <p>
-            Retention: no automatic expiry is set on those records, so they
-            are kept while the pilot list is active. To have your pilot
-            signup deleted, ask through the{" "}
+            There&apos;s no automatic expiry, so records are kept while the
+            pilot list is active. Want yours deleted? Ask through the{" "}
             <Link href="/support" className="text-[#34D399] font-semibold hover:underline">
               support page
             </Link>{" "}
-            (Telegram bot or GitHub issues) from the email you signed up with,
-            and the record will be removed.
+            from the email you signed up with, and we&apos;ll remove it.
           </p>
         </section>
 
         <section className="space-y-1.5">
-          <h2 className="font-bold text-[#F3F7F5]">
-            4. Browser Storage &amp; Telegram Bot
-          </h2>
+          <h2 className="font-bold text-[#F3F7F5]">3. Saved in your browser</h2>
           <p>
-            Your preferred currency (<span className="font-mono">NGN</span> /{" "}
-            <span className="font-mono">USD</span>), connected wallet address,
-            and (if you opt in) your Testnet demo wallet key are saved locally
-            in your browser&apos;s <span className="font-mono">localStorage</span>.
-            When you message the Telegram bot, your Telegram user ID is used to
-            keep your Testnet demo wallet consistent across visits.
+            Your preferred currency, your connected wallet address, and — only
+            if you opt in — your demo wallet key are saved in your own
+            browser, on your device. Clearing your browser data removes them.
+            Because the demo key sits in your browser, treat that demo wallet
+            as play money only.
+          </p>
+        </section>
+
+        <section className="space-y-1.5">
+          <h2 className="font-bold text-[#F3F7F5]">4. Using Telegram</h2>
+          <p>
+            When you message our Telegram bot, Telegram processes those
+            messages under its own privacy policy. We use your Telegram user
+            ID so your demo wallet is the same each time you come back. The
+            bot will never ask for your recovery phrase or secret key.
           </p>
         </section>
       </div>
 
       <div className="rounded-xl bg-[#0B1210] border border-[#F59E0B]/35 p-4 text-xs text-[#9FB3AA] flex items-start gap-2.5">
         <AlertTriangle className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
-        <div>
-          <strong className="text-[#F59E0B]">
-            Privacy contact &amp; data controller: not yet published.
-          </strong>{" "}
-          No privacy contact email or operating entity is published yet —
-          this is a Stellar Testnet demo and no real funds move. Until one
-          is, use the{" "}
+        <div className="leading-relaxed">
+          <strong className="text-[#F59E0B]">Still to be published:</strong>{" "}
+          a dedicated privacy contact and the legal company responsible for
+          your data. Those are owner decisions that must be in place before
+          any real-money service. Until then, use the{" "}
           <Link href="/support" className="text-[#34D399] font-semibold hover:underline">
             support routes
           </Link>{" "}
@@ -103,12 +108,8 @@ export default function PrivacyPage() {
       </div>
 
       <div className="flex flex-wrap gap-4 text-xs">
-        <Link href="/terms" className="text-[#34D399] hover:underline font-semibold">
-          Terms of Use →
-        </Link>
-        <Link href="/support" className="text-[#34D399] hover:underline font-semibold">
-          Support →
-        </Link>
+        <Link href="/terms" className="text-[#34D399] hover:underline font-semibold">Terms, plainly →</Link>
+        <Link href="/support" className="text-[#34D399] hover:underline font-semibold">Get help →</Link>
       </div>
     </div>
   );

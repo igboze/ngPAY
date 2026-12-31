@@ -64,7 +64,7 @@ export function ConfirmActionModal({
   totalCrypto,
   extraRows = [],
   simulationParams = null,
-  confirmLabel = "Confirm & Sign",
+  confirmLabel = "Yes, go ahead",
   busy = false,
   danger = false,
   onConfirm,
@@ -119,7 +119,7 @@ export function ConfirmActionModal({
 
   const displayFeeCrypto =
     simState.status === "ok" && simState.feeXlm !== undefined
-      ? `${simState.feeXlm.toFixed(5)} XLM (simulated)`
+      ? `${simState.feeXlm.toFixed(5)} XLM (checked just now)`
       : feeCrypto;
   const displayFeeFiat =
     simState.status === "ok" && simState.feeXlm !== undefined
@@ -164,16 +164,14 @@ export function ConfirmActionModal({
               >
                 {title}
               </h2>
-              {subtitle && (
-                <p className="text-xs text-[#9FB3AA]">{subtitle}</p>
-              )}
+              {subtitle && <p className="text-xs text-[#9FB3AA]">{subtitle}</p>}
             </div>
           </div>
           <button
             type="button"
             disabled={busy}
             onClick={onCancel}
-            aria-label="Cancel confirmation"
+            aria-label="Go back"
             className="p-2 rounded-xl bg-[#050908] border border-white/[0.08] text-[#9FB3AA] hover:text-[#F3F7F5] cursor-pointer disabled:opacity-40"
           >
             <X className="w-4 h-4" />
@@ -185,8 +183,8 @@ export function ConfirmActionModal({
             <div className="rounded-xl bg-[#F59E0B]/10 border border-[#F59E0B]/35 px-3.5 py-2.5 text-xs text-[#F59E0B] flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>
-                <strong>Testnet demo — no real funds move.</strong> Only free
-                Stellar Testnet tokens are used.
+                <strong>Practice money — no real money moves.</strong> You are
+                trying this out with free practice tokens.
               </span>
             </div>
           )}
@@ -195,7 +193,8 @@ export function ConfirmActionModal({
             <div className="rounded-xl bg-[#050908] border border-white/[0.08] p-3.5 space-y-1.5">
               <div className="flex items-center justify-between gap-2 text-xs text-[#9FB3AA]">
                 <span>
-                  {recipientLabel || "Sending to — please verify this address"}
+                  {recipientLabel ||
+                    "Check this is the right person before you continue"}
                 </span>
                 <button
                   type="button"
@@ -214,7 +213,7 @@ export function ConfirmActionModal({
                   ) : (
                     <>
                       <Copy className="w-3 h-3" />
-                      Copy full
+                      Copy address
                     </>
                   )}
                 </button>
@@ -235,17 +234,18 @@ export function ConfirmActionModal({
                 simState.status === "ok"
                   ? "bg-[#10B981]/10 border-[#10B981]/30 text-[#34D399]"
                   : simState.status === "error"
-                  ? "bg-[#F87171]/10 border-[#F87171]/35 text-[#F87171]"
-                  : "bg-[#050908] border-white/[0.08] text-[#9FB3AA]"
+                    ? "bg-[#F87171]/10 border-[#F87171]/35 text-[#F87171]"
+                    : "bg-[#050908] border-white/[0.08] text-[#9FB3AA]"
               }`}
             >
               <Activity className="w-4 h-4 shrink-0" />
               <span>
                 {simState.status === "checking"
-                  ? "Simulating on Stellar Testnet before signing..."
+                  ? "Checking this will go through…"
                   : simState.status === "ok"
-                  ? "Pre-sign simulation passed on Stellar Testnet."
-                  : simState.error || "Could not simulate before signing."}
+                    ? "Looks good — ready when you are."
+                    : simState.error ||
+                      "We could not check this in advance — go back and try again, or continue only if the details above look right."}
               </span>
             </div>
           )}
@@ -272,10 +272,10 @@ export function ConfirmActionModal({
                     row.accent === "emerald"
                       ? "text-[#34D399]"
                       : row.accent === "amber"
-                      ? "text-[#F59E0B]"
-                      : row.accent === "danger"
-                      ? "text-[#F87171]"
-                      : "text-[#F3F7F5]"
+                        ? "text-[#F59E0B]"
+                        : row.accent === "danger"
+                          ? "text-[#F87171]"
+                          : "text-[#F3F7F5]"
                   }`}
                 >
                   <div className="font-semibold">{row.value}</div>
@@ -290,8 +290,8 @@ export function ConfirmActionModal({
 
             <div className="p-3.5 flex items-baseline justify-between gap-3">
               <span className="text-[#9FB3AA]">
-                Stellar network fee{" "}
-                <span className="text-[11px]">(ngPAY fee: $0)</span>
+                Tiny network fee{" "}
+                <span className="text-[11px]">(ngPAY charges $0)</span>
               </span>
               <div className="text-right font-mono">
                 <div className="text-[#F3F7F5]">{displayFeeFiat}</div>
@@ -302,7 +302,9 @@ export function ConfirmActionModal({
             </div>
 
             <div className="p-3.5 flex items-baseline justify-between gap-3 bg-[#0B1210]/60">
-              <span className="font-bold text-[#F3F7F5]">Total to send</span>
+              <span className="font-bold text-[#F3F7F5]">
+                Total leaving your wallet
+              </span>
               <div className="text-right font-mono">
                 <div className="font-extrabold text-base text-[#34D399]">
                   {totalFiat}
@@ -319,7 +321,7 @@ export function ConfirmActionModal({
               onClick={onCancel}
               className="min-h-[46px] px-4 py-2.5 rounded-xl bg-[#050908] hover:bg-white/[0.06] border border-white/[0.12] text-sm font-semibold text-[#F3F7F5] cursor-pointer disabled:opacity-45"
             >
-              Cancel
+              Go back
             </button>
             <button
               type="button"
@@ -332,7 +334,7 @@ export function ConfirmActionModal({
               }`}
             >
               <CheckCircle2 className="w-4 h-4" />
-              {busy ? "Signing..." : confirmLabel}
+              {busy ? "Approving…" : confirmLabel}
             </button>
           </div>
         </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Building2,
   ExternalLink,
@@ -296,29 +297,33 @@ export default function RailsPage() {
   return (
     <div className="space-y-8">
       <div className="space-y-1.5">
-        <div className="mono-label text-[#34D399]">
-          Orbit Rails · Protected Exchange Rates &amp; Cash-Out
-        </div>
+        <div className="mono-label text-[#34D399]">Your money, moving</div>
         <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-[#F3F7F5]">
-          Protected exchange rates, cash ramps, and transfer previews.
+          Send, receive &amp; cash out.
         </h1>
         <p className="text-sm sm:text-base text-[#9FB3AA] max-w-2xl">
-          Live USD/NGN rates checked against two independent feeds — if the
-          feeds disagree, quotes pause instead of guessing. Testnet-live tools
-          and preview-only mainnet partners are clearly separated below.
+          Got paid in dollars? See what it&apos;s worth in naira, try cashing
+          in and out with free demo money, and preview what you&apos;d receive
+          from other networks. No crypto knowledge needed — and we&apos;ll
+          always tell you plainly what&apos;s a demo today and what&apos;s
+          still coming.
         </p>
       </div>
 
       {/* Which box is real: one summary before any numbers */}
       <div className="rounded-2xl bg-[#0B1210] border border-white/[0.1] px-4 py-3.5 text-xs leading-relaxed text-[#9FB3AA]">
-        <strong className="text-[#F3F7F5]">Which box is real?</strong>{" "}
-        <span className="text-[#34D399] font-semibold">Live on Stellar Testnet:</span>{" "}
-        the rate guard, the test cash-in/out partner, and test-token flows —
-        real transactions, free test tokens, no real money.{" "}
-        <span className="text-[#F59E0B] font-semibold">Preview / mainnet adapter:</span>{" "}
-        Naira bank ramps, cross-chain quotes, and planned Africa corridors —
-        real or reference quotes for planning, but they cannot move real
-        money from this build yet.
+        <strong className="text-[#F3F7F5]">First, the honest bit:</strong>{" "}
+        <span className="text-[#34D399] font-semibold">You can try today (demo):</span>{" "}
+        live exchange rates, a practice cash-in / cash-out, and test payments
+        — all with free demo money, so nothing real is at risk.{" "}
+        <span className="text-[#F59E0B] font-semibold">Still coming:</span>{" "}
+        cashing out real money to your Nigerian bank account. The previews
+        below show how it will feel, but they can&apos;t move real money yet.
+        When that changes, we&apos;ll say so here first — with the rate and
+        fee shown before you confirm, never after.{" "}
+        <Link href="/fees" className="text-[#34D399] font-semibold hover:underline">
+          See what things cost
+        </Link>
       </div>
 
       {/* 0. Paj Cash v2 Nigeria NGN On/Off-Ramp */}
@@ -330,17 +335,17 @@ export default function RailsPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="mono-label text-[#34D399]">
-                Live on Stellar Testnet
+                Live rate · checked against two sources
               </div>
               <h2 className="font-bold text-lg text-[#F3F7F5] flex items-center gap-2 mt-0.5">
                 <ShieldCheck className="w-5 h-5 text-[#10B981]" />
-                {spreadKnown ? "Protected Rate Converter" : "Rate Converter"}
+                What is my money worth today?
               </h2>
             </div>
             <span className="px-2.5 py-1 rounded-lg bg-[#050908]/80 border border-[#10B981]/30 font-mono text-xs text-[#34D399]">
               {spreadKnown
-                ? `Feed difference ${formatSpreadPercent(xlmSpreadBps)}`
-                : "Feed difference unavailable"}
+                ? `Rate double-checked · feeds agree within ${formatSpreadPercent(xlmSpreadBps)}`
+                : "Rate check unavailable right now"}
             </span>
           </div>
 
@@ -376,16 +381,15 @@ export default function RailsPage() {
 
           {!loadingRates && !ratesLive && (
             <p className="text-xs text-[#F59E0B] leading-relaxed">
-              Live rates couldn&apos;t be loaded, so the numbers below use
-              reference fallback rates — a preview for planning, not a live
-              or protected quote.
+              We couldn&apos;t load today&apos;s live rate, so the numbers
+              below use a reference rate for planning only. Don&apos;t rely on
+              them for a real payment.
             </p>
           )}
           {ratesLive && !spreadKnown && (
             <p className="text-xs text-[#F59E0B] leading-relaxed">
-              Rates are live, but the on-chain feed-difference check
-              isn&apos;t available right now, so treat this converter as a
-              preview rather than a protected quote.
+              The rate is live, but our second safety check on it isn&apos;t
+              available right now — treat this as a guide, not a final quote.
             </p>
           )}
 
@@ -441,27 +445,29 @@ export default function RailsPage() {
             </div>
             {spreadKnown && validAmt > 0 && (
               <p className="text-xs text-[#9FB3AA] leading-relaxed">
-                Cost of the feed difference on this amount: about{" "}
+                Our two rate sources differ slightly. On this amount that gap
+                is about{" "}
                 <span className="font-mono text-[#F3F7F5]">
                   {formatNgn((ngnEq * (xlmSpreadBps as number)) / 10000)} (
                   {formatSpreadPercent(xlmSpreadBps)})
                 </span>{" "}
-                — that&apos;s the gap between the two price feeds the guard
-                checks, not an ngPAY fee.
+                — that&apos;s just the gap between the two sources, not a fee
+                we charge. If they ever disagree by a lot, we pause quotes
+                instead of guessing with your money.
               </p>
             )}
 
             <details className="pt-2 border-t border-white/[0.06] group">
               <summary className="list-none cursor-pointer flex items-center justify-between text-xs text-[#9FB3AA] hover:text-[#F3F7F5]">
                 <span className="mono-label">
-                  Advanced / Verify rate guard on ledger
+                  For developers: how the rate safety check works
                 </span>
                 <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" />
               </summary>
               <div className="mt-2 space-y-1.5 text-xs text-[#9FB3AA]">
                 <p>
-                  FX Guard compares Stellar Reflector feeds against a secondary
-                  attestation. Current feed differences: XLM{" "}
+                  The FX Guard contract compares Stellar Reflector (SEP-40)
+                  feeds against a secondary attestation. Current spreads: XLM{" "}
                   <span className="font-mono text-[#F3F7F5]">
                     {spreadKnown
                       ? formatSpreadPercent(xlmSpreadBps)
@@ -499,24 +505,25 @@ export default function RailsPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="mono-label text-[#34D399]">
-                Live on Stellar Testnet · Payment Partner Demo
+                Try it now · practice cash-in &amp; cash-out
               </div>
               <h2 className="font-bold text-lg text-[#F3F7F5] flex items-center gap-2 mt-0.5">
                 <Building2 className="w-5 h-5 text-[#F59E0B]" />
-                Cash-In &amp; Cash-Out Partners
+                Put money in, take money out (demo)
               </h2>
             </div>
             <span className="font-mono text-[11px] px-2.5 py-1 rounded-lg bg-[#10B981]/15 text-[#34D399]">
-              {sep24?.anchor?.live ? "TEST PARTNER ONLINE" : "CHECKING"}
+              {sep24?.anchor?.live ? "DEMO OPEN" : "CHECKING"}
             </span>
           </div>
 
           <p className="text-xs text-[#9FB3AA] leading-relaxed">
-            Payment partners (called <strong className="text-[#F3F7F5]">anchors</strong>{" "}
-            on Stellar, using the <span className="font-mono">SEP-24</span>{" "}
-            standard) connect local bank accounts to digital dollars. Try
-            Stellar&apos;s official Testnet demo partner below — no real money
-            moves.
+            This is how cashing out will feel: pick cash out or cash in,
+            choose an amount, and follow the guided steps. It runs on demo
+            money today, so practise freely — nothing real moves.{" "}
+            <Link href="/developers" className="text-[#34D399] font-semibold hover:underline">
+              Developers: the partner standard behind this
+            </Link>
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -527,8 +534,8 @@ export default function RailsPage() {
               }
               className="min-h-[42px] px-3 py-2 rounded-xl bg-[#050908] border border-white/[0.12] text-xs text-[#F3F7F5]"
             >
-              <option value="withdraw">Cash Out to bank (Withdraw)</option>
-              <option value="deposit">Cash In (Deposit)</option>
+              <option value="withdraw">Cash out to my bank</option>
+              <option value="deposit">Cash in (add money)</option>
             </select>
             <select
               value={sep24Asset}
@@ -541,11 +548,11 @@ export default function RailsPage() {
               ).map((code) => (
                 <option key={code} value={code}>
                   {code === "SRT"
-                    ? "SRT — test dollars (demo partner)"
+                    ? "Demo dollars (practice money)"
                     : code === "USDC"
-                    ? "USDC — digital dollars"
+                    ? "Digital dollars (USDC)"
                     : code === "native"
-                    ? "XLM — Stellar test tokens"
+                    ? "Stellar demo tokens (XLM)"
                     : code}
                 </option>
               ))}
@@ -555,7 +562,7 @@ export default function RailsPage() {
               onClick={launchSep24}
               className="min-h-[42px] px-3 py-2 rounded-xl bg-[#10B981] hover:bg-[#34D399] disabled:opacity-45 text-[#050908] font-bold text-xs cursor-pointer"
             >
-              {sep24Busy ? "Opening..." : "Try Testnet Ramp"}
+              {sep24Busy ? "Opening..." : "Start the demo"}
             </button>
           </div>
 
@@ -573,7 +580,7 @@ export default function RailsPage() {
             <div className="rounded-xl bg-[#10B981]/10 border border-[#10B981]/35 p-3.5 text-xs space-y-2">
               <div className="flex items-center gap-1.5 font-bold text-[#34D399]">
                 <CheckCircle2 className="w-4 h-4" />
-                Testnet {sep24Session.kind} session ready (
+                Your demo {sep24Session.kind === "withdraw" ? "cash-out" : "cash-in"} is ready (
                 {sep24Session.assetCode})
               </div>
               <button
@@ -581,7 +588,7 @@ export default function RailsPage() {
                 onClick={() => openExternalUrl(sep24Session.interactiveUrl)}
                 className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#10B981] text-[#050908] font-bold text-xs cursor-pointer"
               >
-                Open Test Partner Flow
+                Continue the demo
                 <ExternalLink className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -590,16 +597,17 @@ export default function RailsPage() {
           <div className="space-y-2 pt-3 border-t border-white/[0.08]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="mono-label text-[#F59E0B]">
-                Planned Africa Cash Corridors (Mainnet Adapter)
+                Cashing out for real, across Africa — coming
               </span>
               <span className="font-mono text-[11px] text-[#9FB3AA]">
-                NOT LIVE YET
+                COMING SOON
               </span>
             </div>
             <p className="text-xs text-[#9FB3AA]">
-              These licensed partners are planned mainnet integrations — they
-              are shown for architecture transparency and cannot move real money
-              on this Testnet build.
+              These are the kinds of licensed partners we plan to connect so
+              you can cash out to a local bank account. They aren&apos;t
+              connected yet and can&apos;t move real money today — we list
+              them so you can see where this is headed, not as a promise.
             </p>
             {(sep24?.africaMainnetAnchors || []).map((a) => (
               <div
@@ -630,20 +638,20 @@ export default function RailsPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="mono-label text-[#F59E0B]">
-              Quote Preview Only · Mainnet Adapter (Not Live for Real Swaps Yet)
+              Preview only · not live for real money yet
             </div>
             <h2 className="font-bold text-lg text-[#F3F7F5] flex items-center gap-2 mt-0.5">
               <ArrowLeftRight className="w-5 h-5 text-[#F59E0B]" />
-              Bring Funds From Other Blockchains Into Stellar
+              Money sitting in another app or network?
             </h2>
           </div>
           {publicKey ? (
             <span className="font-mono text-xs text-[#9FB3AA]">
-              QUOTED FOR {shortenStellar(publicKey, 4)}
+              PREVIEW FOR {shortenStellar(publicKey, 4)}
             </span>
           ) : (
             <span className="font-mono text-[11px] text-[#F59E0B]">
-              NOT QUOTED FOR YOU YET
+              SAMPLE PREVIEW
             </span>
           )}
         </div>
@@ -651,17 +659,18 @@ export default function RailsPage() {
         <p className="text-xs text-[#9FB3AA] flex items-start gap-2">
           <Info className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
           <span>
-            Preview live cross-chain routing quotes into Stellar. Actual swap
-            execution is in adapter stage and disabled until mainnet launch.
+            See what you&apos;d receive if you brought money over from
+            another network into ngPAY Orbit. This is a preview of the rate
+            only — the actual move isn&apos;t live yet.
             {!publicKey &&
-              " Connect your Stellar wallet to quote for your own address — until then this preview uses a sample recipient, so treat the numbers as illustrative."}
+              " Connect your wallet to preview for your own account; until then we use a sample account, so treat the numbers as an example."}
           </span>
         </p>
 
         <div className="grid sm:grid-cols-4 gap-3 items-end">
           <div>
             <label className="block text-xs text-[#9FB3AA] mb-1">
-              From Network / Coin
+              Money is currently in
             </label>
             <select
               value={selectedOrigin}
@@ -677,7 +686,7 @@ export default function RailsPage() {
           </div>
           <div>
             <label className="block text-xs text-[#9FB3AA] mb-1">
-              Receive on Stellar
+              I want to receive
             </label>
             <select
               value={selectedDest}
@@ -686,14 +695,14 @@ export default function RailsPage() {
             >
               {(bridge?.nearIntents?.stellarDestinations || []).map((d) => (
                 <option key={d.assetId} value={d.assetId}>
-                  Stellar · {d.symbol}
+                  ngPAY Orbit · {d.symbol}
                 </option>
               ))}
             </select>
           </div>
           <div>
             <label className="block text-xs text-[#9FB3AA] mb-1">
-              Amount to Receive (USD)
+              Amount I want to receive (USD)
             </label>
             <input
               type="number"
@@ -708,7 +717,7 @@ export default function RailsPage() {
             onClick={runBridgeQuote}
             className="min-h-[42px] py-2.5 px-4 rounded-xl bg-[#F59E0B] hover:bg-[#F59E0B]/90 disabled:opacity-45 text-[#050908] font-bold text-xs cursor-pointer"
           >
-            {quoting ? "Checking Quote..." : "Preview Quote"}
+            {quoting ? "Checking..." : "See what I'd receive"}
           </button>
         </div>
 
@@ -733,11 +742,11 @@ export default function RailsPage() {
               <strong className="text-[#34D399]">
                 {quoteRes.amountOutFormatted}
               </strong>{" "}
-              (≈ {formatNgn(bridgeUsd * ngnPerUsd)}) on Stellar
+              (≈ {formatNgn(bridgeUsd * ngnPerUsd)}) in ngPAY Orbit
             </div>
             {quoteRes.timeEstimate && (
               <span className="text-[#9FB3AA]">
-                Est. ~{quoteRes.timeEstimate}s (quote preview · mainnet adapter)
+                Would take ~{quoteRes.timeEstimate}s · preview only
               </span>
             )}
           </div>
@@ -747,7 +756,7 @@ export default function RailsPage() {
         <details className="pt-3 border-t border-white/[0.08] group">
           <summary className="list-none cursor-pointer flex items-center justify-between text-xs text-[#9FB3AA] hover:text-[#F3F7F5]">
             <span className="mono-label">
-              Advanced / Circle CCTP v2 Testnet Transfer Status Lookup
+              For developers: transfer status lookup (Circle CCTP v2)
             </span>
             <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" />
           </summary>

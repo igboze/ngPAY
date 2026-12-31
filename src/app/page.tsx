@@ -3,18 +3,21 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
-  Link2,
-  ShieldCheck,
-  Globe,
-  Send,
   ArrowRight,
-  ExternalLink,
+  Briefcase,
   CheckCircle2,
   ChevronDown,
-  Split,
-  Smartphone,
-  QrCode,
+  HeartHandshake,
   Info,
+  Link2,
+  PiggyBank,
+  Play,
+  Send,
+  ShieldCheck,
+  ShoppingBag,
+  Smartphone,
+  Store,
+  Wallet,
 } from "lucide-react";
 import { SplitBar } from "@/components/SplitBar";
 import { useStellarWallet } from "@/components/WalletProvider";
@@ -23,24 +26,11 @@ import { useCurrency } from "@/components/CurrencyProvider";
 import {
   formatFiatFirstFromXlm,
   formatNgn,
-  formatSpreadPercent,
   formatUsd,
   fromStroops,
   shortenStellar,
 } from "@/lib/format";
-import {
-  STELLAR_CONFIG,
-  stellarExpertContractUrl,
-  stellarExpertTxUrl,
-} from "@/lib/stellar-config";
-
-interface HealthResponse {
-  contracts: {
-    router: string;
-    oracleGuard: string;
-    policyVault: string;
-  };
-}
+import { stellarExpertTxUrl } from "@/lib/stellar-config";
 
 interface RouterEvent {
   id: string;
@@ -56,6 +46,93 @@ interface RouterResponse {
   events: RouterEvent[];
 }
 
+const POCKETS = [
+  {
+    icon: Wallet,
+    name: "Spend — money for now",
+    pct: 60,
+    color: "#10B981",
+    plain:
+      "For rent, bills, data and transport — the money you reach for first, ready the moment you are paid.",
+  },
+  {
+    icon: PiggyBank,
+    name: "Save — money for later",
+    pct: 25,
+    color: "#34D399",
+    plain:
+      "Set aside before you can spend it: tax, school fees, a new laptop, slow months. It does not earn interest today — we will say so plainly if that changes.",
+  },
+  {
+    icon: ShoppingBag,
+    name: "Send home — money for family",
+    pct: 15,
+    color: "#F59E0B",
+    plain:
+      "Kept apart for family support and money you send home, so it is never spent by accident.",
+  },
+];
+
+const STEPS = [
+  {
+    title: "Create your payment link",
+    body: "Give it a name like “Design work” and choose how each payment should be shared — for example 60% to spend, 25% to save, 15% to send home. It takes about a minute.",
+  },
+  {
+    title: "Share it with your client",
+    body: "Send the link or QR code by WhatsApp, email or Telegram. Your client opens it, sees exactly what they are paying, and confirms. No account details to copy, no “did you send it?” messages.",
+  },
+  {
+    title: "Your money lands already sorted",
+    body: "The payment arrives divided into your three pockets in one go. You get a receipt you can check anytime — and nothing to sort out after payday.",
+  },
+];
+
+const WHO = [
+  {
+    icon: Briefcase,
+    title: "Freelancers paid from abroad",
+    body: "A client in London pays $500 for a brand project. Instead of one lump sum you promise yourself you will “manage”, $125 is already in savings and $300 is set aside for rent and bills before you touch a kobo. Rent money stays rent money.",
+  },
+  {
+    icon: HeartHandshake,
+    title: "Families sending money home",
+    body: "Send a weekly allowance that arrives on schedule, with a limit you choose and a pause button if plans change. Mum gets ₦40,000 every Friday for the house — no reminders, no awkward calls.",
+  },
+  {
+    icon: Store,
+    title: "Small businesses & teams",
+    body: "A shop in Abuja takes a ₦1,000,000 order payment. Stock money, savings for the next rent, and daily running costs separate themselves, so the business account stops doubling as the spending account.",
+  },
+];
+
+const FAQS = [
+  {
+    q: "Is my money safe?",
+    a: "Right now there is no real money to lose: ngPAY Orbit is in demo mode, so every balance you see is practice money. When real money launches, you will stay in control of your own wallet — we will never ask for your recovery phrase or secret key, and anyone who does is not us. Every payment also leaves a public receipt you can check yourself, instead of trusting a screenshot.",
+  },
+  {
+    q: "How do I cash out to my bank account?",
+    a: "Honestly: you cannot yet. Cashing out to a Nigerian bank account is the next thing we are building, and we would rather tell you that now than after you have moved money. Join the pilot and we will email you the moment a real cash-out route opens.",
+  },
+  {
+    q: "What if my client pays the wrong amount?",
+    a: "The split still applies to whatever amount actually arrives — if they pay $450 instead of $500, each pocket gets its share of $450. Your receipt shows exactly what came in, so you can show your client and agree a top-up or a refund between yourselves. There is no automatic refund button yet.",
+  },
+  {
+    q: "What is the difference between demo mode and real money?",
+    a: "Demo mode uses practice money that costs nothing and cannot be withdrawn — it exists so you can learn the flow safely, and so we can prove it works in public. Real-money mode is not live yet. Nothing you do in the demo can charge your bank account or card.",
+  },
+  {
+    q: "Does my savings pocket earn interest?",
+    a: "Not today. Savings simply keeps that money separate and out of everyday reach. If we add earnings later, we will show the rate and the risks in plain language before you opt in — no surprises.",
+  },
+  {
+    q: "Do I need to understand crypto to use this?",
+    a: "No. You create a link, share it, and watch your pockets fill — that is the whole job. The technical proof is there if you want it (see the demo and developer pages below), but you never need it to get paid.",
+  },
+];
+
 export default function HomePage() {
   const { publicKey, xlmBalance } = useStellarWallet();
   const { canInstall, openInstallSheet } = usePwa();
@@ -64,7 +141,6 @@ export default function HomePage() {
     setCurrency,
     ngnPerUsd,
     xlmUsd,
-    xlmSpreadBps,
     rateLoaded,
     rateError,
     refreshRates,
@@ -72,7 +148,6 @@ export default function HomePage() {
     formatSecondaryFiat,
   } = useCurrency();
 
-  const [health, setHealth] = useState<HealthResponse | null>(null);
   const [routerData, setRouterData] = useState<RouterResponse | null>(null);
   const [activityLoading, setActivityLoading] = useState(true);
   const [activityError, setActivityError] = useState(false);
@@ -83,10 +158,6 @@ export default function HomePage() {
   }, [currency]);
 
   useEffect(() => {
-    fetch("/api/health")
-      .then((r) => r.json())
-      .then(setHealth)
-      .catch(() => {});
     fetch("/api/router")
       .then((r) => {
         if (!r.ok) throw new Error("router fetch failed");
@@ -106,7 +177,6 @@ export default function HomePage() {
     currency === "NGN" ? previewAmount / ngnPerUsd : previewAmount;
   const previewNgn =
     currency === "NGN" ? previewAmount : previewAmount * ngnPerUsd;
-  const previewXlm = xlmUsd > 0 ? previewUsd / xlmUsd : 0;
 
   const formatPocket = (pct: number) => {
     const shareUsd = previewUsd * (pct / 100);
@@ -116,7 +186,7 @@ export default function HomePage() {
 
   const describeReceipt = (ev: RouterEvent): string => {
     const v = ev.value && typeof ev.value === "object" ? ev.value : null;
-    if (!v) return "Verified Testnet payment activity";
+    if (!v) return "A demo payment was sorted into three pockets";
     if ("total_amount" in v) {
       const totalXlm = fromStroops(String(v.total_amount));
       const f = formatFiatFirstFromXlm(
@@ -124,294 +194,144 @@ export default function HomePage() {
         { ngnPerUsd, xlmUsd },
         currency
       );
-      return `Testnet payment ${f.primaryFiat} (${f.xlmText}) — split across Wallet, Savings & Spend`;
+      return `Demo payment of ${f.primaryFiat} — sorted into Spend, Save & Send home`;
     }
     if ("target_amount" in v) {
-      return `Created Payment Link — ${Number(v.split_wallet_bps || 0) / 100}% Wallet · ${Number(v.split_yield_bps || 0) / 100}% Savings · ${Number(v.split_spend_bps || 0) / 100}% Spend`;
+      return `Someone created a payment link — ${Number(v.split_wallet_bps || 0) / 100}% Spend · ${Number(v.split_yield_bps || 0) / 100}% Save · ${Number(v.split_spend_bps || 0) / 100}% Send home`;
     }
-    return "Verified Testnet ledger activity";
+    return "A demo payment was sorted into three pockets";
   };
 
   const presets = currency === "NGN" ? [50000, 250000, 1000000] : [100, 500, 2000];
 
   return (
-    <div className="space-y-8 sm:space-y-10">
-      {/* Mobile-First Balance & Single Clear Primary CTA */}
-      <section className="md:hidden orbit-card rounded-3xl p-5 space-y-5">
-        <div className="flex items-start justify-between gap-2">
+    <div className="space-y-12 sm:space-y-16">
+      {/* Signed-in balance strip */}
+      {publicKey && (
+        <section className="card-soft px-5 py-4 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="mono-label text-[#34D399]">
-              {publicKey ? "Your Testnet Balance" : "ngPAY Orbit"}
+            <div className="eyebrow">Your demo balance</div>
+            <div className="text-2xl font-extrabold font-mono text-[#F3F7F5] mt-0.5">
+              {formatPrimaryFiat(xlmBalance)}
+              <span className="text-xs font-normal text-[#9FB3AA] ml-2">
+                {formatSecondaryFiat(xlmBalance)} · practice money
+              </span>
             </div>
-            {publicKey ? (
-              <>
-                <div className="text-3xl font-extrabold font-mono text-[#F3F7F5] mt-1">
-                  {formatPrimaryFiat(xlmBalance)}
-                </div>
-                <div className="text-xs font-mono text-[#9FB3AA] mt-0.5">
-                  {formatSecondaryFiat(xlmBalance)} · {xlmBalance.toFixed(1)}{" "}
-                  test XLM
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="text-2xl font-extrabold text-[#F3F7F5] mt-1 leading-tight">
-                  Freelancer income, split at receipt.
-                </div>
-                <div className="text-xs text-[#9FB3AA] mt-1">
-                  One link for every client — wallet, savings, and spend
-                  divided in the payment itself. Free on Stellar Testnet.
-                </div>
-              </>
-            )}
           </div>
-          {canInstall && (
-            <button
-              type="button"
-              onClick={openInstallSheet}
-              aria-label="Install the ngPAY Orbit web app — no app store needed"
-              title="Install the web app — no app store needed"
-              className="px-2.5 min-h-[44px] rounded-xl bg-[#050908]/80 border border-white/[0.12] text-xs font-semibold text-[#34D399] inline-flex items-center gap-1 shrink-0 cursor-pointer"
-            >
-              <Smartphone className="w-3.5 h-3.5" />
-              Install web app
-            </button>
-          )}
-        </div>
-
-        {/* One primary CTA on mobile; the demo is clearly secondary */}
-        <div className="space-y-2.5">
-          <Link
-            href="/links"
-            className="w-full min-h-[48px] py-3 rounded-xl bg-[#10B981] hover:bg-[#34D399] text-[#050908] font-bold text-sm inline-flex items-center justify-center gap-2 transition"
-          >
+          <Link href="/links" className="btn-primary !min-h-[46px]">
             <Link2 className="w-4 h-4" />
-            Create a Payment Link
+            Create your payment link
           </Link>
-          <Link
-            href="/judge"
-            className="w-full min-h-[44px] py-2.5 rounded-xl bg-transparent border border-white/[0.16] text-[#F3F7F5] font-semibold text-sm inline-flex items-center justify-center gap-2 transition"
-          >
-            <Split className="w-4 h-4 text-[#34D399]" />
-            See a real split (demo)
-          </Link>
-        </div>
+        </section>
+      )}
 
-        {/* One-tap answers: how the client pays, how cash-out works */}
-        <div className="space-y-2 text-sm">
-          <details className="rounded-xl bg-[#050908]/70 border border-white/[0.08] px-3.5 py-2.5">
-            <summary className="cursor-pointer font-semibold text-[#F3F7F5] min-h-[44px] flex items-center">
-              How does my client pay?
-            </summary>
-            <p className="text-xs text-[#9FB3AA] leading-relaxed pb-1.5">
-              You share your link or QR code. Your client opens the checkout
-              and pays from a Stellar wallet — today that is free Stellar
-              Testnet funds only, so no real money moves yet. The payment
-              arrives already split across your pockets.
-            </p>
-          </details>
-          <details className="rounded-xl bg-[#050908]/70 border border-white/[0.08] px-3.5 py-2.5">
-            <summary className="cursor-pointer font-semibold text-[#F3F7F5] min-h-[44px] flex items-center">
-              How do I cash out?
-            </summary>
-            <p className="text-xs text-[#9FB3AA] leading-relaxed pb-1.5">
-              Right now you can&apos;t cash out real money — ngPAY Orbit runs
-              on Stellar Testnet and the mainnet cash-out corridor is not live
-              yet. See the current status on{" "}
-              <Link href="/rails" className="text-[#34D399] font-semibold hover:underline">
-                Rates &amp; Cash-Out
-              </Link>{" "}
-              or{" "}
-              <Link href="/pilot" className="text-[#34D399] font-semibold hover:underline">
-                join the freelancer pilot
-              </Link>{" "}
-              to be emailed when a corridor opens.
-            </p>
-          </details>
-        </div>
-      </section>
-
-      {/* Main Hero + Interactive Split Preview */}
-      <section className="relative overflow-hidden rounded-3xl glass-panel p-5 sm:p-10">
+      {/* Hero */}
+      <section className="relative overflow-hidden rounded-[1.75rem] glass-panel p-6 sm:p-10">
         <svg
           aria-hidden="true"
           viewBox="0 0 600 600"
           className="pointer-events-none absolute -right-24 -top-24 w-[440px] h-[440px] opacity-30"
         >
-          <circle
-            cx="300"
-            cy="300"
-            r="120"
-            fill="none"
-            stroke="#10B981"
-            strokeOpacity="0.35"
-            strokeWidth="1"
-          />
-          <circle
-            cx="300"
-            cy="300"
-            r="195"
-            fill="none"
-            stroke="#34D399"
-            strokeOpacity="0.22"
-            strokeWidth="1"
-          />
-          <circle
-            cx="300"
-            cy="300"
-            r="270"
-            fill="none"
-            stroke="#F3F7F5"
-            strokeOpacity="0.1"
-            strokeWidth="1"
-          />
+          <circle cx="300" cy="300" r="120" fill="none" stroke="#10B981" strokeOpacity="0.35" />
+          <circle cx="300" cy="300" r="195" fill="none" stroke="#34D399" strokeOpacity="0.22" />
+          <circle cx="300" cy="300" r="270" fill="none" stroke="#F3F7F5" strokeOpacity="0.1" />
           <circle cx="438" cy="162" r="7" fill="#F59E0B" />
         </svg>
 
-        <div className="relative grid lg:grid-cols-12 gap-8 items-center">
+        <div className="relative grid lg:grid-cols-12 gap-10 items-center">
           <div className="lg:col-span-7 space-y-5">
-            <div className="mono-label text-[#34D399]">
-              ngPAY Orbit · Money that routes itself · Stellar Testnet
-            </div>
-            <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-[1.08] text-[#F3F7F5]">
-              Freelancer income,{" "}
-              <span className="text-[#10B981]">split the moment</span>{" "}
-              <span className="text-[#F59E0B]">it lands.</span>
+            <p className="eyebrow">
+              For freelancers, families &amp; small businesses in Nigeria and
+              beyond
+            </p>
+            <h1 className="text-4xl sm:text-6xl font-extrabold leading-[1.05] text-[#F3F7F5]">
+              Get paid.{" "}
+              <span className="text-[#10B981]">Your money</span>{" "}
+              <span className="text-[#F59E0B]">sorts itself.</span>
             </h1>
-
-            <p className="text-[#9FB3AA] text-sm sm:text-lg max-w-2xl leading-relaxed">
-              You&apos;re a designer in Lagos, a developer in Nairobi, a writer
-              in Accra — clients abroad pay one Orbit Link, and the money
-              arrives already divided across your{" "}
-              <strong className="text-[#F3F7F5]">
-                wallet, savings, and spend
-              </strong>{" "}
-              pockets, in a single Stellar transaction. No manual sorting
-              after payday. Protected Naira exchange rates, family budgets,
-              and agent payments are the supporting proof — with identical
-              access on the{" "}
-              <strong className="text-[#F3F7F5]">
-                Web App and Telegram (Bot + Mini App)
-              </strong>
-              .
+            <p className="text-[#C7D8CF] text-base sm:text-lg max-w-2xl leading-relaxed">
+              Share one payment link with your client. When they pay, the
+              money lands already divided — money to spend now, savings for the future, and a pocket to send home. No
+              manual sorting after payday, no savings that quietly disappear.
             </p>
 
-            <div className="grid sm:grid-cols-2 gap-3 text-sm">
-              <div className="rounded-2xl bg-[#050908]/70 border border-white/[0.08] p-4 space-y-1">
-                <div className="font-bold text-[#F3F7F5]">How your client pays</div>
-                <p className="text-xs text-[#9FB3AA] leading-relaxed">
-                  You share one link or QR code; your client opens the
-                  checkout and pays from a Stellar wallet. Today that is free
-                  Stellar Testnet funds only — no real money moves yet.
-                </p>
-              </div>
-              <div className="rounded-2xl bg-[#050908]/70 border border-white/[0.08] p-4 space-y-1">
-                <div className="font-bold text-[#F3F7F5]">How you cash out</div>
-                <p className="text-xs text-[#9FB3AA] leading-relaxed">
-                  Real-money cash-out is not live yet — the mainnet corridor
-                  is still being built. Check{" "}
-                  <Link href="/rails" className="text-[#34D399] font-semibold hover:underline">
-                    Rates &amp; Cash-Out
-                  </Link>{" "}
-                  for status, or{" "}
-                  <Link href="/pilot" className="text-[#34D399] font-semibold hover:underline">
-                    join the pilot
-                  </Link>
-                  .
-                </p>
-              </div>
+            <div className="flex flex-col sm:flex-row gap-3 pt-1">
+              <Link href="/links" className="btn-primary">
+                <Link2 className="w-4 h-4" strokeWidth={2} />
+                Create your payment link
+              </Link>
+              <Link href="/judge" className="btn-secondary">
+                <Play className="w-4 h-4 text-[#34D399]" strokeWidth={1.75} />
+                Watch a demo payment
+              </Link>
             </div>
 
-            {/* Desktop actions — mobile has its single primary CTA in the card above */}
-            <div className="hidden md:flex flex-wrap gap-3 pt-1">
-              <Link
-                href="/links"
-                className="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#10B981] hover:bg-[#34D399] text-[#050908] font-bold text-sm transition"
-              >
-                <Link2 className="w-4 h-4" strokeWidth={2} />
-                Create a Payment Link
-              </Link>
-              <Link
-                href="/judge"
-                className="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-[#10B981]/40 text-[#F3F7F5] font-semibold text-sm transition"
-              >
-                <Split className="w-4 h-4 text-[#34D399]" strokeWidth={1.75} />
-                See a real split (demo)
-              </Link>
-              <Link
-                href="/pay/1001"
-                className="hidden sm:inline-flex min-h-[46px] items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.12] text-[#F3F7F5] font-semibold text-sm transition"
-              >
-                <QrCode className="w-4 h-4 text-[#F59E0B]" strokeWidth={1.75} />
-                Try the sample checkout (Testnet)
-              </Link>
-              <Link
-                href="/telegram"
-                className="hidden sm:inline-flex min-h-[46px] items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.08] text-[#9FB3AA] hover:text-[#F3F7F5] font-semibold text-sm transition"
-              >
-                <Send className="w-4 h-4 text-[#34D399]" strokeWidth={1.75} />
-                Use in Telegram
-              </Link>
-            </div>
+            <ul className="space-y-1.5 text-sm text-[#9FB3AA]">
+              <li className="flex items-start gap-2">
+                <ShieldCheck className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" />
+                <span>
+                  <strong className="text-[#F3F7F5]">Demo mode</strong> —
+                  practice money only, no real funds move yet, and nothing
+                  can charge your bank or card.
+                </span>
+              </li>
+              <li className="flex items-start gap-2">
+                <Send className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" />
+                <span>
+                  Works the same on the web and in{" "}
+                  <Link href="/telegram" className="text-[#34D399] font-semibold hover:underline">
+                    Telegram
+                  </Link>{" "}
+                  — pick whichever you already use.
+                </span>
+              </li>
+              {canInstall && (
+                <li>
+                  <button
+                    type="button"
+                    onClick={openInstallSheet}
+                    className="inline-flex items-center gap-2 text-[#34D399] font-semibold hover:underline cursor-pointer min-h-[44px]"
+                  >
+                    <Smartphone className="w-4 h-4" />
+                    Install the app — no app store needed
+                  </button>
+                </li>
+              )}
+            </ul>
           </div>
 
-          {/* Interactive Incoming Payment Simulator (Fiat-First, Switchable USD / NGN) */}
+          {/* Interactive preview: what happens when a client pays */}
           <div className="lg:col-span-5">
-            <div className="orbit-card rounded-2xl p-5 sm:p-6 space-y-5">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="mono-label text-[#34D399]">
-                    {rateLoaded
-                      ? "Protected Exchange Rate · USD / NGN"
-                      : "Exchange Rate · USD / NGN"}
-                  </div>
-                  {rateLoaded ? (
-                    <div className="text-2xl sm:text-3xl font-extrabold font-mono text-[#F3F7F5] mt-1">
-                      {formatNgn(ngnPerUsd)}
-                      <span className="text-xs text-[#9FB3AA] font-normal">
-                        {" "}
-                        / $1 USD
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="h-8 w-44 rounded-lg bg-white/[0.08] animate-pulse mt-1" />
-                  )}
-                </div>
-                {rateLoaded && xlmSpreadBps !== null ? (
-                  <span className="px-2.5 py-1 rounded-lg bg-[#050908]/70 border border-[#10B981]/30 text-[#34D399] font-mono text-[11px] shrink-0">
-                    {formatSpreadPercent(xlmSpreadBps)}
-                  </span>
-                ) : (
-                  <span
-                    aria-hidden="true"
-                    className="px-2.5 py-1 rounded-lg bg-[#050908]/70 border border-white/[0.12] text-[#9FB3AA] font-mono text-[11px] shrink-0"
-                  >
-                    —
-                  </span>
-                )}
+            <div className="orbit-card rounded-3xl p-5 sm:p-6 space-y-5">
+              <div>
+                <h2 className="text-lg font-bold text-[#F3F7F5]">
+                  See what happens when a client pays you
+                </h2>
+                <p className="text-sm text-[#9FB3AA] mt-1">
+                  Pick an amount. This is the split we suggest — you can
+                  change the percentages on your own link.
+                </p>
               </div>
 
-              <div className="space-y-3 pt-4 border-t border-white/[0.08]">
+              <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs text-[#9FB3AA]">
-                    Preview a client payment landing (illustration)
+                  <span className="text-sm font-semibold text-[#F3F7F5]">
+                    Client pays
                   </span>
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1" role="group" aria-label="Preview currency">
                     {(["USD", "NGN"] as const).map((cur) => (
                       <button
                         key={cur}
                         type="button"
                         aria-pressed={currency === cur}
-                        aria-label={`Preview display currency: ${cur}`}
-                        title={`Display currency: ${cur}`}
                         onClick={() => handleSwitchPreviewCurrency(cur)}
-                        className={`px-2.5 min-h-[44px] min-w-[44px] rounded-md font-mono text-[11px] cursor-pointer ${
+                        className={`px-3 min-h-[44px] min-w-[52px] rounded-full text-xs font-bold cursor-pointer ${
                           currency === cur
-                            ? "bg-white/[0.12] text-[#F3F7F5] font-bold"
-                            : "text-[#9FB3AA] hover:text-[#F3F7F5]"
+                            ? "bg-[#10B981] text-[#050908]"
+                            : "bg-white/[0.06] text-[#9FB3AA] hover:text-[#F3F7F5]"
                         }`}
                       >
-                        {cur}
+                        {cur === "NGN" ? "₦ Naira" : "$ Dollars"}
                       </button>
                     ))}
                   </div>
@@ -423,9 +343,10 @@ export default function HomePage() {
                       key={amt}
                       type="button"
                       onClick={() => setPreviewAmount(amt)}
-                      className={`px-2.5 min-h-[44px] rounded-lg font-mono text-xs cursor-pointer transition ${
+                      aria-pressed={previewAmount === amt}
+                      className={`px-3 min-h-[44px] rounded-full font-mono text-sm cursor-pointer transition ${
                         previewAmount === amt
-                          ? "bg-[#10B981] text-[#050908] font-bold"
+                          ? "bg-[#F3F7F5] text-[#050908] font-bold"
                           : "bg-[#050908]/70 text-[#9FB3AA] hover:text-[#F3F7F5]"
                       }`}
                     >
@@ -434,24 +355,16 @@ export default function HomePage() {
                   ))}
                 </div>
 
-                <div className="flex flex-wrap items-baseline justify-between gap-2 font-mono">
-                  <span className="text-xl font-bold text-[#F3F7F5]">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <span className="text-2xl font-extrabold font-mono text-[#F3F7F5]">
                     {currency === "NGN"
                       ? formatNgn(previewNgn)
                       : formatUsd(previewUsd, 0)}
                   </span>
-                  <span className="text-xs text-[#F59E0B]">
-                    {rateLoaded ? (
-                      <>
-                        ≈{" "}
-                        {currency === "NGN"
-                          ? formatUsd(previewUsd, 2)
-                          : formatNgn(previewNgn)}{" "}
-                        · {previewXlm.toFixed(1)} test XLM
-                      </>
-                    ) : (
-                      "≈ — · waiting for the live rate"
-                    )}
+                  <span className="text-sm font-mono text-[#F59E0B]">
+                    {rateLoaded
+                      ? `≈ ${currency === "NGN" ? formatUsd(previewUsd, 2) : formatNgn(previewNgn)}`
+                      : "≈ —"}
                   </span>
                 </div>
 
@@ -466,40 +379,30 @@ export default function HomePage() {
                   }}
                 />
 
-                <ul className="space-y-1.5 text-xs text-[#9FB3AA] leading-relaxed">
+                <ul className="space-y-1.5 text-sm text-[#9FB3AA]">
                   <li>
-                    <strong className="text-[#F3F7F5]">Wallet</strong> — money
-                    you can use right away.
+                    <strong className="text-[#F3F7F5]">Spend</strong> — bills, rent and everyday life.
                   </li>
                   <li>
-                    <strong className="text-[#F3F7F5]">Savings</strong> — set
-                    aside the moment you are paid. No yield is promised today.
+                    <strong className="text-[#F3F7F5]">Save</strong> — put away before you can spend it.
                   </li>
                   <li>
-                    <strong className="text-[#F3F7F5]">Spend</strong> — your
-                    everyday spending pocket, kept separate from savings.
-                  </li>
-                  <li className="text-[#F3F7F5]">
-                    One wallet can hold all three; add separate addresses
-                    anytime.
+                    <strong className="text-[#F3F7F5]">Send home</strong> — family money, kept separate.
                   </li>
                 </ul>
 
                 {rateError && !rateLoaded && (
-                  <p
-                    role="status"
-                    className="text-xs text-[#F59E0B] flex flex-wrap items-center gap-2"
-                  >
+                  <p role="status" className="text-sm text-[#F59E0B] flex flex-wrap items-center gap-2">
                     <span>
-                      {rateError} Amounts above stay blank rather than guess
-                      from a fallback rate.
+                      We could not load today&apos;s rate, so amounts stay
+                      blank rather than guess.
                     </span>
                     <button
                       type="button"
                       onClick={() => refreshRates()}
                       className="font-semibold text-[#34D399] hover:underline cursor-pointer min-h-[44px] px-1"
                     >
-                      Retry
+                      Try again
                     </button>
                   </p>
                 )}
@@ -507,230 +410,205 @@ export default function HomePage() {
                 <p className="text-xs text-[#9FB3AA] flex items-start gap-1.5">
                   <Info className="w-3.5 h-3.5 text-[#34D399] shrink-0 mt-0.5" />
                   <span>
-                    <strong>Savings</strong> routes funds to your chosen savings
-                    wallet. No yield rate is promised on Testnet.
+                    Example only, using{" "}
+                    {rateLoaded ? (
+                      <>
+                        today&apos;s reference rate of{" "}
+                        <span className="font-mono">{formatNgn(ngnPerUsd)} / $1</span>
+                      </>
+                    ) : (
+                      "today's reference rate"
+                    )}
+                    . Demo payments use practice money.
                   </span>
                 </p>
               </div>
-
-              <div className="pt-3 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-2 text-xs">
-                <Link
-                  href="/pay/1001"
-                  className="text-[#34D399] hover:text-[#10B981] font-semibold inline-flex items-center gap-1"
-                >
-                  Try the sample checkout (Testnet demo link){" "}
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </Link>
-                <span className="font-mono text-xs text-[#9FB3AA]">
-                  {activityLoading
-                    ? "— TESTNET SPLITS"
-                    : activityError || !routerData
-                      ? "SPLIT COUNT UNAVAILABLE"
-                      : `${routerData.stats.total_deposits} TESTNET SPLITS`}
-                </span>
-              </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Four Plain-English User Outcomes */}
-      <section className="space-y-4">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <div className="mono-label text-[#34D399]">
-              One hero flow · supporting proof
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#F3F7F5] mt-1">
-              Split at receipt — guarded the rest of the way
-            </h2>
-          </div>
-          {canInstall && (
-            <button
-              type="button"
-              onClick={openInstallSheet}
-              className="text-xs font-semibold text-[#34D399] hover:underline inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Smartphone className="w-3.5 h-3.5" />
-              Install the web app (no app store needed)
-            </button>
-          )}
+      {/* How it works */}
+      <section className="space-y-6">
+        <div className="max-w-2xl">
+          <p className="eyebrow">How it works</p>
+          <h2 className="text-3xl sm:text-4xl font-extrabold text-[#F3F7F5] mt-1">
+            Three steps. Then payday takes care of itself.
+          </h2>
         </div>
+        <ol className="grid md:grid-cols-3 gap-4">
+          {STEPS.map((step, i) => (
+            <li key={step.title} className="card-soft p-6 space-y-3">
+              <span className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-[#10B981] text-[#050908] font-extrabold">
+                {i + 1}
+              </span>
+              <h3 className="text-lg font-bold text-[#F3F7F5]">{step.title}</h3>
+              <p className="text-sm text-[#9FB3AA] leading-relaxed">{step.body}</p>
+            </li>
+          ))}
+        </ol>
+        <Link href="/links" className="btn-primary">
+          <Link2 className="w-4 h-4" />
+          Create your payment link
+        </Link>
+      </section>
 
-        <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
-          {[
-            {
-              pillar: "01 · ROUTE",
-              title: "Payment Links",
-              status: "LIVE ON STELLAR TESTNET",
-              statusTone: "emerald",
-              desc: "Share one payment link or QR code with every client, everywhere. They pay once — your rules do the rest.",
-              cta: "Create a link",
-              href: "/links",
-              icon: Link2,
-            },
-            {
-              pillar: "02 · SPLIT",
-              title: "Split at Receipt (Hero Flow)",
-              status: "LIVE ON STELLAR TESTNET",
-              statusTone: "emerald",
-              desc: "Every client payment divides instantly into Wallet, Savings, and Spend in one settlement — income that arrives already budgeted. Savings earns no yield today.",
-              cta: "Run the 1-click judge demo",
-              href: "/judge",
-              icon: Split,
-            },
-            {
-              pillar: "03 · GUARD",
-              title: "Family & Team Budgets",
-              status: "LIVE ON STELLAR TESTNET",
-              statusTone: "emerald",
-              desc: "Give family or staff a weekly spending limit with approved merchants, 1-tap pause, and a backup emergency lock.",
-              cta: "Set a budget",
-              href: "/vault",
-              icon: ShieldCheck,
-            },
-            {
-              pillar: "04 · RAILS",
-              title: "Rates & Cash-Out",
-              status: "TESTNET + MAINNET ADAPTERS",
-              statusTone: "amber",
-              desc: "See the USD/NGN rate and whether cash-out is available. If the price feeds disagree, the rate stops instead of guessing. Real-money cash-out is not live yet. Agent payments are a secondary Testnet prototype.",
-              cta: "Check rates & cash-out",
-              href: "/rails",
-              icon: Globe,
-            },
-          ].map((card) => {
-            const Icon = card.icon;
+      {/* Pockets */}
+      <section className="space-y-6">
+        <div className="max-w-2xl">
+          <p className="eyebrow">Your three pockets</p>
+          <h2 className="text-3xl sm:text-4xl font-extrabold text-[#F3F7F5] mt-1">
+            One payment, three jobs done
+          </h2>
+          <p className="text-[#9FB3AA] mt-2 leading-relaxed">
+            Most of us already budget like this in our heads. ngPAY Orbit
+            just does it at the moment the money arrives — the one moment
+            willpower usually loses. One wallet can hold all three pockets,
+            or you can send each pocket to a different place.
+          </p>
+        </div>
+        <div className="grid md:grid-cols-3 gap-4">
+          {POCKETS.map((pocket) => {
+            const Icon = pocket.icon;
             return (
-              <Link
-                key={card.title}
-                href={card.href}
-                className="group glass-panel rounded-2xl p-5 flex flex-col justify-between gap-5 hover:border-[#10B981]/40 transition"
-              >
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="mono-label text-[#9FB3AA]">
-                      {card.pillar}
-                    </span>
-                    <Icon
-                      className="w-4 h-4 text-[#10B981]"
-                      strokeWidth={1.75}
-                    />
-                  </div>
-                  <h3 className="text-lg font-bold text-[#F3F7F5] group-hover:text-[#34D399] transition">
-                    {card.title}
-                  </h3>
-                  <p className="text-xs sm:text-sm text-[#9FB3AA] leading-relaxed">
-                    {card.desc}
-                  </p>
+              <article key={pocket.name} className="card-soft p-6 space-y-3">
+                <div className="flex items-center justify-between">
+                  <Icon className="w-6 h-6" style={{ color: pocket.color }} strokeWidth={1.75} />
+                  <span className="font-mono text-sm font-bold" style={{ color: pocket.color }}>
+                    {pocket.pct}%
+                  </span>
                 </div>
-
-                <div className="space-y-2 pt-2 border-t border-white/[0.06]">
-                  <div
-                    className={`font-mono text-[11px] tracking-[0.08em] uppercase ${
-                      card.statusTone === "amber"
-                        ? "text-[#F59E0B]"
-                        : "text-[#34D399]"
-                    }`}
-                  >
-                    {card.status}
-                  </div>
-                  <div className="text-xs font-semibold text-[#F3F7F5] inline-flex items-center gap-1 group-hover:gap-1.5 transition-all">
-                    {card.cta}{" "}
-                    <ArrowRight className="w-3.5 h-3.5 text-[#10B981]" />
-                  </div>
-                </div>
-              </Link>
+                <h3 className="text-lg font-bold text-[#F3F7F5]">{pocket.name}</h3>
+                <p className="text-sm text-[#9FB3AA] leading-relaxed">{pocket.plain}</p>
+                <p className="text-sm font-mono text-[#F3F7F5] pt-1 border-t border-white/[0.06]">
+                  {rateLoaded ? formatPocket(pocket.pct) : "—"}{" "}
+                  <span className="text-[#9FB3AA] font-sans text-xs">
+                    from the example above
+                  </span>
+                </p>
+              </article>
             );
           })}
         </div>
-        <details className="text-xs text-[#9FB3AA]">
-          <summary className="cursor-pointer min-h-[44px] flex items-center font-semibold text-[#F3F7F5]">
-            Technical details behind card 04 (optional)
-          </summary>
-          <p className="leading-relaxed pb-2">
-            The rate check is a dual-oracle FX circuit breaker (SEP-40): two
-            price feeds must agree within a set spread or the flow stops.
-            Mainnet anchors, CCTP execution, and NEAR swaps are adapter-stage
-            previews, not live. Agent payments (x402/MCP) are a capped,
-            Testnet-only prototype — secondary to the freelancer payment-link
-            flow above.
+      </section>
+
+      {/* Who it's for */}
+      <section className="space-y-6">
+        <div className="max-w-2xl">
+          <p className="eyebrow">Who it is for</p>
+          <h2 className="text-3xl sm:text-4xl font-extrabold text-[#F3F7F5] mt-1">
+            Built for how money actually moves here
+          </h2>
+        </div>
+        <div className="grid md:grid-cols-3 gap-4">
+          {WHO.map((card) => {
+            const Icon = card.icon;
+            return (
+              <article key={card.title} className="card-soft card-soft-hover p-6 space-y-3">
+                <Icon className="w-6 h-6 text-[#34D399]" strokeWidth={1.75} />
+                <h3 className="text-lg font-bold text-[#F3F7F5]">{card.title}</h3>
+                <p className="text-sm text-[#9FB3AA] leading-relaxed">{card.body}</p>
+              </article>
+            );
+          })}
+        </div>
+        <p className="text-sm text-[#9FB3AA]">
+          Examples are illustrations, not promises. Today everything runs in
+          demo mode with practice money while we build the real-money routes.{" "}
+          <Link href="/pilot" className="text-[#34D399] font-semibold hover:underline">
+            Join the pilot
+          </Link>{" "}
+          to be first when they open.
+        </p>
+      </section>
+
+      {/* Fees, in plain language */}
+      <section className="card-soft p-6 sm:p-8 grid md:grid-cols-2 gap-6 items-center">
+        <div className="space-y-2">
+          <p className="eyebrow">Fees, plainly</p>
+          <h2 className="text-2xl sm:text-3xl font-extrabold text-[#F3F7F5]">
+            Free to try. No surprises later.
+          </h2>
+          <p className="text-sm sm:text-base text-[#9FB3AA] leading-relaxed">
+            Demo mode costs nothing — it is practice money. When real money
+            launches, you will see the full fee and the exact amount your
+            pockets receive <em>before</em> you confirm anything. If a rate
+            ever looks wrong, the payment stops instead of guessing with
+            your money.
           </p>
-        </details>
+        </div>
+        <ul className="space-y-3 text-sm">
+          {[
+            "Creating a payment link: free",
+            "Demo payments: free, practice money only",
+            "Real-money fees: not set yet — shown upfront before you confirm, never hidden in the rate",
+            "Cashing out to a bank: not live yet, so nothing to charge for",
+          ].map((line) => (
+            <li key={line} className="flex items-start gap-2 text-[#C7D8CF]">
+              <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+              {line}
+            </li>
+          ))}
+          <li>
+            <Link href="/fees" className="text-[#34D399] font-semibold hover:underline inline-flex items-center gap-1 min-h-[44px]">
+              Read the full fees page <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          </li>
+        </ul>
       </section>
 
-      {/* Judge demo + freelancer pilot entry points */}
-      <section className="grid md:grid-cols-2 gap-4">
-        <Link
-          href="/judge"
-          className="group orbit-card rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-4 hover:border-[#10B981]/60 transition"
-        >
-          <div className="space-y-2">
-            <div className="mono-label text-[#34D399]">
-              Judges · under 3 minutes · Testnet
-            </div>
-            <h2 className="text-xl font-extrabold text-[#F3F7F5]">
-              Watch a real split execute — no wallet needed
-            </h2>
-            <p className="text-sm text-[#9FB3AA] leading-relaxed">
-              One click pays the seeded Orbit Link from a fresh
-              Friendbot-funded Testnet account and shows the confirmed
-              transaction, split breakdown, and before/after balances.
-            </p>
-          </div>
-          <span className="text-sm font-bold text-[#34D399] inline-flex items-center gap-1.5">
-            Run the judge demo <ArrowRight className="w-4 h-4" />
-          </span>
-        </Link>
-        <Link
-          href="/pilot"
-          className="group glass-panel rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-4 hover:border-[#10B981]/40 transition"
-        >
-          <div className="space-y-2">
-            <div className="mono-label text-[#F59E0B]">
-              Freelancers · pilot list open
-            </div>
-            <h2 className="text-xl font-extrabold text-[#F3F7F5]">
-              Get paid by clients abroad? Join the pilot
-            </h2>
-            <p className="text-sm text-[#9FB3AA] leading-relaxed">
-              Cohorts start on Stellar Testnet with free test funds. Tell us
-              how you get paid today and help shape the first mainnet
-              corridor.
-            </p>
-          </div>
-          <span className="text-sm font-bold text-[#F3F7F5] inline-flex items-center gap-1.5">
-            Join the pilot <ArrowRight className="w-4 h-4 text-[#10B981]" />
-          </span>
-        </Link>
+      {/* FAQ */}
+      <section className="space-y-6">
+        <div className="max-w-2xl">
+          <p className="eyebrow">Questions people actually ask</p>
+          <h2 className="text-3xl sm:text-4xl font-extrabold text-[#F3F7F5] mt-1">
+            Straight answers, including the “not yet” ones
+          </h2>
+        </div>
+        <div className="space-y-3 max-w-3xl">
+          {FAQS.map((faq) => (
+            <details key={faq.q} className="faq-item card-soft px-5 py-1">
+              <summary className="flex items-center justify-between gap-3 min-h-[52px] font-semibold text-[#F3F7F5]">
+                {faq.q}
+                <ChevronDown className="faq-chevron w-4 h-4 text-[#34D399] shrink-0" />
+              </summary>
+              <p className="text-sm text-[#9FB3AA] leading-relaxed pb-4">{faq.a}</p>
+            </details>
+          ))}
+        </div>
+        <p className="text-sm text-[#9FB3AA]">
+          Still unsure?{" "}
+          <Link href="/support" className="text-[#34D399] font-semibold hover:underline">
+            Talk to us
+          </Link>{" "}
+          — a person reads every message.
+        </p>
       </section>
 
-      {/* Recent Verified Activity (with Loading Skeleton) + Quiet Advanced Disclosure */}
-      <section className="glass-panel rounded-2xl p-5 sm:p-6 space-y-4">
+      {/* Recent demo payments — quiet proof */}
+      <section className="card-soft p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <div className="mono-label text-[#34D399]">
-              Don&apos;t trust the screenshot. Check the ledger.
-            </div>
-            <h2 className="text-lg font-bold text-[#F3F7F5] mt-1">
-              Recent Testnet Activity
+            <p className="eyebrow">Proof, not promises</p>
+            <h2 className="text-xl font-bold text-[#F3F7F5] mt-1">
+              Recent demo payments
+              {!activityLoading && !activityError && routerData
+                ? ` · ${routerData.stats.total_deposits} sorted so far`
+                : ""}
             </h2>
           </div>
           <Link
-            href="/links"
-            className="text-xs font-semibold text-[#34D399] hover:underline"
+            href="/judge"
+            className="text-sm font-semibold text-[#34D399] hover:underline inline-flex items-center gap-1 min-h-[44px]"
           >
-            Create a link →
+            Watch one happen <ArrowRight className="w-3.5 h-3.5" />
           </Link>
         </div>
 
         {activityLoading ? (
-          <div className="space-y-2.5" aria-label="Loading recent activity">
+          <div className="space-y-2.5" aria-label="Loading recent demo payments">
             {[0, 1, 2].map((i) => (
-              <div
-                key={i}
-                className="h-11 rounded-xl bg-white/[0.05] animate-pulse"
-              />
+              <div key={i} className="h-11 rounded-xl bg-white/[0.05] animate-pulse" />
             ))}
           </div>
         ) : routerData?.events && routerData.events.length > 0 ? (
@@ -738,98 +616,67 @@ export default function HomePage() {
             {routerData.events.slice(0, 5).map((ev) => (
               <div
                 key={ev.id}
-                className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm"
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <CheckCircle2
-                    className="w-4 h-4 text-[#10B981] shrink-0"
-                    strokeWidth={1.75}
-                  />
-                  <span className="text-[#F3F7F5]">{describeReceipt(ev)}</span>
-                </div>
+                <span className="flex items-center gap-2.5 min-w-0 text-[#F3F7F5]">
+                  <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" strokeWidth={1.75} />
+                  {describeReceipt(ev)}
+                </span>
                 <a
                   href={stellarExpertTxUrl(ev.txHash)}
                   target="_blank"
                   rel="noreferrer"
-                  className="font-mono text-xs text-[#38BDF8] hover:underline inline-flex items-center gap-1 shrink-0"
+                  className="text-xs font-semibold text-[#38BDF8] hover:underline inline-flex items-center gap-1 shrink-0 min-h-[44px]"
                 >
-                  {shortenStellar(ev.txHash, 5)}
-                  <ExternalLink className="w-3 h-3" />
+                  Check receipt
+                  <span className="font-mono">{shortenStellar(ev.txHash, 5)}</span>
                 </a>
               </div>
             ))}
           </div>
         ) : activityError ? (
-          <p role="status" className="text-xs text-[#F59E0B]">
-            Recent Testnet activity couldn&apos;t be loaded just now — that
-            says nothing about the ledger itself. Refresh in a few seconds to
-            try again.
+          <p role="status" className="text-sm text-[#F59E0B]">
+            We could not load recent demo payments just now. Refresh in a
+            few seconds to try again.
           </p>
         ) : (
-          <p className="text-xs text-[#9FB3AA]">
-            Create or test a payment link to see verified Stellar Testnet
-            receipts here.
+          <p className="text-sm text-[#9FB3AA]">
+            No demo payments to show yet — create a link and yours could be
+            the first receipt here.
           </p>
         )}
+      </section>
 
-        <details className="pt-3 border-t border-white/[0.06] group">
-          <summary className="list-none cursor-pointer flex items-center justify-between text-xs text-[#9FB3AA] hover:text-[#F3F7F5]">
-            <span className="mono-label">
-              Advanced / Verify on Ledger (Stellar Testnet Smart Contracts)
-            </span>
-            <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" />
-          </summary>
-          <div className="mt-3 space-y-3">
-            <p className="text-xs text-[#9FB3AA]">
-              Every payment split, exchange-rate check, and spending budget runs
-              directly on public Stellar Protocol 30 smart contracts.{" "}
-              {STELLAR_CONFIG.isTestnet
-                ? "Currently running on Stellar Testnet."
-                : "Running on Stellar Mainnet."}
-              {xlmSpreadBps !== null
-                ? ` Dual-oracle XLM feed spread: ${(xlmSpreadBps / 100).toFixed(2)}% (${xlmSpreadBps} bps).`
-                : ""}
-            </p>
-            <div className="grid sm:grid-cols-3 gap-3 text-xs font-mono">
-              {[
-                {
-                  label: "Automatic Payment Splitter (CAP-84 W...)",
-                  id: health?.contracts?.router,
-                },
-                {
-                  label: "FX Guard Circuit Breaker (SEP-40)",
-                  id: health?.contracts?.oracleGuard,
-                },
-                {
-                  label: "Spending Budget Vault (ML-DSA-65)",
-                  id: health?.contracts?.policyVault,
-                },
-              ].map((c) => (
-                <div
-                  key={c.label}
-                  className="rounded-xl bg-[#050908] border border-white/[0.08] p-3 space-y-1.5"
-                >
-                  <div className="text-[11px] text-[#9FB3AA] uppercase tracking-wider">
-                    {c.label}
-                  </div>
-                  {c.id ? (
-                    <a
-                      href={stellarExpertContractUrl(c.id)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-[#38BDF8] hover:underline inline-flex items-center gap-1 break-all"
-                    >
-                      {shortenStellar(c.id, 6)}
-                      <ExternalLink className="w-3 h-3 shrink-0" />
-                    </a>
-                  ) : (
-                    <span className="text-[#9FB3AA]">Loading...</span>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        </details>
+      {/* Final CTA + technical proof, one click away */}
+      <section className="relative overflow-hidden rounded-[1.75rem] orbit-card p-6 sm:p-10 text-center space-y-5">
+        <h2 className="text-3xl sm:text-4xl font-extrabold text-[#F3F7F5] max-w-2xl mx-auto">
+          Your next payment could sort itself.
+        </h2>
+        <p className="text-[#C7D8CF] max-w-xl mx-auto leading-relaxed">
+          Create your link in about a minute, share it with a client, and
+          watch your pockets fill — safely, with practice money, while demo
+          mode lasts.
+        </p>
+        <div className="flex flex-col sm:flex-row justify-center gap-3">
+          <Link href="/links" className="btn-primary">
+            <Link2 className="w-4 h-4" />
+            Create your payment link
+          </Link>
+          <Link href="/pilot" className="btn-secondary">
+            Join the pilot for real money
+          </Link>
+        </div>
+        <p className="text-xs text-[#9FB3AA] pt-2">
+          Here for the technical proof?{" "}
+          <Link href="/judge" className="text-[#34D399] font-semibold hover:underline">
+            Run the judge demo
+          </Link>{" "}
+          or{" "}
+          <Link href="/developers" className="text-[#34D399] font-semibold hover:underline">
+            read the developer docs
+          </Link>
+          . Built on Stellar.
+        </p>
       </section>
     </div>
   );
