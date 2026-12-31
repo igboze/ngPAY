@@ -13,7 +13,6 @@ import {
   LogOut,
   Droplets,
   Download,
-  Plus,
   AlertTriangle,
 } from "lucide-react";
 import { BrandMark } from "./BrandMark";
@@ -25,11 +24,12 @@ import { useCurrency } from "./CurrencyProvider";
 import { shortenStellar } from "@/lib/format";
 import { STELLAR_CONFIG } from "@/lib/stellar-config";
 
-const DESKTOP_NAV = [
+// One order + one set of labels for desktop, tablet, and mobile nav.
+const NAV_ITEMS = [
   { href: "/", label: "Home", icon: LayoutDashboard },
-  { href: "/links", label: "Payment Links", icon: Link2 },
+  { href: "/links", label: "Links", icon: Link2 },
   { href: "/vault", label: "Budgets", icon: ShieldCheck },
-  { href: "/rails", label: "Rates & Cash-Out", icon: Globe },
+  { href: "/rails", label: "Cash-Out", icon: Globe },
   { href: "/telegram", label: "Telegram", icon: Send },
 ];
 
@@ -39,6 +39,8 @@ const TRUST_LINKS = [
   { href: "/terms", label: "Terms" },
   { href: "/privacy", label: "Privacy" },
   { href: "/support", label: "Support" },
+  { href: "/judge", label: "See a real split (demo)" },
+  { href: "/pilot", label: "Freelancer pilot" },
 ];
 
 function isNavActive(pathname: string, href: string): boolean {
@@ -70,6 +72,12 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#050908] text-[#F3F7F5] pb-24 md:pb-0 overflow-x-clip">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2.5 focus:rounded-xl focus:bg-[#10B981] focus:text-[#050908] focus:font-bold focus:text-sm"
+      >
+        Skip to main content
+      </a>
       <WalletModal />
 
       {/* P0 #1: Network-config-driven Testnet clarity banner — removing Testnet config removes it in one place */}
@@ -90,7 +98,7 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
             </div>
             <Link
               href="/about"
-              className="font-mono text-[11px] text-[#34D399] hover:underline shrink-0"
+              className="font-mono text-[11px] text-[#34D399] hover:underline shrink-0 inline-flex items-center min-h-[44px] px-1 -my-2"
             >
               How custody works →
             </Link>
@@ -101,7 +109,11 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
       {/* Clean User-Centric App Header */}
       <header className="sticky top-0 z-40 backdrop-blur-xl bg-[#050908]/94 border-b border-white/[0.08] pt-[env(safe-area-inset-top)]">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3">
-          <Link href="/" className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          <Link
+            href="/"
+            aria-label="ngPAY Orbit home"
+            className="flex items-center gap-2 sm:gap-2.5 shrink-0 min-h-[44px]"
+          >
             <BrandMark className="w-8 h-8 sm:w-9 sm:h-9 shrink-0" />
             <div>
               <div className="font-extrabold text-base sm:text-lg leading-none tracking-tight flex items-baseline gap-1.5">
@@ -122,7 +134,7 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
             aria-label="Primary navigation"
             className="hidden lg:flex items-center gap-1 bg-[#0B1210] border border-white/[0.08] rounded-xl p-1"
           >
-            {DESKTOP_NAV.map((item) => {
+            {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = isNavActive(pathname, item.href);
               return (
@@ -131,7 +143,7 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
                   href={item.href}
                   aria-current={active ? "page" : undefined}
                   onClick={() => haptic("light")}
-                  className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs xl:text-sm font-medium transition whitespace-nowrap ${
+                  className={`flex items-center gap-1.5 px-3 min-h-[44px] rounded-lg text-xs xl:text-sm font-medium transition whitespace-nowrap ${
                     active
                       ? "bg-[#10B981] text-[#050908] font-bold"
                       : "text-[#9FB3AA] hover:text-[#F3F7F5] hover:bg-white/[0.04]"
@@ -155,11 +167,14 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
                 <button
                   key={cur}
                   type="button"
+                  aria-pressed={currency === cur}
+                  aria-label={`Display currency: ${cur}`}
+                  title={`Display currency: ${cur}`}
                   onClick={() => {
                     haptic("light");
                     setCurrency(cur);
                   }}
-                  className={`px-2 py-1.5 rounded-lg font-bold cursor-pointer transition ${
+                  className={`px-2.5 min-h-[44px] min-w-[44px] rounded-lg font-bold cursor-pointer transition ${
                     currency === cur
                       ? "bg-[#10B981] text-[#050908]"
                       : "text-[#9FB3AA] hover:text-[#F3F7F5]"
@@ -175,8 +190,9 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={openInstallSheet}
-                title="Install ngPAY Orbit Mobile App"
-                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.1] text-xs font-semibold text-[#F3F7F5] cursor-pointer shrink-0"
+                title="Install the ngPAY Orbit web app — no app store needed"
+                aria-label="Install the ngPAY Orbit web app — no app store needed"
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 min-h-[44px] rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.1] text-xs font-semibold text-[#F3F7F5] cursor-pointer shrink-0"
               >
                 <Download className="w-3.5 h-3.5 text-[#34D399]" />
                 <span className="hidden xl:inline">Get App</span>
@@ -193,7 +209,7 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
                       ? `Connected ${walletMode === "demo" ? "Testnet Demo Wallet" : "Stellar Wallet"} (${xlmBalance.toFixed(1)} XLM) — click to switch`
                       : "Click to switch wallet"
                   }
-                  className="px-2 sm:px-2.5 py-2 rounded-xl bg-[#0B1210] hover:bg-white/[0.05] border border-[#10B981]/30 text-[11px] sm:text-xs font-mono flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                  className="px-2 sm:px-2.5 min-h-[44px] rounded-xl bg-[#0B1210] hover:bg-white/[0.05] border border-[#10B981]/30 text-[11px] sm:text-xs font-mono flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <span
                     className="w-2 h-2 rounded-full shrink-0"
@@ -217,7 +233,8 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
                       fundWithFriendbot();
                     }}
                     title="Add free Testnet XLM"
-                    className="p-2 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.08] text-[#34D399] cursor-pointer shrink-0"
+                    aria-label="Add free Testnet XLM"
+                    className="w-11 h-11 inline-flex items-center justify-center rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.08] text-[#34D399] cursor-pointer shrink-0"
                   >
                     <Droplets className="w-4 h-4" strokeWidth={1.75} />
                   </button>
@@ -228,7 +245,8 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
                     disconnect();
                   }}
                   title="Disconnect wallet"
-                  className="p-2 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.08] text-[#9FB3AA] hover:text-[#F3F7F5] cursor-pointer shrink-0"
+                  aria-label="Disconnect wallet"
+                  className="w-11 h-11 inline-flex items-center justify-center rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.08] text-[#9FB3AA] hover:text-[#F3F7F5] cursor-pointer shrink-0"
                 >
                   <LogOut className="w-4 h-4" strokeWidth={1.75} />
                 </button>
@@ -240,7 +258,7 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
                   haptic("light");
                   openWalletModal();
                 }}
-                className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl bg-[#10B981] hover:bg-[#34D399] text-[#050908] font-bold text-xs sm:text-sm cursor-pointer transition whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 min-h-[44px] rounded-xl bg-[#10B981] hover:bg-[#34D399] text-[#050908] font-bold text-xs sm:text-sm cursor-pointer transition whitespace-nowrap shrink-0"
               >
                 <Wallet className="w-4 h-4" strokeWidth={2} />
                 <span className="hidden xs:inline sm:inline">Connect</span>
@@ -255,7 +273,7 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
           aria-label="Tablet navigation"
           className="hidden md:flex lg:hidden items-center justify-center gap-1 px-4 pb-2.5"
         >
-          {DESKTOP_NAV.map((item) => {
+          {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = isNavActive(pathname, item.href);
             return (
@@ -264,7 +282,7 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
                 href={item.href}
                 aria-current={active ? "page" : undefined}
                 onClick={() => haptic("light")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                className={`flex items-center gap-1.5 px-3 min-h-[44px] rounded-lg text-xs font-medium transition ${
                   active
                     ? "bg-[#10B981] text-[#050908] font-bold"
                     : "text-[#9FB3AA] hover:text-[#F3F7F5] hover:bg-white/[0.04]"
@@ -278,7 +296,11 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
         </nav>
       </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-9">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-9"
+      >
         {children}
       </main>
 
@@ -294,30 +316,32 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
                 {STELLAR_CONFIG.isTestnet
                   ? "Live on Stellar Testnet (no real funds move)."
                   : "Built on Stellar."}{" "}
-                Web, Mobile App &amp; Telegram.
+                Installable web app &amp; Telegram (Bot + Mini App).
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
-              {TRUST_LINKS.map((item) => (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className="text-[#9FB3AA] hover:text-[#34D399] transition"
-                >
-                  {item.label}
-                </Link>
-              ))}
-              <Link
-                href="/telegram"
-                className="text-[#9FB3AA] hover:text-[#34D399] transition"
-              >
-                Telegram Bot
-              </Link>
+              {TRUST_LINKS.map((item) => {
+                const active = isNavActive(pathname, item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    aria-current={active ? "page" : undefined}
+                    className={`inline-flex items-center min-h-[44px] px-1 transition ${
+                      active
+                        ? "text-[#34D399] font-bold underline underline-offset-4"
+                        : "text-[#9FB3AA] hover:text-[#34D399]"
+                    }`}
+                  >
+                    {item.label}
+                  </Link>
+                );
+              })}
               <a
                 href="https://stellar.expert/explorer/testnet"
                 target="_blank"
                 rel="noreferrer"
-                className="font-mono text-[11px] text-[#38BDF8] hover:underline"
+                className="font-mono text-[11px] text-[#38BDF8] hover:underline inline-flex items-center min-h-[44px] px-1"
               >
                 Testnet Explorer
               </a>
@@ -325,93 +349,43 @@ export function OrbitShell({ children }: { children: React.ReactNode }) {
           </div>
           <p className="text-[11px] text-[#9FB3AA] leading-relaxed">
             Official Telegram handle:{" "}
-            <span className="font-mono text-[#F3F7F5]">
+            <a
+              href={`https://t.me/${STELLAR_CONFIG.officialTelegramHandle}`}
+              target="_blank"
+              rel="noreferrer"
+              className="font-mono text-[#34D399] hover:underline"
+            >
               @{STELLAR_CONFIG.officialTelegramHandle}
-            </span>
+            </a>
             . ngPAY Orbit will never ask for your recovery phrase or secret key.
           </p>
         </div>
       </footer>
 
-      {/* Mobile App Bottom Tab Bar with Raised Center Create Action */}
+      {/* Mobile bottom tab bar — same order and labels as desktop nav */}
       <nav
-        aria-label="Mobile app navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[#0B1210]/96 backdrop-blur-xl border-t border-white/[0.1] px-2 pt-2 pb-[calc(0.55rem+env(safe-area-inset-bottom))]"
+        aria-label="Mobile navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[#0B1210]/96 backdrop-blur-xl border-t border-white/[0.1] px-2 pt-1.5 pb-[calc(0.55rem+env(safe-area-inset-bottom))]"
       >
-        <div className="grid grid-cols-5 items-end gap-1 max-w-md mx-auto">
-          <Link
-            href="/"
-            aria-current={isNavActive(pathname, "/") ? "page" : undefined}
-            onClick={() => haptic("light")}
-            className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-medium ${
-              isNavActive(pathname, "/") ? "text-[#34D399] font-bold" : "text-[#9FB3AA]"
-            }`}
-          >
-            <LayoutDashboard className="w-5 h-5" strokeWidth={1.75} />
-            <span>Home</span>
-          </Link>
-
-          <Link
-            href="/vault"
-            aria-current={isNavActive(pathname, "/vault") ? "page" : undefined}
-            onClick={() => haptic("light")}
-            className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-medium ${
-              isNavActive(pathname, "/vault")
-                ? "text-[#34D399] font-bold"
-                : "text-[#9FB3AA]"
-            }`}
-          >
-            <ShieldCheck className="w-5 h-5" strokeWidth={1.75} />
-            <span>Budgets</span>
-          </Link>
-
-          <Link
-            href="/links"
-            aria-current={isNavActive(pathname, "/links") ? "page" : undefined}
-            onClick={() => haptic("medium")}
-            className="flex flex-col items-center justify-center -mt-5"
-          >
-            <span
-              className={`w-12 h-12 rounded-2xl flex items-center justify-center shadow-lg border-2 border-[#050908] transition ${
-                isNavActive(pathname, "/links")
-                  ? "bg-[#34D399] text-[#050908]"
-                  : "bg-[#10B981] text-[#050908]"
-              }`}
-            >
-              <Plus className="w-6 h-6" strokeWidth={2.4} />
-            </span>
-            <span className="text-[11px] font-bold text-[#F3F7F5] mt-1">
-              Links
-            </span>
-          </Link>
-
-          <Link
-            href="/rails"
-            aria-current={isNavActive(pathname, "/rails") ? "page" : undefined}
-            onClick={() => haptic("light")}
-            className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-medium ${
-              isNavActive(pathname, "/rails")
-                ? "text-[#34D399] font-bold"
-                : "text-[#9FB3AA]"
-            }`}
-          >
-            <Globe className="w-5 h-5" strokeWidth={1.75} />
-            <span>Rates</span>
-          </Link>
-
-          <Link
-            href="/telegram"
-            aria-current={isNavActive(pathname, "/telegram") ? "page" : undefined}
-            onClick={() => haptic("light")}
-            className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-medium ${
-              isNavActive(pathname, "/telegram")
-                ? "text-[#34D399] font-bold"
-                : "text-[#9FB3AA]"
-            }`}
-          >
-            <Send className="w-5 h-5" strokeWidth={1.75} />
-            <span>Bot</span>
-          </Link>
+        <div className="grid grid-cols-5 gap-1 max-w-md mx-auto">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = isNavActive(pathname, item.href);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={active ? "page" : undefined}
+                onClick={() => haptic("light")}
+                className={`flex flex-col items-center justify-center gap-1 min-h-[52px] py-1.5 rounded-xl text-[11px] font-medium ${
+                  active ? "text-[#34D399] font-bold" : "text-[#9FB3AA]"
+                }`}
+              >
+                <Icon className="w-5 h-5" strokeWidth={1.75} />
+                <span>{item.label}</span>
+              </Link>
+            );
+          })}
         </div>
       </nav>
     </div>

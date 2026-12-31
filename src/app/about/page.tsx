@@ -1,4 +1,7 @@
+import type { Metadata } from "next";
 import Link from "next/link";
+
+export const metadata: Metadata = { title: "About & Custody" };
 import { ShieldCheck, AlertTriangle, ExternalLink, Lock, Landmark } from "lucide-react";
 import { STELLAR_CONFIG, stellarExpertContractUrl } from "@/lib/stellar-config";
 
@@ -12,8 +15,8 @@ export default function AboutPage() {
         </h1>
         <p className="text-sm sm:text-base text-[#9FB3AA] leading-relaxed">
           ngPAY Orbit is an Africa-to-global payment link and budget platform
-          built on Stellar, accessible with full parity on Web, Mobile App, and
-          Telegram.
+          built on Stellar, accessible with full parity on the installable
+          web app (no app store needed) and Telegram (Bot + Mini App).
         </p>
       </div>
 
@@ -58,6 +61,18 @@ export default function AboutPage() {
             their balances and interact directly with the public Soroban smart
             contracts on Stellar.
           </p>
+          <p>
+            <strong className="text-[#F3F7F5]">
+              In plain terms — what the operator can and cannot do:
+            </strong>{" "}
+            The operator runs this website, the Telegram bot, and the Testnet
+            demo accounts. The operator cannot spend from your own wallet,
+            cannot see or reset your recovery phrase, and cannot reverse a
+            confirmed Stellar transaction. The operator can take the website
+            or bot offline — which is why your own-wallet funds living on the
+            public ledger matters. Demo wallets are for free Testnet tokens
+            only; treat anything in them as play money the operator controls.
+          </p>
         </div>
       </section>
 
@@ -75,41 +90,27 @@ export default function AboutPage() {
               Stellar Testnet prototype — no real money is accepted, transmitted,
               or custodied
             </strong>
-            . Mainnet fiat cash-in/cash-out partners (such as LinkIO, Yellow
-            Card, and MoneyGram) and cross-chain bridges are adapter-stage
-            previews only.
+            . Names you may see mentioned for future mainnet cash-in/cash-out
+            (such as LinkIO, Yellow Card, and MoneyGram) are{" "}
+            <strong className="text-[#F3F7F5]">
+              target integrations only — not contracted partners
+            </strong>
+            , and naming them is not an endorsement by them. Cross-chain
+            bridges are likewise adapter-stage previews only.
           </p>
           <div className="rounded-xl bg-[#050908] border border-[#F59E0B]/35 p-4 space-y-2 text-xs">
             <div className="flex items-center gap-1.5 font-mono font-bold text-[#F59E0B]">
               <AlertTriangle className="w-4 h-4 shrink-0" />
-              OWNER DECISION REQUIRED BEFORE MAINNET LAUNCH
+              NOT YET PUBLISHED — TESTNET DEMO, NO REAL FUNDS
             </div>
-            <ul className="list-disc pl-5 space-y-1 text-[#9FB3AA]">
-              <li>
-                <strong className="text-[#F3F7F5]">Legal Entity Name:</strong>{" "}
-                <span className="font-mono text-[#F59E0B]">
-                  [OWNER DECISION: Legal Entity Name]
-                </span>
-              </li>
-              <li>
-                <strong className="text-[#F3F7F5]">Licensing &amp; Regulatory Wording:</strong>{" "}
-                <span className="font-mono text-[#F59E0B]">
-                  [OWNER DECISION: Applicable CBN / IMTO / VASP / partner licensing disclosure]
-                </span>
-              </li>
-              <li>
-                <strong className="text-[#F3F7F5]">Mainnet Bot Wallet Custody Model:</strong>{" "}
-                <span className="font-mono text-[#F59E0B]">
-                  [OWNER DECISION: Non-custodial Mini App signing vs licensed custodial partner]
-                </span>
-              </li>
-              <li>
-                <strong className="text-[#F3F7F5]">Production Custom Domain:</strong>{" "}
-                <span className="font-mono text-[#F59E0B]">
-                  [OWNER DECISION: Production Domain]
-                </span>
-              </li>
-            </ul>
+            <p className="text-[#9FB3AA] leading-relaxed">
+              The operating legal entity, licensing/regulatory wording, the
+              mainnet bot-wallet custody model, and a production custom domain
+              are not yet published. Until they are — here, in plain language —
+              treat ngPAY Orbit as what it is today: a Stellar Testnet demo
+              where no real funds move. Do not send real money expecting a
+              licensed service behind it.
+            </p>
           </div>
         </div>
       </section>

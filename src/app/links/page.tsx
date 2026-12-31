@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Link2,
@@ -45,6 +45,15 @@ interface LinkItem {
   split_spend_bps: number;
   active: boolean;
   muxedAddress: string;
+  asset?: string;
+}
+
+/** Plain asset name from the on-chain asset address, or null if the API didn't say. */
+function linkAssetLabel(asset: string | undefined): "USDC" | "XLM" | null {
+  if (!asset) return null;
+  if (asset === STELLAR_CONFIG.assets.usdcSac) return "USDC";
+  if (asset === STELLAR_CONFIG.assets.xlmSac) return "XLM";
+  return null;
 }
 
 interface DemoResult {
@@ -83,6 +92,9 @@ export default function LinksPage() {
   const [routerId, setRouterId] = useState<string>("");
   const [links, setLinks] = useState<LinkItem[]>([]);
   const [linksLoading, setLinksLoading] = useState(true);
+  const [linksError, setLinksError] = useState<string | null>(null);
+  const [listFilter, setListFilter] = useState<"all" | "mine">("all");
+  const errorRef = useRef<HTMLDivElement | null>(null);
   const [tab, setTab] = useState<"create" | "simulate">("create");
 
   // Clean empty initial inputs — no demo pre-fills (explicit "Load example" populates sample data)
@@ -122,22 +134,45 @@ export default function LinksPage() {
     muxedId: string;
   } | null>(null);
 
-  const loadRouter = useCallback(async () => {
-    try {
-      const res = await fetch("/api/router");
-      const data = await res.json();
-      if (data?.routerContractId) setRouterId(data.routerContractId);
-      if (data?.links) setLinks(data.links);
-    } catch {
-      // keep existing state cleanly
-    } finally {
-      setLinksLoading(false);
-    }
-  }, []);
+  const loadRouter = useCallback(
+    async (filter: "all" | "mine" = "all") => {
+      setLinksLoading(true);
+      try {
+        const qs =
+          filter === "mine" && publicKey
+            ? `?owner=${encodeURIComponent(publicKey)}`
+            : "";
+        const res = await fetch(`/api/router${qs}`);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data?.error || "Could not load links");
+        if (data?.routerContractId) setRouterId(data.routerContractId);
+        setLinks(Array.isArray(data?.links) ? data.links : []);
+        setLinksError(null);
+      } catch {
+        setLinksError(
+          "We couldn't load the testnet links list just now. This is a loading problem — your links still exist on Stellar Testnet."
+        );
+      } finally {
+        setLinksLoading(false);
+      }
+    },
+    [publicKey]
+  );
 
   useEffect(() => {
-    loadRouter();
-  }, [loadRouter]);
+    if (!publicKey && listFilter === "mine") setListFilter("all");
+  }, [publicKey, listFilter]);
+
+  useEffect(() => {
+    loadRouter(listFilter);
+  }, [loadRouter, listFilter]);
+
+  // Bring form errors into view, right above the submit button.
+  useEffect(() => {
+    if (error) {
+      errorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [error]);
 
   const copy = (k: string, val: string) => {
     navigator.clipboard.writeText(val);
@@ -210,10 +245,6 @@ export default function LinksPage() {
     setWalletTxResult(null);
     setDemoResult(null);
 
-    if (tab === "create" && !canSign) {
-      openWalletModal();
-      return;
-    }
     if (title.trim().length < 2) {
       setError({
         code: "INVALID_TITLE",
@@ -257,6 +288,11 @@ export default function LinksPage() {
       }
     }
 
+    // Only ask for a wallet once the form itself is valid.
+    if (tab === "create" && !canSign) {
+      openWalletModal();
+      return;
+    }
     setConfirmOpen(true);
   };
 
@@ -312,7 +348,7 @@ export default function LinksPage() {
       }
       setConfirmOpen(false);
       haptic("success");
-      await loadRouter();
+      await loadRouter(listFilter);
     } catch (err) {
       setConfirmOpen(false);
       setError(humanizeError(err, { surface: "links" }));
@@ -395,16 +431,6 @@ export default function LinksPage() {
             <HelpCircle className="w-3.5 h-3.5" />
             Connect or Start Wallet
           </button>
-        </div>
-      )}
-
-      {error && (
-        <div className="rounded-xl bg-[#F87171]/10 border border-[#F87171]/35 p-4 text-xs text-[#F87171] space-y-1">
-          <div className="flex items-start gap-2 font-bold">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{error.message}</span>
-          </div>
-          <p className="text-[#F3F7F5]/85 pl-6">{error.nextStep}</p>
         </div>
       )}
 
@@ -508,7 +534,7 @@ export default function LinksPage() {
               <div className="flex items-center justify-between gap-2">
                 <label className="block text-xs font-medium text-[#9FB3AA]">
                   {tab === "create"
-                    ? `Target amount (${currency} · Testnet demo)`
+                    ? `Goal amount (${currency} · Testnet demo)`
                     : `Sample payment amount (${currency} · Testnet demo)`}
                 </label>
                 <div className="inline-flex rounded-lg bg-[#050908] border border-white/[0.1] p-0.5 font-mono text-[11px]">
@@ -548,6 +574,13 @@ export default function LinksPage() {
                     className="w-full min-h-[44px] pl-8 pr-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.12] font-mono text-sm text-[#F3F7F5] placeholder:text-[#9FB3AA]/55 outline-none focus:border-[#10B981]"
                   />
                 </div>
+              {tab === "create" && (
+                <p className="text-xs text-[#9FB3AA]">
+                  This is a <strong className="text-[#F3F7F5]">goal, not a fixed price</strong>:
+                  clients can pay any amount, in parts, up to or over the goal —
+                  the link stays open either way.
+                </p>
+              )}
               <div className="text-xs font-mono text-[#9FB3AA] break-words min-w-0">
                 {amountValid ? (
                     <>
@@ -567,28 +600,54 @@ export default function LinksPage() {
             {/* Split Bar Editor */}
             {tab === "create" && (
               <div className="rounded-2xl bg-[#050908] border border-white/[0.08] p-4 space-y-2">
-                <span className="mono-label text-[#F3F7F5]">Link Asset</span>
-                <div className="flex gap-1.5">
-                  {(["USDC", "XLM"] as const).map((a) => (
+                <span className="mono-label text-[#F3F7F5]">
+                  What will clients pay in?
+                </span>
+                <div className="grid sm:grid-cols-2 gap-2">
+                  {(
+                    [
+                      {
+                        a: "USDC" as const,
+                        title: "USDC — digital dollars",
+                        body: "Best for clients and AI agents paying in USDC. Agent (x402) payments split automatically across your three destinations.",
+                      },
+                      {
+                        a: "XLM" as const,
+                        title: "XLM — Stellar test tokens",
+                        body: "Best for trying it out: free Testnet tokens, paid directly from this checkout page.",
+                      },
+                    ]
+                  ).map((opt) => (
                     <button
-                      key={a}
+                      key={opt.a}
                       type="button"
-                      onClick={() => setLinkAsset(a)}
-                      className={`px-3 py-1.5 rounded-lg border font-mono text-[11px] cursor-pointer transition ${
-                        linkAsset === a
-                          ? "bg-[#10B981]/15 border-[#10B981]/40 text-[#34D399]"
-                          : "bg-[#0B1210] border-white/[0.08] text-[#9FB3AA] hover:text-[#F3F7F5]"
+                      onClick={() => setLinkAsset(opt.a)}
+                      aria-pressed={linkAsset === opt.a}
+                      className={`text-left px-3.5 py-3 rounded-xl border cursor-pointer transition ${
+                        linkAsset === opt.a
+                          ? "bg-[#10B981]/15 border-[#10B981]/40"
+                          : "bg-[#0B1210] border-white/[0.08] hover:border-white/[0.2]"
                       }`}
                     >
-                      {a}
+                      <span className="block text-xs font-bold text-[#F3F7F5]">
+                        {opt.title}
+                      </span>
+                      <span className="block text-xs text-[#9FB3AA] mt-1 leading-relaxed">
+                        {opt.body}
+                      </span>
                     </button>
                   ))}
                 </div>
-                <p className="text-xs text-[#9FB3AA]">
-                  USDC links can receive x402 agent payments with an executed
-                  split — wallet, savings and spend destinations each need a
-                  USDC trustline. XLM links suit direct Testnet deposits.
-                </p>
+                {linkAsset === "USDC" && (
+                  <p className="text-xs text-[#9FB3AA] leading-relaxed">
+                    One setup note: each destination wallet must first{" "}
+                    <strong className="text-[#F3F7F5]">accept USDC</strong>{" "}
+                    (Stellar calls this a trustline) before USDC can land in
+                    it. The free Testnet demo wallet does this for you; for
+                    your own wallet, add a USDC trustline in your wallet app
+                    first.
+                  </p>
+                )}
               </div>
             )}
 
@@ -695,6 +754,16 @@ export default function LinksPage() {
                   promised on Testnet.
                 </span>
               </p>
+              {tab === "create" &&
+                !savingsWallet.trim() &&
+                !spendWallet.trim() && (
+                  <p className="text-xs text-[#F59E0B] leading-relaxed">
+                    Honest note: with no separate Savings/Spend wallets added
+                    below, all three slices land in your one wallet — the
+                    split is recorded on-chain, but it only separates money
+                    once you add different destination wallets.
+                  </p>
+                )}
 
               {splitSum !== 100 && (
                 <div className="text-xs font-mono text-[#F59E0B]">
@@ -753,6 +822,21 @@ export default function LinksPage() {
                   </div>
                 </div>
               </details>
+            )}
+
+            {error && (
+              <div
+                ref={errorRef}
+                role="alert"
+                aria-live="polite"
+                className="rounded-xl bg-[#F87171]/10 border border-[#F87171]/35 p-4 text-xs text-[#F87171] space-y-1"
+              >
+                <div className="flex items-start gap-2 font-bold">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{error.message}</span>
+                </div>
+                <p className="text-[#F3F7F5]/85 pl-6">{error.nextStep}</p>
+              </div>
             )}
 
             <button
@@ -877,12 +961,49 @@ export default function LinksPage() {
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-base text-[#F3F7F5] flex items-center gap-2">
                 <Link2 className="w-4 h-4 text-[#10B981]" />
-                Active Testnet Links
+                {listFilter === "mine"
+                  ? "Your Testnet Links"
+                  : "Everyone's Testnet Links"}
               </h2>
               <span className="font-mono text-xs text-[#9FB3AA]">
-                {linksLoading ? "..." : `${links.length} ACTIVE`}
+                {linksLoading ? "..." : `${links.length} SHOWN`}
               </span>
             </div>
+            <div className="flex items-center gap-1.5 bg-[#050908] p-1 rounded-xl border border-white/[0.08]">
+              {(
+                [
+                  { k: "all" as const, label: "Everyone's" },
+                  { k: "mine" as const, label: "Mine" },
+                ]
+              ).map((f) => (
+                <button
+                  key={f.k}
+                  type="button"
+                  disabled={f.k === "mine" && !publicKey}
+                  title={
+                    f.k === "mine" && !publicKey
+                      ? "Connect a wallet to see only your links"
+                      : undefined
+                  }
+                  onClick={() => setListFilter(f.k)}
+                  className={`flex-1 min-h-[34px] py-1.5 px-3 rounded-lg text-xs font-bold cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed ${
+                    listFilter === f.k
+                      ? "bg-[#10B981] text-[#050908]"
+                      : "text-[#9FB3AA] hover:text-[#F3F7F5]"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+            {listFilter === "all" && (
+              <p className="text-xs text-[#9FB3AA]">
+                This list is public on Stellar Testnet — it shows recent links
+                from everyone, not just yours.
+                {!publicKey &&
+                  " Connect a wallet to filter to only your links."}
+              </p>
+            )}
 
             {linksLoading ? (
               <div className="space-y-3" aria-label="Loading active links">
@@ -893,10 +1014,25 @@ export default function LinksPage() {
                   />
                 ))}
               </div>
+            ) : linksError ? (
+              <div className="rounded-xl bg-[#F87171]/10 border border-[#F87171]/35 p-4 text-xs space-y-2.5">
+                <p className="text-[#F87171] font-semibold flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  {linksError}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => loadRouter(listFilter)}
+                  className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#050908] border border-white/[0.12] text-[#F3F7F5] font-semibold cursor-pointer"
+                >
+                  Retry loading links
+                </button>
+              </div>
             ) : links.length === 0 ? (
               <p className="text-xs text-[#9FB3AA]">
-                Create your first link on the left to get a shareable checkout
-                page and QR code.
+                {listFilter === "mine"
+                  ? "No links found for your connected wallet yet. Create your first link on the left — you'll get a shareable checkout page (its QR code lives on that checkout page, under Advanced)."
+                  : "No testnet links to show yet. Create one on the left — you'll get a shareable checkout page (its QR code lives on that checkout page, under Advanced)."}
               </p>
             ) : (
               <div className="space-y-3 max-h-[500px] overflow-y-auto pr-1">
@@ -916,18 +1052,46 @@ export default function LinksPage() {
                             <span className="truncate">{l.title}</span>
                             <ArrowUpRight className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
                           </Link>
-                          <div className="font-mono text-xs text-[#9FB3AA]">
-                            LINK #{l.id} · {l.contributions} PAYMENT
-                            {l.contributions === 1 ? "" : "S"}
+                          <div className="font-mono text-xs text-[#9FB3AA] flex flex-wrap items-center gap-1.5">
+                            <span>
+                              LINK #{l.id} · {l.contributions} PAYMENT
+                              {l.contributions === 1 ? "" : "S"}
+                            </span>
+                            {linkAssetLabel(l.asset) ? (
+                              <span className="px-1.5 py-0.5 rounded bg-[#10B981]/15 text-[#34D399] font-bold">
+                                {linkAssetLabel(l.asset)}
+                              </span>
+                            ) : (
+                              <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[#9FB3AA]">
+                                Asset not shown
+                              </span>
+                            )}
                           </div>
                         </div>
                         <div className="text-right font-mono shrink-0">
-                          <div className="text-sm font-bold text-[#34D399]">
-                            {formatPrimaryFiat(fundedXlm)}
-                          </div>
-                          <div className="text-[11px] text-[#9FB3AA]">
-                            {fundedXlm.toFixed(1)} XLM
-                          </div>
+                          {linkAssetLabel(l.asset) === "USDC" ? (
+                            <>
+                              <div className="text-sm font-bold text-[#34D399]">
+                                {formatUsd(fundedXlm)}
+                              </div>
+                              <div className="text-[11px] text-[#9FB3AA]">
+                                {fundedXlm.toFixed(2)} USDC received
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="text-sm font-bold text-[#34D399]">
+                                {formatPrimaryFiat(fundedXlm)}
+                              </div>
+                              <div className="text-[11px] text-[#9FB3AA]">
+                                {fundedXlm.toFixed(1)}{" "}
+                                {linkAssetLabel(l.asset) === "XLM"
+                                  ? "XLM"
+                                  : "units"}{" "}
+                                received
+                              </div>
+                            </>
+                          )}
                         </div>
                       </div>
 
@@ -962,7 +1126,7 @@ export default function LinksPage() {
                           >
                             {copied === `addr-${l.id}`
                               ? "Address copied"
-                              : "Copy W..."}
+                              : "Copy payment address"}
                           </button>
                         </div>
                         <Link
