@@ -1,9 +1,18 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { Keypair } from "@stellar/stellar-sdk";
 import { fundTestnetAccount, getAccountBalances } from "./soroban-client";
 import { STELLAR_CONFIG } from "./stellar-config";
 
 const DERIVATION_DOMAIN = "ngPAY-ORBIT-TG-TESTNET-WALLET-v1";
+/** Simulator wallets live in a fully separate derivation domain: a
+ * simulator identity can never derive a real Telegram user's wallet,
+ * even if the raw id strings were ever to collide. */
+const SIM_DERIVATION_DOMAIN = "ngPAY-ORBIT-SIM-TESTNET-WALLET-v1";
+const SIM_TOKEN_DOMAIN = "ngPAY-ORBIT-SIM-SESSION-v1";
+export const SIMULATOR_USER_PREFIX = "sim:";
+/** Practice sessions last 30 days; after that the simulator simply
+ * starts a fresh practice wallet (play money only). */
+export const SIMULATOR_TOKEN_TTL_SECONDS = 30 * 24 * 3600;
 
 /**
  * BOT DEMO SIGNER — custodial, Stellar Testnet ONLY (docs/threat-model.md).
@@ -34,6 +43,88 @@ function masterSecretOrThrow(): string {
   );
 }
 
+export function isSimulatorUserId(userId: string | number): boolean {
+  return String(userId).startsWith(SIMULATOR_USER_PREFIX);
+}
+
+function b64url(buf: Buffer): string {
+  return buf.toString("base64url");
+}
+
+function simTokenSignature(randomPart: string, expiresAt: number): string {
+  return b64url(
+    createHmac("sha256", masterSecretOrThrow())
+      .update(`${SIM_TOKEN_DOMAIN}:${randomPart}.${expiresAt}`)
+      .digest()
+  );
+}
+
+/**
+ * Issues a server-bound simulator session. The identity is 256 bits of
+ * server randomness inside an HMAC-signed, expiring token (signed with
+ * the existing server secret — no new secret to configure). The client
+ * only ever holds this opaque token; it can never choose, guess, or
+ * replay-as a Telegram user id. Fails closed (throws) when no server
+ * secret is configured outside local development.
+ */
+export function issueSimulatorSession(nowMs = Date.now()): {
+  userId: string;
+  simToken: string;
+} {
+  const randomPart = b64url(randomBytes(32));
+  const expiresAt = Math.floor(nowMs / 1000) + SIMULATOR_TOKEN_TTL_SECONDS;
+  const simToken = `sim-v1.${randomPart}.${expiresAt}.${simTokenSignature(
+    randomPart,
+    expiresAt
+  )}`;
+  return { userId: `${SIMULATOR_USER_PREFIX}${randomPart}`, simToken };
+}
+
+/** Returns the simulator userId for a valid, unexpired token, else null. */
+export function verifySimulatorToken(
+  token: unknown,
+  nowMs = Date.now()
+): string | null {
+  if (typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 4 || parts[0] !== "sim-v1") return null;
+  const [, randomPart, expRaw, sig] = parts;
+  if (!/^[A-Za-z0-9_-]{43}$/.test(randomPart)) return null;
+  const expiresAt = Number(expRaw);
+  if (!Number.isInteger(expiresAt) || expiresAt * 1000 <= nowMs) return null;
+  let expected: string;
+  try {
+    expected = simTokenSignature(randomPart, expiresAt);
+  } catch {
+    return null; // no server secret configured: fail closed
+  }
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  return `${SIMULATOR_USER_PREFIX}${randomPart}`;
+}
+
+/**
+ * Resolves a simulator request to an identity. Any client-supplied
+ * `sessionId` is IGNORED — it was previously used verbatim as the user
+ * id, which let anyone impersonate any Telegram user (same wallet
+ * domain) by sending their numeric id. A missing/invalid/expired token
+ * gets a brand-new server-issued practice session, never the identity
+ * the client asked for.
+ */
+export function resolveSimulatorSession(input: {
+  simToken?: unknown;
+  sessionId?: unknown; // legacy client-chosen id: never trusted
+}): { userId: string; simToken: string; issued: boolean } {
+  void input.sessionId;
+  const existing = verifySimulatorToken(input.simToken);
+  if (existing && typeof input.simToken === "string") {
+    return { userId: existing, simToken: input.simToken, issued: false };
+  }
+  const fresh = issueSimulatorSession();
+  return { ...fresh, issued: true };
+}
+
 /**
  * Derives a deterministic, persistent Stellar Testnet Keypair for a Telegram user
  * without requiring an external database — works identically across stateless
@@ -49,8 +140,12 @@ export function deriveTelegramUserKeypair(userId: string | number): Keypair {
       "Telegram demo signer is Stellar Testnet-only and refuses mainnet configuration. Mainnet bot payments require user-held keys (Mini App wallet signing)."
     );
   }
+  const id = String(userId);
+  const domain = isSimulatorUserId(id)
+    ? SIM_DERIVATION_DOMAIN
+    : DERIVATION_DOMAIN;
   const seed = createHmac("sha256", masterSecretOrThrow())
-    .update(`${DERIVATION_DOMAIN}:${String(userId)}`)
+    .update(`${domain}:${id}`)
     .digest();
 
   return Keypair.fromRawEd25519Seed(seed);

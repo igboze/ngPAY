@@ -9,6 +9,16 @@ import {
   fetchSep10Challenge,
 } from "@/lib/sep24";
 import { humanizeError } from "@/lib/human-errors";
+import { STELLAR_CONFIG } from "@/lib/stellar-config";
+import {
+  crossSiteRefusal,
+  enforceRateLimit,
+  envLimit,
+  isCrossSiteBrowserRequest,
+  rateLimitRefusal,
+  requestClientKey,
+  requestHostname,
+} from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -66,6 +76,26 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, ...session });
     }
 
+    if (!STELLAR_CONFIG.isTestnet) {
+      return NextResponse.json(
+        {
+          code: "DEMO_MAINNET_REFUSED",
+          error: "The practice cash-in/out demo only runs on Stellar Testnet.",
+          nextStep: "No funds moved.",
+        },
+        { status: 503 }
+      );
+    }
+    if (isCrossSiteBrowserRequest(req)) return crossSiteRefusal();
+    const limited = await enforceRateLimit({
+      scope: "demo-sep24",
+      key: requestClientKey(req),
+      limit: envLimit("DEMO_SEP24_RATE_LIMIT_PER_MINUTE", 5),
+      fail: "closed",
+      hostname: requestHostname(req),
+    });
+    const refusal = rateLimitRefusal(limited);
+    if (refusal) return refusal;
     const demo = await startDemoSep24Session({
       domain: body.domain,
       kind: body.kind,

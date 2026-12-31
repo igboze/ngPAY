@@ -28,6 +28,8 @@ import { PajNgnRampPanel } from "@/components/PajNgnRampPanel";
 
 interface GuardFeed {
   spread_bps?: number;
+  ageSeconds?: number | null;
+  stale?: boolean;
 }
 
 interface OracleData {
@@ -36,6 +38,16 @@ interface OracleData {
     eurUsd: number | null;
     gbpUsd: number | null;
     source: string;
+    ageSeconds?: number | null;
+    stale?: boolean;
+    isFallback?: boolean;
+    sourceLabel?: string;
+  };
+  freshness?: {
+    verdict: "fresh" | "degraded" | "stale";
+    quoteUsable: boolean;
+    consumerMessage: string;
+    ngnIsFallback: boolean;
   };
   crypto: {
     xlmUsd: number | null;
@@ -281,7 +293,16 @@ export default function RailsPage() {
     }
   };
 
-  const ratesLive = Boolean(oracles?.fx?.ngnPerUsd && oracles?.crypto?.xlmUsd);
+  const ratesPresent = Boolean(oracles?.fx?.ngnPerUsd && oracles?.crypto?.xlmUsd);
+  // Stale rates are not "live" and must not drive a confident quote (M6).
+  const ratesLive = ratesPresent && oracles?.freshness?.quoteUsable !== false;
+  const ratesDegraded = oracles?.freshness?.verdict === "degraded";
+  const ngnAgeLabel =
+    typeof oracles?.fx?.ageSeconds === "number"
+      ? oracles.fx.ageSeconds < 3600
+        ? `${Math.max(1, Math.round(oracles.fx.ageSeconds / 60))} min old`
+        : `${(oracles.fx.ageSeconds / 3600).toFixed(1)}h old`
+      : null;
   const ngnPerUsd = oracles?.fx?.ngnPerUsd ?? 1400;
   const xlmUsd = oracles?.crypto?.xlmUsd ?? 0.11;
   const xlmSpreadBps = oracles?.guardedOnChain?.xlmGuard?.spread_bps;
@@ -343,9 +364,11 @@ export default function RailsPage() {
               </h2>
             </div>
             <span className="px-2.5 py-1 rounded-lg bg-[#050908]/80 border border-[#10B981]/30 font-mono text-xs text-[#34D399]">
-              {spreadKnown
-                ? `Rate double-checked · feeds agree within ${formatSpreadPercent(xlmSpreadBps)}`
-                : "Rate check unavailable right now"}
+              {oracles?.guardedOnChain?.xlmGuard?.stale
+                ? "Rate safety check is out of date — treat rates as a guide"
+                : spreadKnown
+                  ? `Rate double-checked · feeds agree within ${formatSpreadPercent(xlmSpreadBps)}`
+                  : "Rate check unavailable right now"}
             </span>
           </div>
 
@@ -379,11 +402,25 @@ export default function RailsPage() {
             </div>
           )}
 
-          {!loadingRates && !ratesLive && (
+          {!loadingRates && !ratesPresent && (
             <p className="text-xs text-[#F59E0B] leading-relaxed">
               We couldn&apos;t load today&apos;s live rate, so the numbers
               below use a reference rate for planning only. Don&apos;t rely on
               them for a real payment.
+            </p>
+          )}
+          {!loadingRates && ratesPresent && !ratesLive && (
+            <p className="text-xs text-[#F59E0B] leading-relaxed">
+              {oracles?.freshness?.consumerMessage ??
+                "Rates are too old to quote from right now."}
+            </p>
+          )}
+          {!loadingRates && ratesLive && ratesDegraded && (
+            <p className="text-xs text-[#F59E0B] leading-relaxed">
+              {oracles?.fx?.isFallback
+                ? `Naira rate is from a backup source (${oracles.fx.sourceLabel ?? "fallback"}${ngnAgeLabel ? `, ${ngnAgeLabel}` : ""}), not the live on-chain feed — use it as a guide, not a final quote.`
+                : (oracles?.freshness?.consumerMessage ??
+                  "Rates are a guide right now.")}
             </p>
           )}
           {ratesLive && !spreadKnown && (
@@ -434,13 +471,24 @@ export default function RailsPage() {
                 />
               </div>
               <div className="text-xs font-mono text-[#F3F7F5] space-y-0.5">
-                <div>
-                  ≈{" "}
-                  <strong className="text-[#34D399]">
-                    {currency === "NGN" ? formatUsd(usdEq) : formatNgn(ngnEq)}
-                  </strong>
-                </div>
-                <div className="text-[#F59E0B]">{xlmEq.toFixed(2)} XLM</div>
+                {ratesLive ? (
+                  <>
+                    <div>
+                      ≈{" "}
+                      <strong className="text-[#34D399]">
+                        {currency === "NGN" ? formatUsd(usdEq) : formatNgn(ngnEq)}
+                      </strong>
+                      {ratesDegraded && (
+                        <span className="text-[#F59E0B]"> (guide rate)</span>
+                      )}
+                    </div>
+                    <div className="text-[#F59E0B]">{xlmEq.toFixed(2)} XLM</div>
+                  </>
+                ) : (
+                  <div className="text-[#F59E0B]">
+                    Conversion paused — rates are too old to quote from.
+                  </div>
+                )}
               </div>
             </div>
             {spreadKnown && validAmt > 0 && (

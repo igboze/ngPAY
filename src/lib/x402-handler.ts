@@ -45,7 +45,14 @@ import {
 } from "./agent-payments";
 import { getOracleSnapshot, getRouterLinkById } from "./orbit-service";
 import { STELLAR_CONFIG, stellarExpertTxUrl } from "./stellar-config";
-import { clientKey, loadRateLimitConfig, rateLimiterFor } from "./agent-security";
+import { loadRateLimitConfig } from "./agent-security";
+import {
+  enforceRateLimit,
+  rateLimitRefusal,
+  requestClientKey,
+  requestHostname,
+} from "./rate-limit";
+import { humanizeError } from "./human-errors";
 import { executeSplitAfterSettlement } from "./executed-split";
 import {
   maybeAutoRetryOldestPending,
@@ -58,13 +65,33 @@ export async function handleX402Resource(
 ): Promise<NextResponse> {
   const cfg = loadAgentPaymentConfig();
   const resource = req.nextUrl.pathname;
-  const rl = rateLimiterFor("x402", loadRateLimitConfig().x402PerMinute).check(
-    clientKey(req.headers)
-  );
-  if (!rl.allowed) {
+  // Global limiter (bug M1), fail-closed: x402 settles payments, so it
+  // never runs unthrottled.
+  const rl = await enforceRateLimit({
+    scope: "x402",
+    key: requestClientKey(req),
+    limit: loadRateLimitConfig().x402PerMinute,
+    fail: "closed",
+    hostname: requestHostname(req),
+  });
+  const refusal = rateLimitRefusal(rl, {
+    error:
+      rl.status === 503
+        ? "Rate limiter unavailable; payments are briefly paused. No funds moved."
+        : "Rate limit exceeded. Slow down and retry.",
+    code: rl.status === 503 ? "rate_limiter_unavailable" : "rate_limited",
+  });
+  if (refusal) return refusal;
+
+  // Bad link id is a 404, not a 400 internal_error (Low).
+  if (opts.linkId && !/^\d+$/.test(opts.linkId.trim())) {
     return NextResponse.json(
-      { error: "Rate limit exceeded. Slow down and retry.", code: "rate_limited" },
-      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      {
+        error: "This payment link doesn't exist. Check the link and try again.",
+        code: "link_not_found",
+        linkId: opts.linkId,
+      },
+      { status: 404 }
     );
   }
   try {
@@ -75,7 +102,22 @@ export async function handleX402Resource(
     let linkAddress: string | undefined;
     let splitBps = { wallet: 6000, savings: 2500, spend: 1500 };
     if (opts.linkId) {
-      const data = await getRouterLinkById(opts.linkId);
+      let data;
+      try {
+        data = await getRouterLinkById(opts.linkId);
+      } catch (err) {
+        if (humanizeError(err, { surface: "checkout" }).code === "LINK_NOT_FOUND") {
+          return NextResponse.json(
+            {
+              error: "This payment link doesn't exist. Check the link and try again.",
+              code: "link_not_found",
+              linkId: opts.linkId,
+            },
+            { status: 404 }
+          );
+        }
+        throw err;
+      }
       linkAddress = data.muxedAddress;
       const link = data.link as Record<string, unknown>;
       // Prevention: never settle an asset the link cannot sweep. A USDC
@@ -231,8 +273,13 @@ export async function handleX402Resource(
       : splitAtomic(totalAtomic, splitBps);
     const toUsd = (a: bigint) => Number(a) / 10 ** cfg.assetDecimals;
     let ngnPerUsd: number | null = null;
+    let fxFreshness: string | null = null;
     try {
-      ngnPerUsd = (await getOracleSnapshot()).fx.ngnPerUsd;
+      const oracle = await getOracleSnapshot();
+      fxFreshness = oracle.freshness.verdict;
+      // Stale FX: omit the NGN equivalent rather than quote from an
+      // old rate (bug M6). The USD settlement itself is unaffected.
+      ngnPerUsd = oracle.freshness.quoteUsable ? oracle.fx.ngnPerUsd : null;
     } catch {
       ngnPerUsd = null;
     }
@@ -266,6 +313,7 @@ export async function handleX402Resource(
       payer,
       amountUsd: cfg.priceUsd,
       amountNgn: ngnPerUsd ? Math.round(cfg.priceUsd * ngnPerUsd) : null,
+      fxFreshness,
       amountAtomic: requirements.amount,
       asset: requirements.asset,
       split: {

@@ -18,6 +18,7 @@
  * src/lib/agent-store.ts resolves DO > KV > memory from there.
  */
 import handler from "vinext/server/fetch-handler";
+import { applySecurityHeaders } from "../src/lib/security-headers";
 
 export { AgentStoreDO } from "./agent-store-do";
 
@@ -55,6 +56,16 @@ export default {
       // from an earlier request in the same isolate.
       AGENT_STORE_DO: ctx.exports?.AgentStoreDO ?? env.AGENT_STORE_DO,
     };
-    return (handler as FetchHandler).fetch(request, env, ctx);
+    const response = await (handler as FetchHandler).fetch(request, env, ctx);
+    // Security headers on every worker-served response (pages + API).
+    // 101 Switching Protocols has no mutable header copy path — pass through.
+    if (response.status === 101) return response;
+    const headers = new Headers(response.headers);
+    applySecurityHeaders(headers, new URL(request.url).protocol === "https:");
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
   },
 };

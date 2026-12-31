@@ -2,11 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { handleMcpJsonRpc, MCP_TOOLS } from "@/lib/mcp-tools";
 import {
   authorizeMcpRequest,
-  clientKey,
   loadMcpAuthConfig,
   loadRateLimitConfig,
-  rateLimiterFor,
 } from "@/lib/agent-security";
+import {
+  enforceRateLimit,
+  rateLimitRefusal,
+  requestClientKey,
+  requestHostname,
+} from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +18,7 @@ export const dynamic = "force-dynamic";
  * MCP over HTTP (JSON-RPC 2.0), Stellar Testnet prototype.
  * Auth: Authorization: Bearer <MCP_API_KEY>. Write tools fail closed when
  * MCP_API_KEY is unset; reads require auth unless MCP_PUBLIC_READS=true.
- * Rate limited per IP/key. For local stdio use: npm run mcp (local-trust).
+ * Globally rate limited per IP/key (DO/KV, fail-closed). For local stdio use: npm run mcp (local-trust).
  */
 export async function GET(req: NextRequest) {
   const decision = authorizeMcpRequest(
@@ -39,19 +43,28 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
-  const rl = rateLimiterFor("mcp", loadRateLimitConfig().mcpPerMinute).check(
-    clientKey(req.headers, authHeader)
-  );
-  if (!rl.allowed) {
-    return NextResponse.json(
-      {
-        jsonrpc: "2.0",
-        id: null,
-        error: { code: -32029, message: "Rate limit exceeded. Slow down and retry.", data: { code: "rate_limited" } },
-      },
-      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
-    );
-  }
+  // Global limiter (bug M1), fail-closed: MCP includes value-moving
+  // write tools, so it never runs unthrottled.
+  const rl = await enforceRateLimit({
+    scope: "mcp",
+    key: requestClientKey(req),
+    limit: loadRateLimitConfig().mcpPerMinute,
+    fail: "closed",
+    hostname: requestHostname(req),
+  });
+  const refusal = rateLimitRefusal(rl, {
+    jsonrpc: "2.0",
+    id: null,
+    error: {
+      code: -32029,
+      message:
+        rl.status === 503
+          ? "Rate limiter unavailable; MCP is refusing requests."
+          : "Rate limit exceeded. Slow down and retry.",
+      data: { code: rl.status === 503 ? "rate_limiter_unavailable" : "rate_limited" },
+    },
+  });
+  if (refusal) return refusal;
 
   let msg: unknown;
   try {

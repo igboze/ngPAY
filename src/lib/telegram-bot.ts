@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import {
   createPajStellarOfframpOrder,
@@ -14,10 +15,11 @@ import {
   getSep24Snapshot,
   getVaultState,
   lookupCctpAttestation,
+  classifyLinkAsset,
+  linkAssetSac,
   quoteAnyChainToStellar,
-  runRouterDemoPayExistingLink,
-  runRouterDemoSplit,
   runVaultDemoLifecycle,
+  type LinkAssetSymbol,
   serializeBigInts,
   startDemoSep24Session,
 } from "./orbit-service";
@@ -31,7 +33,11 @@ import {
 } from "./soroban-client";
 import { encodeMuxedContractAddress, muxedContractToScVal } from "./muxed";
 import { launchSep24WithKeypair } from "./sep24";
-import { getOrProvisionTelegramWallet } from "./telegram-wallet";
+import {
+  getOrProvisionTelegramWallet,
+  SIMULATOR_USER_PREFIX,
+} from "./telegram-wallet";
+import { getAgentStore, resolveAgentStoreKvBinding } from "./agent-store";
 import {
   formatFiatFirstFromXlm,
   formatNgn,
@@ -105,6 +111,175 @@ function getUserMemory(userId: string): UserBotMemory {
     userMemoryStore.set(userId, mem);
   }
   return mem;
+}
+
+/* ------------------------------------------------------------------ *
+ * Pending confirmations (M3).
+ *
+ * A `confirm_*` callback used to execute purely from its callback
+ * arguments, so anyone who could send the bot a crafted callback (or
+ * replay an old button) could move money / open a live bank order
+ * without ever seeing a review screen. Now every review screen first
+ * records a pending confirmation bound to this user, this action, and
+ * these exact parameters, expiring in 5 minutes. Confirming requires
+ * that record, an exact parameter match, and a single-use claim —
+ * mismatch, expiry, replay, or no record at all is refused and
+ * nothing executes.
+ *
+ * Storage: the shared AGENT_STORE KV binding when present (same
+ * binding sweep recovery uses), with the single-use claim going
+ * through the agent store (Durable Object when deployed, so a nonce
+ * can be spent once across isolates). Locally / without a binding it
+ * falls back to in-process memory, like the wizard state — a confirm
+ * that lands where the record isn't visible fails closed and the user
+ * simply reviews again.
+ * ------------------------------------------------------------------ */
+export type ConfirmAction =
+  | "confirm_pay"
+  | "confirm_split"
+  | "confirm_onramp"
+  | "confirm_offramp";
+
+export interface PendingConfirmation {
+  userId: string;
+  action: ConfirmAction;
+  params: Record<string, string>;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export const PENDING_CONFIRMATION_TTL_MS = 5 * 60 * 1000;
+const pendingMemory = new Map<string, PendingConfirmation>();
+const pendingByUser = new Map<string, Set<string>>();
+const pendingKey = (nonce: string) => `bot-confirm:${nonce}`;
+
+function trackPending(userId: string, nonce: string) {
+  let set = pendingByUser.get(userId);
+  if (!set) pendingByUser.set(userId, (set = new Set()));
+  set.add(nonce);
+}
+function untrackPending(userId: string, nonce: string) {
+  pendingByUser.get(userId)?.delete(nonce);
+}
+
+export async function createPendingConfirmation(input: {
+  userId: string;
+  action: ConfirmAction;
+  params: Record<string, string | number>;
+  nowMs?: number;
+}): Promise<string> {
+  const now = input.nowMs ?? Date.now();
+  const nonce = randomBytes(12).toString("base64url");
+  const record: PendingConfirmation = {
+    userId: input.userId,
+    action: input.action,
+    params: Object.fromEntries(
+      Object.entries(input.params).map(([k, v]) => [k, String(v)])
+    ),
+    createdAt: now,
+    expiresAt: now + PENDING_CONFIRMATION_TTL_MS,
+  };
+  pendingMemory.set(nonce, record);
+  trackPending(input.userId, nonce);
+  const kv = resolveAgentStoreKvBinding();
+  if (kv) {
+    await kv.put(pendingKey(nonce), JSON.stringify(record), {
+      expirationTtl: Math.ceil(PENDING_CONFIRMATION_TTL_MS / 1000) + 60,
+    });
+  }
+  return nonce;
+}
+
+async function readPending(
+  nonce: string
+): Promise<PendingConfirmation | null> {
+  const mem = pendingMemory.get(nonce);
+  if (mem) return mem;
+  const kv = resolveAgentStoreKvBinding();
+  if (!kv) return null;
+  try {
+    const raw = await kv.get(pendingKey(nonce));
+    return raw ? (JSON.parse(raw) as PendingConfirmation) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function deletePending(nonce: string, userId?: string) {
+  pendingMemory.delete(nonce);
+  if (userId) untrackPending(userId, nonce);
+  const kv = resolveAgentStoreKvBinding();
+  if (kv?.delete) {
+    try {
+      await kv.delete(pendingKey(nonce));
+    } catch {
+      // Expiry + the single-use claim still protect a leftover record.
+    }
+  }
+}
+
+/** Best-effort: cancelling drops this user's outstanding confirmations
+ * so an old Confirm button in the chat history can't still execute. */
+export async function clearPendingConfirmations(userId: string) {
+  const nonces = [...(pendingByUser.get(userId) ?? [])];
+  pendingByUser.delete(userId);
+  await Promise.all(nonces.map((n) => deletePending(n)));
+}
+
+export type ConsumePendingResult =
+  | { ok: true; record: PendingConfirmation }
+  | { ok: false; reason: "missing" | "expired" | "mismatch" | "already_used" };
+
+export async function consumePendingConfirmation(input: {
+  nonce: string | undefined;
+  userId: string;
+  action: ConfirmAction;
+  params: Record<string, string | number>;
+  nowMs?: number;
+}): Promise<ConsumePendingResult> {
+  const nonce = (input.nonce || "").trim();
+  if (!nonce) return { ok: false, reason: "missing" };
+  const record = await readPending(nonce);
+  if (!record) return { ok: false, reason: "missing" };
+  if (record.expiresAt <= (input.nowMs ?? Date.now())) {
+    await deletePending(nonce, record.userId);
+    return { ok: false, reason: "expired" };
+  }
+  const paramsMatch =
+    Object.keys(record.params).length ===
+      Object.keys(input.params).length &&
+    Object.entries(record.params).every(
+      ([k, v]) => String(input.params[k]) === v
+    );
+  if (record.userId !== input.userId || record.action !== input.action || !paramsMatch) {
+    // A mismatched attempt burns the record: the reviewed action is
+    // the only one this nonce may ever execute.
+    await deletePending(nonce, record.userId);
+    return { ok: false, reason: "mismatch" };
+  }
+  // Single-use, atomic where the Durable Object store is deployed.
+  let claimed = true;
+  try {
+    claimed = await getAgentStore().claimProof(
+      pendingKey(nonce),
+      Math.ceil(PENDING_CONFIRMATION_TTL_MS / 1000) + 60
+    );
+  } catch {
+    claimed = pendingMemory.has(nonce);
+  }
+  await deletePending(nonce, record.userId);
+  if (!claimed) return { ok: false, reason: "already_used" };
+  return { ok: true, record };
+}
+
+function confirmRefusedReply(restartHint: string): TelegramReply {
+  return {
+    text: [
+      `That confirmation isn't valid anymore, so nothing was sent.`,
+      `Confirmations only work right after you review the exact amount and details, and each one can be used once. ${restartHint}`,
+    ].join("\n"),
+    buttons: [[{ text: "Home", callback_data: "start" }]],
+  };
 }
 
 export const TELEGRAM_COMMANDS = [
@@ -250,12 +425,19 @@ function testnetLine(): string {
  * the user again for "missing" / "invalid" / "out_of_range", and ask which
  * currency for "bare".
  */
-type ParsedAmount =
-  | { kind: "ok"; xlm: number; label: string }
+export type ParsedAmount =
+  | {
+      kind: "ok";
+      /** Value in XLM (what an XLM link would be paid). */
+      xlm: number;
+      /** Value in USD (what a USDC link would be paid, 1 USDC ≈ $1). */
+      usd: number;
+      label: string;
+    }
   | { kind: "missing" | "invalid" | "out_of_range" }
   | { kind: "bare"; num: number };
 
-function parseFlexibleAmountToXlm(
+export function parseFlexibleAmountToXlm(
   rawArg: string | undefined,
   rates: { ngnPerUsd: number; xlmUsd: number },
   preferred: BotCurrency
@@ -275,21 +457,28 @@ function parseFlexibleAmountToXlm(
   }
   if (!symbol && !suffix) return { kind: "bare", num };
   let xlm: number;
+  let usd: number;
   let label: string;
   if (symbol === "₦" || suffix === "NGN") {
-    xlm = Number(((num / rates.ngnPerUsd) / rates.xlmUsd).toFixed(2));
+    usd = Number((num / rates.ngnPerUsd).toFixed(2));
+    xlm = Number((usd / rates.xlmUsd).toFixed(2));
     label = formatNgn(num);
   } else if (symbol === "$" || suffix === "USD") {
-    xlm = Number((num / rates.xlmUsd).toFixed(2));
+    usd = Number(num.toFixed(2));
+    xlm = Number((usd / rates.xlmUsd).toFixed(2));
     label = formatUsd(num);
   } else {
     xlm = Number(num.toFixed(2));
+    usd = Number((xlm * rates.xlmUsd).toFixed(2));
     label = `${num.toFixed(2)} XLM`;
   }
-  if (!Number.isFinite(xlm) || xlm < 0.5 || xlm > 500) {
+  // No silent clamping and no range verdict here: the caller checks the
+  // amount in the link's own asset (0.5–500 XLM, or 0.01–500 USDC) and
+  // refuses with that asset's range if it is outside it.
+  if (!Number.isFinite(xlm) || !Number.isFinite(usd) || xlm <= 0 || usd <= 0) {
     return { kind: "out_of_range" };
   }
-  return { kind: "ok", xlm, label };
+  return { kind: "ok", xlm, usd, label };
 }
 
 /**
@@ -326,7 +515,12 @@ async function handleTelegramInputInner(params: {
   const parts = normalized.split(/\s+/);
   let cmd = (parts[0] || "start").toLowerCase().split("@")[0];
   const args = parts.slice(1);
-  const effectiveUserId = params.userId ? String(params.userId) : "web-sim-guest";
+  // No identity supplied = a fresh, unguessable practice identity for
+  // this one call. Never a shared guest id (everyone would share one
+  // wallet) and never anything a client chose.
+  const effectiveUserId = params.userId
+    ? String(params.userId)
+    : `${SIMULATOR_USER_PREFIX}${randomBytes(32).toString("base64url")}`;
   const mem = getUserMemory(effectiveUserId);
 
   const getRates = async () => {
@@ -342,6 +536,7 @@ async function handleTelegramInputInner(params: {
     // 0. Cancel any pending confirmation or guided wizard cleanly
     if (cmd === "cancel" || cmd === "cancel_action") {
       mem.wizard = undefined;
+      await clearPendingConfirmations(effectiveUserId);
       return {
         text: [
           `*Action cancelled — no funds moved.*`,
@@ -435,13 +630,29 @@ async function handleTelegramInputInner(params: {
           matchAmt[1] === "₦" ||
           (matchAmt[3] || "").toUpperCase() === "NGN" ||
           (mem.currency === "NGN" && bareTarget);
-        let targetUsd = isNgn ? Math.max(1, val / ngnPerUsd) : val;
+        const targetUsd = isNgn ? val / ngnPerUsd : val;
+        if (!Number.isFinite(targetUsd) || targetUsd < 1 || targetUsd > 50000) {
+          return {
+            text: [
+              `That target is outside the range I can set ($1–$50,000). I won't quietly change it to a different amount.`,
+              `Reply with a title and a target in that range, like \`Logo Design $150\`, or pick one below:`,
+            ].join("\n"),
+            buttons: [
+              [
+                { text: "$25 Target", callback_data: "wiz_link_amt 25" },
+                { text: "$100 Target", callback_data: "wiz_link_amt 100" },
+                { text: "$500 Target", callback_data: "wiz_link_amt 500" },
+              ],
+              [{ text: "Cancel", callback_data: "cancel" }],
+            ],
+          };
+        }
         let customTitle = raw.replace(matchAmt[0], "").trim() || mem.wizard.title;
         mem.wizard.title = customTitle.slice(0, 56) || "Payment Link";
-        mem.wizard.targetUsd = Math.min(50000, Math.max(1, targetUsd));
+        mem.wizard.targetUsd = targetUsd;
         mem.wizard.step = "confirm";
 
-        const targetXlm = Math.max(1, Number((mem.wizard.targetUsd / xlmUsd).toFixed(2)));
+        const targetXlm = Number((mem.wizard.targetUsd / xlmUsd).toFixed(2));
         const tFmt = formatFiatFirstFromXlm(targetXlm, { ngnPerUsd, xlmUsd }, mem.currency);
         const feeFmt = formatFiatFirstFromXlm(STELLAR_CONFIG.estimatedFeeXlm, { ngnPerUsd, xlmUsd }, mem.currency);
         const userWallet = await getOrProvisionTelegramWallet(effectiveUserId);
@@ -839,7 +1050,11 @@ async function handleTelegramInputInner(params: {
       };
     }
 
-    // 5. /pay <linkId> [amount] — ALWAYS asks confirmation with fiat + XLM + fee + total before executing!
+    // 5. /pay <linkId> [amount] — ALWAYS asks confirmation showing the
+    // exact asset + amount that will execute. A link settles in ONE
+    // asset (XLM or USDC, read from the link itself): a USDC link is
+    // reviewed and paid in USDC, never silently in XLM (that reverted
+    // on-chain after a confirmation that promised XLM).
     if (cmd === "pay") {
       const linkId = (args[0] || "").trim();
       if (!linkId) {
@@ -868,6 +1083,27 @@ async function handleTelegramInputInner(params: {
         getOrProvisionTelegramWallet(effectiveUserId),
       ]);
       const l = linkRes.link as Record<string, unknown>;
+      const asset = classifyLinkAsset(l.asset);
+      if (!asset) {
+        return {
+          text: [
+            `Payment link *#${linkId}* is set up in a currency I can't pay in from here, so nothing was sent.`,
+            `Ask the person who sent it for a new link, or open the checkout in the app to see how it can be paid.`,
+          ].join("\n"),
+          buttons: [
+            [miniAppBtn(`Open Checkout #${linkId}`, `/pay/${linkId}`, baseUrl)],
+            [{ text: "Home", callback_data: "start" }],
+          ],
+        };
+      }
+      if (l.active === false) {
+        return {
+          text: `Payment link *#${linkId}* is paused right now, so it can't be paid. Nothing was sent — check with the person who sent it.`,
+          buttons: [[{ text: "Home", callback_data: "start" }]],
+        };
+      }
+      const assetWords =
+        asset === "USDC" ? "dollars (USDC)" : "test XLM";
       const parsed = parseFlexibleAmountToXlm(
         args.slice(1).join(" "),
         { ngnPerUsd, xlmUsd },
@@ -877,26 +1113,34 @@ async function handleTelegramInputInner(params: {
         return {
           text: [
             `You typed just *${parsed.num}* — which currency did you mean?`,
-            `Nothing has been sent. Pick one, or send it again with the currency, like \`/pay ${linkId} $5\`, \`/pay ${linkId} 5000NGN\`, or \`/pay ${linkId} 15XLM\`.`,
+            `This link is paid in *${assetWords}*. Nothing has been sent. Pick one, or send it again with the currency, like \`/pay ${linkId} $5\` or \`/pay ${linkId} 5000NGN\`${asset === "XLM" ? ` or \`/pay ${linkId} 15XLM\`` : ""}.`,
           ].join("\n"),
           buttons: [
             [
               { text: `Pay $${parsed.num}`, callback_data: `pay ${linkId} $${parsed.num}` },
               { text: `Pay ₦${parsed.num.toLocaleString()}`, callback_data: `pay ${linkId} ${parsed.num}NGN` },
-              { text: `Pay ${parsed.num} XLM`, callback_data: `pay ${linkId} ${parsed.num}XLM` },
+              ...(asset === "XLM"
+                ? [{ text: `Pay ${parsed.num} XLM`, callback_data: `pay ${linkId} ${parsed.num}XLM` }]
+                : []),
             ],
           ],
         };
       }
-      if (parsed.kind !== "ok") {
+      // Amount in the link's own asset — the number that will execute.
+      const amount = parsed.kind === "ok" ? (asset === "USDC" ? parsed.usd : parsed.xlm) : NaN;
+      const inRange =
+        asset === "USDC"
+          ? amount >= 0.01 && amount <= 500
+          : amount >= 0.5 && amount <= 500;
+      if (parsed.kind !== "ok" || !inRange) {
         return {
           text: [
             parsed.kind === "missing"
-              ? `How much do you want to pay invoice *#${linkId}*? I won't guess an amount.`
-              : parsed.kind === "out_of_range"
-              ? `That amount is outside the demo range (about 0.5–500 XLM). Nothing has been sent — try a smaller or larger amount with its currency.`
+              ? `How much do you want to pay invoice *#${linkId}*? I won't guess an amount. This link is paid in *${assetWords}*.`
+              : parsed.kind === "out_of_range" || parsed.kind === "ok"
+              ? `That amount is outside the demo range for this link (${asset === "USDC" ? "0.01–500 USDC" : "0.5–500 XLM"}). Nothing has been sent, and I won't quietly change it to a different amount — try another amount with its currency.`
               : `I couldn't read that amount. Nothing has been sent.`,
-            `Send it with the currency, for example \`/pay ${linkId} $5\`, \`/pay ${linkId} 5000NGN\`, or \`/pay ${linkId} 15XLM\` — or pick one:`,
+            `Send it with the currency, for example \`/pay ${linkId} $5\` or \`/pay ${linkId} 5000NGN\`${asset === "XLM" ? ` or \`/pay ${linkId} 15XLM\`` : ""} — or pick one:`,
           ].join("\n"),
           buttons: [
             [
@@ -906,46 +1150,114 @@ async function handleTelegramInputInner(params: {
           ],
         };
       }
+
+      // Can this wallet actually pay in the link's asset? Refuse in
+      // plain words BEFORE any confirmation screen if not.
+      if (asset === "USDC" && userWallet.usdc < amount) {
+        return {
+          text: [
+            `This link takes *dollars (USDC)* — paying it means sending *${amount.toFixed(2)} USDC*, not XLM.`,
+            `Your demo wallet holds *${userWallet.usdc.toFixed(2)} USDC*, so I can't pay it from here. Nothing was sent.`,
+            `You can pay it from the web checkout with a wallet that holds USDC, or ask the sender for an XLM link instead.`,
+          ].join("\n"),
+          buttons: [
+            [miniAppBtn(`Open Checkout #${linkId}`, `/pay/${linkId}`, baseUrl)],
+            [{ text: "My money", callback_data: "wallet" }],
+          ],
+        };
+      }
+      if (asset === "XLM" && userWallet.xlm < amount + STELLAR_CONFIG.estimatedFeeXlm) {
+        return {
+          text: [
+            `Your demo wallet holds *${userWallet.xlm.toFixed(2)} XLM*, which isn't enough for *${amount.toFixed(2)} XLM* plus the tiny network fee. Nothing was sent.`,
+            `Tap *My money* to top up your free test XLM, or pay a smaller amount.`,
+          ].join("\n"),
+          buttons: [[{ text: "My money", callback_data: "wallet" }]],
+        };
+      }
+      if (asset === "USDC") {
+        // Every split destination must be able to receive USDC, or the
+        // payment would fail after confirming.
+        const destinations = [
+          String(l.owner || ""),
+          String(l.yield_vault || ""),
+          String(l.spend_sink || ""),
+        ].filter((a) => a.startsWith("G"));
+        const balances = await Promise.all(
+          [...new Set(destinations)].map((a) => getAccountBalances(a))
+        );
+        const cannotReceive = balances.some(
+          (b) =>
+            !b.balances.some(
+              (x) =>
+                x.asset === "USDC" &&
+                x.issuer === STELLAR_CONFIG.assets.usdcIssuer
+            )
+        );
+        if (cannotReceive) {
+          return {
+            text: [
+              `One of the wallets this payment splits into can't receive dollars (USDC) yet, so paying *#${linkId}* would fail. Nothing was sent.`,
+              `Ask the person who sent you this link to fix their receiving wallets, then try again.`,
+            ].join("\n"),
+            buttons: [[{ text: "Home", callback_data: "start" }]],
+          };
+        }
+      }
+
       const feeXlm = STELLAR_CONFIG.estimatedFeeXlm;
-      const amtFmt = formatFiatFirstFromXlm(
-        parsed.xlm,
-        { ngnPerUsd, xlmUsd },
-        mem.currency
-      );
       const feeFmt = formatFiatFirstFromXlm(
         feeXlm,
         { ngnPerUsd, xlmUsd },
         mem.currency
       );
-      const totalFmt = formatFiatFirstFromXlm(
-        parsed.xlm + feeXlm,
-        { ngnPerUsd, xlmUsd },
-        mem.currency
-      );
-
       const ownerStr = String(l.owner || "");
+      const nonce = await createPendingConfirmation({
+        userId: effectiveUserId,
+        action: "confirm_pay",
+        params: { linkId, amount, asset },
+      });
+      const amountLines =
+        asset === "USDC"
+          ? [
+              `Amount: *${formatUsd(amount)} in USDC* (${amount.toFixed(2)} USDC · about ${formatNgn(amount * ngnPerUsd)})`,
+              `Network fee: ${feeFmt.primaryFiat} (${feeFmt.xlmText}, paid in test XLM) · ngPAY fee: $0`,
+              `*You send: ${amount.toFixed(2)} USDC* plus that tiny XLM network fee. No XLM goes to the recipient.`,
+            ]
+          : (() => {
+              const amtFmt = formatFiatFirstFromXlm(amount, { ngnPerUsd, xlmUsd }, mem.currency);
+              const totalFmt = formatFiatFirstFromXlm(amount + feeXlm, { ngnPerUsd, xlmUsd }, mem.currency);
+              return [
+                `Amount: *${amtFmt.primaryFiat}* (${amtFmt.secondaryFiat} · ${amtFmt.xlmText})`,
+                `Network fee: ${feeFmt.primaryFiat} (${feeFmt.xlmText}) · ngPAY fee: $0`,
+                `*Total: ${totalFmt.primaryFiat}* (${totalFmt.secondaryFiat} · ${totalFmt.xlmText})`,
+              ];
+            })();
+      const confirmLabel =
+        asset === "USDC"
+          ? `Confirm & Pay ${formatUsd(amount)} USDC`
+          : `Confirm & Pay ${formatFiatFirstFromXlm(amount, { ngnPerUsd, xlmUsd }, mem.currency).primaryFiat}`;
       return {
         text: [
           `*Confirm Payment — Review Before Sending*`,
           testnetLine(),
           ``,
           `Invoice: *#${l.id} — ${l.title}*`,
+          `This link is paid in *${assetWords}*.`,
           `Recipient: \`${shortenStellar(ownerStr, 6)}\` (the person who will receive this payment)`,
           `Paying from: \`${shortenStellar(userWallet.publicKey, 5)}\` (your demo wallet)`,
           ``,
-          `Amount: *${amtFmt.primaryFiat}* (${amtFmt.secondaryFiat} · ${amtFmt.xlmText})`,
-          `Network fee: ${feeFmt.primaryFiat} (${feeFmt.xlmText}) · ngPAY fee: $0`,
-          `*Total: ${totalFmt.primaryFiat}* (${totalFmt.secondaryFiat} · ${totalFmt.xlmText})`,
+          ...amountLines,
           ``,
           `Auto-split: ${Number(l.split_wallet_bps) / 100}% Wallet · ${Number(l.split_yield_bps) / 100}% Savings · ${Number(l.split_spend_bps) / 100}% Spend`,
           ``,
-          `Tap *Confirm & Pay* below to send this demo payment, or *Cancel*.`,
+          `Tap *Confirm & Pay* below to send this demo payment, or *Cancel*. This confirmation works once, for the next 5 minutes.`,
         ].join("\n"),
         buttons: [
           [
             {
-              text: `Confirm & Pay ${amtFmt.primaryFiat}`,
-              callback_data: `confirm_pay ${l.id} ${parsed.xlm}`,
+              text: confirmLabel,
+              callback_data: `confirm_pay ${linkId} ${amount} ${asset} ${nonce}`,
             },
             { text: "Cancel", callback_data: "cancel" },
           ],
@@ -954,86 +1266,85 @@ async function handleTelegramInputInner(params: {
       };
     }
 
-    // 5b. confirm_pay <linkId> <amountXlm> — Executes ONLY after explicit user
-    // confirmation of a reviewed amount. A malformed callback never defaults
-    // to some other link/amount.
+    // 5b. confirm_pay <linkId> <amount> <asset> <nonce> — executes ONLY
+    // the exact payment this user just reviewed: a real pending
+    // confirmation must exist, match, be unexpired, and be unused.
     if (cmd === "confirm_pay") {
       const linkId = (args[0] || "").trim();
       const amount = Number(args[1]);
-      if (!/^\d+$/.test(linkId) || !Number.isFinite(amount) || amount < 0.5 || amount > 500) {
+      const assetArg = (args[2] || "").toUpperCase();
+      const asset: LinkAssetSymbol | null =
+        assetArg === "USDC" ? "USDC" : assetArg === "XLM" ? "XLM" : null;
+      if (!/^\d+$/.test(linkId) || !Number.isFinite(amount) || amount <= 0 || !asset) {
+        return confirmRefusedReply(
+          "Start again with the amount and currency, like `/pay 1001 $5`, and review before confirming."
+        );
+      }
+      const consumed = await consumePendingConfirmation({
+        nonce: args[3],
+        userId: effectiveUserId,
+        action: "confirm_pay",
+        params: { linkId, amount, asset },
+      });
+      if (!consumed.ok) {
+        return confirmRefusedReply(
+          `Review the payment again with \`/pay ${linkId} $5\` and tap Confirm on the fresh review screen.`
+        );
+      }
+      const routerId = STELLAR_CONFIG.contracts.router;
+      const [{ ngnPerUsd, xlmUsd }, linkRes, userWallet] = await Promise.all([
+        getRates(),
+        getRouterLinkById(linkId),
+        getOrProvisionTelegramWallet(effectiveUserId),
+      ]);
+      // Re-check the link itself: if it does not settle in the asset
+      // the user reviewed, refuse instead of paying in another asset.
+      const l = linkRes.link as Record<string, unknown>;
+      if (classifyLinkAsset(l.asset) !== asset || l.active === false) {
         return {
-          text: `That confirmation was incomplete, so nothing was sent. Start again with the amount and currency, like \`/pay 1001 $5\`, and review before confirming.`,
+          text: `This link can't be paid in *${asset}* right now, so nothing was sent. Review it again with \`/pay ${linkId} $5\` to see how it can be paid.`,
           buttons: [[{ text: "Pay someone", callback_data: "paymenu" }]],
         };
       }
-      const routerId = STELLAR_CONFIG.contracts.router;
-      const [{ ngnPerUsd, xlmUsd }, userWallet] = await Promise.all([
-        getRates(),
-        getOrProvisionTelegramWallet(effectiveUserId),
-      ]);
-
-      let txHash = "";
-      let explorerUrl = "";
-      let split: Record<string, string> = {};
-
-      if (userWallet.funded && routerId) {
-        const idBig = BigInt(linkId);
-        const dep = await invokeContractWithKeypair({
-          keypair: userWallet.keypair,
-          contractId: routerId,
-          method: "deposit_muxed",
-          args: [
-            addressScVal(userWallet.publicKey),
-            muxedContractToScVal(routerId, idBig),
-            addressScVal(STELLAR_CONFIG.assets.xlmSac),
-            i128ScVal(toStroops(amount)),
-          ],
-        });
-        txHash = dep.hash;
-        explorerUrl = stellarExpertTxUrl(dep.hash);
-        split = serializeBigInts(dep.returnValue) as Record<string, string>;
-      } else {
-        const res = await runRouterDemoPayExistingLink({
-          linkId,
-          amountXlm: amount,
-        });
-        txHash = res.tx.hash;
-        explorerUrl = res.tx.explorerUrl;
-        split = res.split as Record<string, string>;
+      if (!userWallet.funded || !routerId) {
+        return {
+          text: `Your demo wallet isn't ready yet, so nothing was sent. Wait a few seconds, then review the payment again with \`/pay ${linkId} $5\`.`,
+          buttons: [[{ text: "My money", callback_data: "wallet" }]],
+        };
       }
+      const dep = await invokeContractWithKeypair({
+        keypair: userWallet.keypair,
+        contractId: routerId,
+        method: "deposit_muxed",
+        args: [
+          addressScVal(userWallet.publicKey),
+          muxedContractToScVal(routerId, BigInt(linkId)),
+          addressScVal(linkAssetSac(asset)),
+          i128ScVal(toStroops(amount)),
+        ],
+      });
+      const txHash = dep.hash;
+      const explorerUrl = stellarExpertTxUrl(dep.hash);
+      const split = serializeBigInts(dep.returnValue) as Record<string, string>;
 
-      const paidFmt = formatFiatFirstFromXlm(
-        amount,
-        { ngnPerUsd, xlmUsd },
-        mem.currency
-      );
-      const wFmt = formatFiatFirstFromXlm(
-        fromStroops(split.to_wallet || "0"),
-        { ngnPerUsd, xlmUsd },
-        mem.currency
-      );
-      const sFmt = formatFiatFirstFromXlm(
-        fromStroops(split.to_yield || "0"),
-        { ngnPerUsd, xlmUsd },
-        mem.currency
-      );
-      const pFmt = formatFiatFirstFromXlm(
-        fromStroops(split.to_spend || "0"),
-        { ngnPerUsd, xlmUsd },
-        mem.currency
-      );
-
+      const fmtAssetAmount = (units: number) =>
+        asset === "USDC"
+          ? `${formatUsd(units)} (${units.toFixed(2)} USDC)`
+          : (() => {
+              const f = formatFiatFirstFromXlm(units, { ngnPerUsd, xlmUsd }, mem.currency);
+              return `${f.primaryFiat} (${f.secondaryFiat} · ${f.xlmText})`;
+            })();
       return {
         text: [
           `*Paid — your receipt (demo)*`,
           testnetLine(),
           ``,
           `Invoice: *#${linkId}*`,
-          `Paid: *${paidFmt.primaryFiat}* (${paidFmt.secondaryFiat} · ${paidFmt.xlmText})`,
+          `Paid: *${fmtAssetAmount(amount)}*`,
           `Split:`,
-          `- Wallet: ${wFmt.primaryFiat} (${wFmt.xlmText})`,
-          `- Savings: ${sFmt.primaryFiat} (${sFmt.xlmText})`,
-          `- Spend: ${pFmt.primaryFiat} (${pFmt.xlmText})`,
+          `- Wallet: ${fmtAssetAmount(fromStroops(split.to_wallet || "0"))}`,
+          `- Savings: ${fmtAssetAmount(fromStroops(split.to_yield || "0"))}`,
+          `- Spend: ${fmtAssetAmount(fromStroops(split.to_spend || "0"))}`,
           `Receipt ID: \`${shortenStellar(txHash, 6)}\``,
         ].join("\n"),
         buttons: [
@@ -1227,7 +1538,7 @@ async function handleTelegramInputInner(params: {
         getRates(),
         getOrProvisionTelegramWallet(effectiveUserId),
       ]);
-      const targetXlm = Math.max(1, Number((usd / xlmUsd).toFixed(2)));
+      const targetXlm = Number((usd / xlmUsd).toFixed(2));
       const tFmt = formatFiatFirstFromXlm(targetXlm, { ngnPerUsd, xlmUsd }, mem.currency);
       const feeFmt = formatFiatFirstFromXlm(STELLAR_CONFIG.estimatedFeeXlm, { ngnPerUsd, xlmUsd }, mem.currency);
 
@@ -1254,7 +1565,7 @@ async function handleTelegramInputInner(params: {
     }
 
     if (cmd === "wiz_link_confirm") {
-      if (!mem.wizard || mem.wizard.kind !== "create_link") {
+      if (!mem.wizard || mem.wizard.kind !== "create_link" || mem.wizard.step !== "confirm") {
         return handleTelegramInput({ input: "/newlink", baseUrl, userId: effectiveUserId });
       }
       const cfg = mem.wizard;
@@ -1265,7 +1576,7 @@ async function handleTelegramInputInner(params: {
         getRates(),
         getOrProvisionTelegramWallet(effectiveUserId),
       ]);
-      const targetXlm = Math.max(1, Number((cfg.targetUsd / xlmUsd).toFixed(2)));
+      const targetXlm = Number((cfg.targetUsd / xlmUsd).toFixed(2));
       const reg = await invokeContractWithKeypair({
         keypair: userWallet.keypair,
         contractId: routerId,
@@ -1406,8 +1717,8 @@ async function handleTelegramInputInner(params: {
       mem.wizard = { ...prev, beneficiary: ben, step: "confirm" };
 
       const { ngnPerUsd, xlmUsd } = await getRates();
-      const depXlm = Math.max(2, Number((mem.wizard.depositUsd / xlmUsd).toFixed(2)));
-      const capXlm = Math.max(1, Number((mem.wizard.weeklyCapUsd / xlmUsd).toFixed(2)));
+      const depXlm = Number((mem.wizard.depositUsd / xlmUsd).toFixed(2));
+      const capXlm = Number((mem.wizard.weeklyCapUsd / xlmUsd).toFixed(2));
       const feeXlm = STELLAR_CONFIG.estimatedFeeXlm;
       const depFmt = formatFiatFirstFromXlm(depXlm, { ngnPerUsd, xlmUsd }, mem.currency);
       const capFmt = formatFiatFirstFromXlm(capXlm, { ngnPerUsd, xlmUsd }, mem.currency);
@@ -1435,7 +1746,7 @@ async function handleTelegramInputInner(params: {
     }
 
     if (cmd === "wiz_budget_confirm") {
-      if (!mem.wizard || mem.wizard.kind !== "create_budget" || !mem.wizard.beneficiary) {
+      if (!mem.wizard || mem.wizard.kind !== "create_budget" || mem.wizard.step !== "confirm" || !mem.wizard.beneficiary) {
         return handleTelegramInput({ input: "/newbudget", baseUrl, userId: effectiveUserId });
       }
       const cfg = mem.wizard;
@@ -1446,29 +1757,66 @@ async function handleTelegramInputInner(params: {
         getRates(),
         getOrProvisionTelegramWallet(effectiveUserId),
       ]);
-      const depXlm = Math.max(2, Number((cfg.depositUsd / xlmUsd).toFixed(2)));
-      const capXlm = Math.max(1, Number((cfg.weeklyCapUsd / xlmUsd).toFixed(2)));
-      const res = await invokeContractWithKeypair({
-        keypair: userWallet.keypair,
-        contractId: vaultId,
-        method: "create_allowance",
-        args: [
-          addressScVal(userWallet.publicKey),
-          addressScVal(cfg.beneficiary),
-          addressScVal(STELLAR_CONFIG.assets.xlmSac),
-          u64ScVal(7 * 86_400),
-          i128ScVal(toStroops(capXlm)),
-          i128ScVal(toStroops(depXlm)),
-          xdr.ScVal.scvVec([]),
-        ],
-      });
+      const depXlm = Number((cfg.depositUsd / xlmUsd).toFixed(2));
+      const capXlm = Number((cfg.weeklyCapUsd / xlmUsd).toFixed(2));
+      let res;
+      let toppedUpExisting = false;
+      try {
+        res = await invokeContractWithKeypair({
+          keypair: userWallet.keypair,
+          contractId: vaultId,
+          method: "create_allowance",
+          args: [
+            addressScVal(userWallet.publicKey),
+            addressScVal(cfg.beneficiary),
+            addressScVal(STELLAR_CONFIG.assets.xlmSac),
+            u64ScVal(7 * 86_400),
+            i128ScVal(toStroops(capXlm)),
+            i128ScVal(toStroops(depXlm)),
+            xdr.ScVal.scvVec([]),
+          ],
+        });
+      } catch (err) {
+        // AllowanceAlreadyExists (#9): this person already has an
+        // allowance from you, and creating again must never reset
+        // their balance, spending, or frozen state. Apply the exact
+        // deposit + weekly limit just reviewed as a top-up + limit
+        // update instead, preserving everything else.
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!/error\(contract, #9\)|allowancealreadyexists/i.test(msg)) throw err;
+        await invokeContractWithKeypair({
+          keypair: userWallet.keypair,
+          contractId: vaultId,
+          method: "update_allowance",
+          args: [
+            addressScVal(userWallet.publicKey),
+            addressScVal(cfg.beneficiary),
+            u64ScVal(7 * 86_400),
+            i128ScVal(toStroops(capXlm)),
+            xdr.ScVal.scvVec([]),
+          ],
+        });
+        res = await invokeContractWithKeypair({
+          keypair: userWallet.keypair,
+          contractId: vaultId,
+          method: "topup_allowance",
+          args: [
+            addressScVal(userWallet.publicKey),
+            addressScVal(cfg.beneficiary),
+            i128ScVal(toStroops(depXlm)),
+          ],
+        });
+        toppedUpExisting = true;
+      }
       mem.lastVaultBeneficiary = cfg.beneficiary;
       const depFmt = formatFiatFirstFromXlm(depXlm, { ngnPerUsd, xlmUsd }, mem.currency);
       const capFmt = formatFiatFirstFromXlm(capXlm, { ngnPerUsd, xlmUsd }, mem.currency);
 
       return {
         text: [
-          `*Family Allowance started! (demo)*`,
+          toppedUpExisting
+            ? `*Family Allowance topped up! (demo)* — they already had one from you, so we added to it instead of starting over.`
+            : `*Family Allowance started! (demo)*`,
           testnetLine(),
           ``,
           `Recipient: \`${shortenStellar(cfg.beneficiary, 6)}\``,
@@ -1521,11 +1869,12 @@ async function handleTelegramInputInner(params: {
       }
 
       const state = await getRouterState();
-      const volFmt = formatFiatFirstFromXlm(
-        fromStroops(state.stats.total_volume),
-        { ngnPerUsd, xlmUsd },
-        mem.currency
-      );
+      // Per-asset volume — XLM and USDC are never added together.
+      const volText =
+        state.stats.total_volume_by_asset
+          .filter((v) => v.amount > 0)
+          .map((v) => `${v.amount.toFixed(v.symbol === "USDC" ? 2 : 1)} ${v.symbol}`)
+          .join(" · ") || "nothing yet";
       const lines = state.links.slice(0, 5).map((rawLink) => {
         const l = rawLink as Record<string, unknown>;
         const f = formatFiatFirstFromXlm(
@@ -1539,7 +1888,7 @@ async function handleTelegramInputInner(params: {
       return {
         text: [
           `*My payment links (demo)*`,
-          `Active links: *${state.stats.total_links}* · Total routed: *${volFmt.primaryFiat}* (${volFmt.xlmText})`,
+          `Active links: *${state.stats.total_links}* · Total routed: *${volText}*`,
           ``,
           ...(lines.length ? lines : ["No links created yet."]),
           ``,
@@ -1599,6 +1948,11 @@ async function handleTelegramInputInner(params: {
         mem.currency
       );
 
+      const nonce = await createPendingConfirmation({
+        userId: effectiveUserId,
+        action: "confirm_split",
+        params: { amount, wPct, sPct, pPct },
+      });
       return {
         text: [
           `*Confirm New Payment Link & Test Split*`,
@@ -1616,7 +1970,7 @@ async function handleTelegramInputInner(params: {
           [
             {
               text: `Confirm & Create (${wPct}/${sPct}/${pPct})`,
-              callback_data: `confirm_split ${amount} ${wPct} ${sPct} ${pPct}`,
+              callback_data: `confirm_split ${amount} ${wPct} ${sPct} ${pPct} ${nonce}`,
             },
             { text: "Cancel", callback_data: "cancel" },
           ],
@@ -1626,20 +1980,27 @@ async function handleTelegramInputInner(params: {
 
     if (cmd === "confirm_split") {
       const amount = Number(args[0]);
-      if (!Number.isFinite(amount) || amount < 1 || amount > 200) {
-        return {
-          text: `That confirmation was incomplete, so nothing was sent. Start again, e.g. \`/split 20 60 25 15\`, and review before confirming.`,
-          buttons: [[{ text: "Create a link instead", callback_data: "newlink" }]],
-        };
-      }
       const wPct = Number(args[1]);
       const sPct = Number(args[2]);
       const pPct = Number(args[3]);
-      if (![wPct, sPct, pPct].every(Number.isFinite) || wPct + sPct + pPct !== 100) {
-        return {
-          text: `That confirmation was incomplete, so nothing was sent. Start again, e.g. \`/split 20 60 25 15\`, and review before confirming.`,
-          buttons: [[{ text: "Create a link instead", callback_data: "newlink" }]],
-        };
+      if (
+        !Number.isFinite(amount) || amount < 1 || amount > 200 ||
+        ![wPct, sPct, pPct].every(Number.isFinite) || wPct + sPct + pPct !== 100
+      ) {
+        return confirmRefusedReply(
+          "Start again, e.g. `/split 20 60 25 15`, and review before confirming."
+        );
+      }
+      const consumed = await consumePendingConfirmation({
+        nonce: args[4],
+        userId: effectiveUserId,
+        action: "confirm_split",
+        params: { amount, wPct, sPct, pPct },
+      });
+      if (!consumed.ok) {
+        return confirmRefusedReply(
+          "Start again, e.g. `/split 20 60 25 15`, and tap Confirm on the fresh review screen."
+        );
       }
       const routerId = STELLAR_CONFIG.contracts.router;
       const [{ ngnPerUsd, xlmUsd }, userWallet] = await Promise.all([
@@ -1652,7 +2013,15 @@ async function handleTelegramInputInner(params: {
       let explorerUrl = "";
       let split: Record<string, string> = {};
 
-      if (userWallet.funded && routerId) {
+      if (!userWallet.funded || !routerId) {
+        // Never substitute a throwaway demo owner: the link must
+        // belong to the wallet the user reviewed.
+        return {
+          text: `Your demo wallet isn't ready yet, so nothing was created or sent. Wait a few seconds, then start again with \`/split ${amount} ${wPct} ${sPct} ${pPct}\`.`,
+          buttons: [[{ text: "My money", callback_data: "wallet" }]],
+        };
+      }
+      {
         const assetSac = STELLAR_CONFIG.assets.xlmSac;
         // Route safely to the user's OWN wallet address (never hardcoded demo wallets!)
         const reg = await invokeContractWithKeypair({
@@ -1690,19 +2059,6 @@ async function handleTelegramInputInner(params: {
         txHash = dep.hash;
         explorerUrl = stellarExpertTxUrl(dep.hash);
         split = serializeBigInts(dep.returnValue) as Record<string, string>;
-      } else {
-        const res = await runRouterDemoSplit({
-          title: "Telegram Payment Link",
-          mode: "FreelancerInvoice",
-          depositXlm: amount,
-          splitWalletBps: wPct * 100,
-          splitYieldBps: sPct * 100,
-          splitSpendBps: pPct * 100,
-        });
-        linkIdStr = res.linkId;
-        txHash = res.depositMuxedTx.hash;
-        explorerUrl = res.depositMuxedTx.explorerUrl;
-        split = res.split as Record<string, string>;
       }
 
       if (!mem.recentLinkIds.includes(linkIdStr)) {
@@ -1938,6 +2294,11 @@ async function handleTelegramInputInner(params: {
         getOrProvisionTelegramWallet(effectiveUserId),
       ]);
       const estUsdc = ngnAmt / paj.rates.onRampRate;
+      const nonce = await createPendingConfirmation({
+        userId: effectiveUserId,
+        action: "confirm_onramp",
+        params: { ngnAmt },
+      });
       const modeLabel = paj.canExecuteLiveOrders
         ? "LIVE Paj Cash NGN bank transfer"
         : "PREVIEW ONLY — no real Naira moves";
@@ -1955,7 +2316,7 @@ async function handleTelegramInputInner(params: {
         ].join("\n"),
         buttons: [
           [
-            { text: `Confirm ${formatNgn(ngnAmt)}`, callback_data: `confirm_onramp ${ngnAmt}` },
+            { text: `Confirm ${formatNgn(ngnAmt)}`, callback_data: `confirm_onramp ${ngnAmt} ${nonce}` },
             { text: "Cancel", callback_data: "cancel" },
           ],
           [miniAppBtn("Open NGN Ramp in App", "/rails", baseUrl)],
@@ -1966,10 +2327,20 @@ async function handleTelegramInputInner(params: {
     if (cmd === "confirm_onramp") {
       const ngnAmt = Math.round(Number(args[0]));
       if (!Number.isFinite(ngnAmt) || ngnAmt < 1000) {
-        return {
-          text: `That confirmation was incomplete, so no order was opened. Start again with an amount, e.g. \`/onramp 20000\`, and review before confirming.`,
-          buttons: [[{ text: "NGN ramp", callback_data: "ngn" }]],
-        };
+        return confirmRefusedReply(
+          "No order was opened. Start again with an amount, e.g. `/onramp 20000`, and review before confirming."
+        );
+      }
+      const consumed = await consumePendingConfirmation({
+        nonce: args[1],
+        userId: effectiveUserId,
+        action: "confirm_onramp",
+        params: { ngnAmt },
+      });
+      if (!consumed.ok) {
+        return confirmRefusedReply(
+          "No order was opened. Review it again, e.g. `/onramp 20000`, and tap Confirm on the fresh review screen."
+        );
       }
       const userWallet = await getOrProvisionTelegramWallet(effectiveUserId);
       const order = await createPajStellarOnrampOrder({
@@ -2018,6 +2389,11 @@ async function handleTelegramInputInner(params: {
         };
       }
       const paj = await getPajSnapshot();
+      const nonce = await createPendingConfirmation({
+        userId: effectiveUserId,
+        action: "confirm_offramp",
+        params: { usdAmt, bankCode, acctNum },
+      });
       const estNgn = Math.round(usdAmt * paj.rates.offRampRate);
       const bankObj = paj.banks.find((b) => b.code === bankCode);
       const modeLabel = paj.canExecuteLiveOrders
@@ -2037,7 +2413,7 @@ async function handleTelegramInputInner(params: {
           [
             {
               text: `Confirm ${formatUsd(usdAmt)} → ${formatNgn(estNgn)}`,
-              callback_data: `confirm_offramp ${usdAmt} ${bankCode} ${acctNum}`,
+              callback_data: `confirm_offramp ${usdAmt} ${bankCode} ${acctNum} ${nonce}`,
             },
             { text: "Cancel", callback_data: "cancel" },
           ],
@@ -2050,10 +2426,23 @@ async function handleTelegramInputInner(params: {
       const bankCode = (args[1] || "").trim();
       const acctNum = (args[2] || "").replace(/\s+/g, "");
       if (!Number.isFinite(usdAmt) || usdAmt < 1 || !bankCode || !/^\d{10}$/.test(acctNum)) {
-        return {
-          text: `That confirmation was incomplete, so no cash-out was opened. Start again, e.g. \`/offramp 25 000013 0123456789\`, and review the bank details before confirming.`,
-          buttons: [[{ text: "NGN ramp", callback_data: "ngn" }]],
-        };
+        return confirmRefusedReply(
+          "No cash-out was opened. Start again, e.g. `/offramp 25 000013 0123456789`, and review the bank details before confirming."
+        );
+      }
+      // The pending record binds the exact amount AND bank account the
+      // user reviewed — a crafted callback naming another account
+      // cannot open a payout to it.
+      const consumed = await consumePendingConfirmation({
+        nonce: args[3],
+        userId: effectiveUserId,
+        action: "confirm_offramp",
+        params: { usdAmt, bankCode, acctNum },
+      });
+      if (!consumed.ok) {
+        return confirmRefusedReply(
+          "No cash-out was opened. Review the bank details again, e.g. `/offramp 25 000013 0123456789`, and tap Confirm on the fresh review screen."
+        );
       }
       const order = await createPajStellarOfframpOrder({
         amountUsdc: usdAmt,

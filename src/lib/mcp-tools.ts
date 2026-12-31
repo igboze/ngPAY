@@ -12,6 +12,7 @@
 import {
   checkBudgetProposalGuardrails,
   confirmAgentPayment,
+  GuardrailError,
   humanError,
   loadAgentPaymentConfig,
   releaseAgentPayment,
@@ -19,6 +20,7 @@ import {
   validateQuoteFxInput,
 } from "./agent-payments";
 import {
+  assertDemoPayerCanPayLink,
   getAccountBalances,
   getOracleSnapshot,
   getRouterLinkById,
@@ -48,13 +50,85 @@ const num = (description: string) => ({ type: "number", description });
 const bool = (description: string) => ({ type: "boolean", description });
 
 function splitBps(args: Record<string, unknown>) {
-  const wallet = Math.round(Number(args.splitWalletPct ?? 60) * 100);
-  const savings = Math.round(Number(args.splitSavingsPct ?? 25) * 100);
-  const spend = 10_000 - wallet - savings;
-  if (wallet < 0 || savings < 0 || spend < 0) {
-    throw new Error("Split percentages must be non-negative and sum to 100.");
+  const walletPct = Number(args.splitWalletPct ?? 60);
+  const savingsPct = Number(args.splitSavingsPct ?? 25);
+  if (
+    !Number.isFinite(walletPct) || !Number.isFinite(savingsPct) ||
+    walletPct < 0 || walletPct > 100 || savingsPct < 0 || savingsPct > 100 ||
+    walletPct + savingsPct > 100
+  ) {
+    throw new GuardrailError(
+      "invalid_split",
+      "Split percentages must each be between 0 and 100 and sum to at most 100 (spend takes the remainder). Nothing was created."
+    );
   }
+  const wallet = Math.round(walletPct * 100);
+  const savings = Math.round(savingsPct * 100);
+  const spend = 10_000 - wallet - savings;
   return { wallet, savings, spend };
+}
+
+/**
+ * Amounts are never silently clamped: an out-of-range amount is refused
+ * with the exact range, so an agent (and the human approving it) always
+ * knows the amount that would actually execute.
+ */
+export function requireAmountInRange(
+  value: unknown,
+  field: string,
+  min: number,
+  max: number,
+  unit: string
+): number {
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount < min || amount > max) {
+    throw new GuardrailError(
+      "amount_out_of_range",
+      `${field} must be between ${min} and ${max} ${unit} (got ${String(value)}). The amount was not adjusted and nothing was sent — re-call with an amount in range.`
+    );
+  }
+  return amount;
+}
+
+/** Error codes whose messages are written by us, in plain language, and
+ * are safe to return verbatim. Everything else (contract HostError,
+ * RPC, simulation dumps) is replaced with a generic message. */
+const SAFE_ERROR_CODES = new Set([
+  "amount_out_of_range",
+  "invalid_split",
+  "invalid_amount",
+  "link_inactive",
+  "link_asset_usdc_unsupported",
+  "link_asset_unsupported",
+  "link_not_found",
+  "invalid_address",
+]);
+
+export function sanitizeMcpError(err: unknown): { error: string; code: string } {
+  if (err instanceof GuardrailError) {
+    return { error: err.message, code: err.code };
+  }
+  const code = (err as { code?: unknown })?.code;
+  if (
+    typeof code === "string" &&
+    SAFE_ERROR_CODES.has(code) &&
+    err instanceof Error &&
+    !/hosterror|error\(contract/i.test(err.message)
+  ) {
+    return { error: err.message, code };
+  }
+  return humanError(err);
+}
+
+function linkNotFoundOrRethrow(err: unknown, linkId: string): never {
+  const text = err instanceof Error ? err.message : String(err);
+  if (/error\(contract, #3\)|linknotfound|link_not_found/i.test(text)) {
+    throw new GuardrailError(
+      "link_not_found",
+      `Payment link #${linkId} doesn't exist. Check the link id and try again. Nothing was sent.`
+    );
+  }
+  throw err;
 }
 
 export const MCP_TOOLS: McpTool[] = [
@@ -71,6 +145,14 @@ export const MCP_TOOLS: McpTool[] = [
         xlmUsd: o.crypto.xlmUsd,
         xlmSpreadBps: o.guardedOnChain.xlmGuard?.spread_bps ?? null,
         fetchedAt: new Date(o.fetchedAt).toISOString(),
+        // Freshness (bug M6): verdict + ages so agents never quote
+        // from a stale guard/fallback rate unknowingly.
+        freshness: o.freshness,
+        ngnSource: o.fx.source,
+        ngnIsFallback: o.fx.isFallback,
+        ngnAgeSeconds: o.fx.ageSeconds,
+        guardAgeSeconds: o.guardedOnChain.xlmGuard?.ageSeconds ?? null,
+        guardStale: o.guardedOnChain.xlmGuard?.stale ?? true,
       };
     },
   },
@@ -88,6 +170,11 @@ export const MCP_TOOLS: McpTool[] = [
     handler: async (args) => {
       const { amount, from } = validateQuoteFxInput(args);
       const o = await getOracleSnapshot();
+      if (!o.freshness.quoteUsable) {
+        throw new Error(
+          `Rates are too old to quote from right now (${o.freshness.reasons.join(" ")}). Try again shortly; no funds moved.`
+        );
+      }
       const usd =
         from === "USD" ? amount : from === "NGN" ? amount / o.fx.ngnPerUsd : amount * (o.crypto.xlmUsd || 0);
       return {
@@ -97,6 +184,13 @@ export const MCP_TOOLS: McpTool[] = [
         ngn: Math.round(usd * o.fx.ngnPerUsd),
         xlm: o.crypto.xlmUsd ? Number((usd / o.crypto.xlmUsd).toFixed(4)) : null,
         rateNgnPerUsd: o.fx.ngnPerUsd,
+        freshness: {
+          verdict: o.freshness.verdict,
+          degraded: o.freshness.degraded,
+          ngnIsFallback: o.freshness.ngnIsFallback,
+          ngnAgeSeconds: o.fx.ageSeconds,
+          message: o.freshness.consumerMessage,
+        },
       };
     },
   },
@@ -122,7 +216,9 @@ export const MCP_TOOLS: McpTool[] = [
       "Inspect one Orbit Link by id: title, target, funded amount, wallet/savings/spend split, W... muxed payment address. Read-only.",
     inputSchema: obj({ linkId: str("Orbit Link id, e.g. 1001") }, ["linkId"]),
     handler: async (args) => {
-      const data = await getRouterLinkById(String(args.linkId));
+      const data = await getRouterLinkById(String(args.linkId)).catch(
+        (err) => linkNotFoundOrRethrow(err, String(args.linkId))
+      );
       const { qrDataUrl: _qr, ...rest } = data;
       return serializeBigInts({ network: "stellar:testnet", ...rest });
     },
@@ -143,8 +239,10 @@ export const MCP_TOOLS: McpTool[] = [
     ),
     handler: async (args) => {
       const cfg = loadAgentPaymentConfig();
+      const depositXlm = requireAmountInRange(
+        args.depositXlm, "depositXlm", 1, 500, "testnet XLM"
+      );
       const o = await getOracleSnapshot();
-      const depositXlm = Math.min(500, Math.max(1, Number(args.depositXlm)));
       const amountUsd = depositXlm * (o.crypto.xlmUsd || 0);
       const bps = splitBps(args);
       // Reserve daily-cap headroom before moving value; confirm on
@@ -184,19 +282,32 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "pay_link",
     description:
-      "Pay an existing Orbit Link on Stellar Testnet with the demo signer; payment auto-splits wallet/savings/spend. Guarded: per-call/daily caps, allowlist, and human confirmation above the threshold. No real funds.",
+      "Pay an existing XLM Orbit Link on Stellar Testnet with the demo signer; payment auto-splits wallet/savings/spend. Guarded: per-call/daily caps, allowlist, and human confirmation above the threshold. No real funds. Links that take dollars (USDC) are refused before anything moves: the demo payer only holds test XLM, so it cannot pay a USDC link in XLM.",
     inputSchema: obj(
       {
         linkId: str("Orbit Link id, e.g. 1001"),
-        amountXlm: num("Amount in testnet XLM (1-500)"),
+        amountXlm: num("Amount in testnet XLM (1-500). Only XLM links can be paid this way; USDC links are refused."),
         humanConfirmed: bool("True only if a human approved this exact payment"),
       },
       ["linkId", "amountXlm"]
     ),
     handler: async (args) => {
       const cfg = loadAgentPaymentConfig();
+      const amountXlm = requireAmountInRange(
+        args.amountXlm, "amountXlm", 1, 500, "testnet XLM"
+      );
+      // Branch on the link's real asset BEFORE reserving cap headroom
+      // or confirming anything: a USDC link paid "in XLM" reverts
+      // on-chain, and the ephemeral demo payer holds no USDC to pay
+      // it properly, so refuse honestly up front.
+      const linkData = await getRouterLinkById(String(args.linkId)).catch(
+        (err) => linkNotFoundOrRethrow(err, String(args.linkId))
+      );
+      assertDemoPayerCanPayLink(
+        linkData.link as Record<string, unknown>,
+        String(args.linkId)
+      );
       const o = await getOracleSnapshot();
-      const amountXlm = Math.min(500, Math.max(1, Number(args.amountXlm)));
       const amountUsd = amountXlm * (o.crypto.xlmUsd || 0);
       // Reserve daily-cap headroom before moving value; confirm on
       // success, release on failure (holds expire if the process dies).
@@ -239,7 +350,10 @@ export const MCP_TOOLS: McpTool[] = [
     handler: async (args) => {
       const address = String(args.address);
       if (!address.startsWith("G") || address.length !== 56) {
-        throw new Error("Address must be a 56-character Stellar G... address.");
+        throw new GuardrailError(
+          "invalid_address",
+          "Address must be a 56-character Stellar G... address."
+        );
       }
       const [bal, o] = await Promise.all([
         getAccountBalances(address),
@@ -330,15 +444,14 @@ export async function callMcpTool(
     const result = await tool.handler(args || {});
     return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
   } catch (err) {
-    const { error, code } = humanError(err);
-    // Preserve specific, safe validation messages from tool handlers.
-    const safe =
-      err instanceof Error && !(err as { code?: string }).code && err.message.length < 300
-        ? err.message
-        : error;
+    // Only our own plain-language, coded messages are returned
+    // verbatim. Raw contract/RPC errors (e.g. Soroban HostError dumps)
+    // are replaced with a generic message — they leak internals and
+    // tell the caller nothing actionable.
+    const { error, code } = sanitizeMcpError(err);
     return {
       isError: true,
-      content: [{ type: "text", text: JSON.stringify({ error: safe, code }) }],
+      content: [{ type: "text", text: JSON.stringify({ error, code }) }],
     };
   }
 }

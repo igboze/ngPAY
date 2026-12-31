@@ -77,6 +77,17 @@ export interface PajStatusSnapshot {
   statusMessage: string;
 }
 
+/**
+ * Single source of truth for advertised NGN on-ramp limits (Low:
+ * snapshot advertised max ₦50,000 while the API accepted ₦5,000,000
+ * and the UI enforced no maximum). Snapshot, API schema, order
+ * creation, and UI all use these.
+ */
+export const PAJ_MIN_NGN_ONRAMP = 1000;
+export const PAJ_MAX_NGN_ONRAMP = 50_000;
+export const PAJ_MIN_USDC_OFFRAMP = 1;
+export const PAJ_MAX_USDC_OFFRAMP = 50_000;
+
 export const FALLBACK_NG_BANKS: PajBank[] = [
   { id: "gtbank", code: "000013", name: "Guaranty Trust Bank (GTBank)", country: "NG" },
   { id: "opay", code: "100004", name: "OPay Digital Services", country: "NG" },
@@ -354,8 +365,8 @@ export async function getPajSnapshot(): Promise<PajStatusSnapshot> {
     rates,
     banks: banksRes.banks,
     banksLive: banksRes.live,
-    minNgnOnramp: 1000,
-    maxNgnOnramp: 50000,
+    minNgnOnramp: PAJ_MIN_NGN_ONRAMP,
+    maxNgnOnramp: PAJ_MAX_NGN_ONRAMP,
     statusMessage,
   };
 }
@@ -381,8 +392,15 @@ export async function createPajStellarOnrampOrder(params: {
   if (addrErr) throw new Error(addrErr);
 
   const fiatAmount = Math.round(params.fiatAmountNgn);
-  if (!Number.isFinite(fiatAmount) || fiatAmount < 1000) {
-    throw new Error("Minimum NGN on-ramp amount is ₦1,000.");
+  if (!Number.isFinite(fiatAmount) || fiatAmount < PAJ_MIN_NGN_ONRAMP) {
+    throw new Error(
+      `Minimum NGN on-ramp amount is ₦${PAJ_MIN_NGN_ONRAMP.toLocaleString("en-NG")}.`
+    );
+  }
+  if (fiatAmount > PAJ_MAX_NGN_ONRAMP) {
+    throw new Error(
+      `Maximum NGN on-ramp amount is ₦${PAJ_MAX_NGN_ONRAMP.toLocaleString("en-NG")} per order. Split larger amounts into separate orders.`
+    );
   }
 
   const snap = await getPajSnapshot();
@@ -488,8 +506,13 @@ export async function createPajStellarOfframpOrder(params: {
   if (!params.bankCode.trim()) {
     throw new Error("Select a Nigerian bank before requesting a payout.");
   }
-  if (!Number.isFinite(params.amountUsdc) || params.amountUsdc < 1) {
+  if (!Number.isFinite(params.amountUsdc) || params.amountUsdc < PAJ_MIN_USDC_OFFRAMP) {
     throw new Error("Minimum off-ramp amount is $1.00 USDC.");
+  }
+  if (params.amountUsdc > PAJ_MAX_USDC_OFFRAMP) {
+    throw new Error(
+      `Maximum off-ramp amount is $${PAJ_MAX_USDC_OFFRAMP.toLocaleString("en-US")} USDC per order.`
+    );
   }
 
   const snap = await getPajSnapshot();
@@ -570,7 +593,8 @@ export async function createPajStellarOfframpOrder(params: {
     payoutBankCode: params.bankCode.trim(),
     payoutBankName: resolvedBankName,
     payoutAccountNumber: acct,
-    payoutAccountName: "Verified automatically by bank when PAJ_API_KEY is active",
+    payoutAccountName:
+      "Not checked in this preview — the bank account name is only confirmed when a live order is created",
     referenceId: refId,
     note: snap.statusMessage,
     createdAt: new Date().toISOString(),

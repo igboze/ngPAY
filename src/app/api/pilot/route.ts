@@ -1,7 +1,13 @@
 import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { clientKey, FixedWindowRateLimiter } from "@/lib/agent-security";
+import {
+  enforceRateLimit,
+  envLimit,
+  rateLimitRefusal,
+  requestClientKey,
+  requestHostname,
+} from "@/lib/rate-limit";
 import type { KvLike } from "@/lib/agent-store";
 
 /**
@@ -16,7 +22,7 @@ import type { KvLike } from "@/lib/agent-store";
  * for people's contact details, because a signup that vanishes on restart
  * is worse than a clear "not open yet".
  *
- * Env: PILOT_RATE_LIMIT_PER_MINUTE (per-IP, default 5).
+ * Env: PILOT_RATE_LIMIT_PER_MINUTE (per-IP, default 5), PILOT_GLOBAL_RATE_LIMIT_PER_MINUTE (default 30). Global DO/KV limiter, fail-closed (bug M1).
  * Records are contact details for the pilot only; no payment data, no keys.
  */
 
@@ -82,19 +88,6 @@ function resolveKvBinding(): KvLike | null {
   return null;
 }
 
-let limiter: FixedWindowRateLimiter | null = null;
-let limiterLimit = 0;
-function checkRateLimit(req: NextRequest): { retryAfterSeconds: number } | null {
-  const n = Number(process.env.PILOT_RATE_LIMIT_PER_MINUTE);
-  const limit = Number.isFinite(n) && n > 0 ? Math.floor(n) : 5;
-  if (!limiter || limiterLimit !== limit) {
-    limiter = new FixedWindowRateLimiter(limit);
-    limiterLimit = limit;
-  }
-  const res = limiter.check(clientKey(req.headers));
-  return res.allowed ? null : res;
-}
-
 const unconfiguredBody = {
   ok: false,
   stored: false,
@@ -119,22 +112,36 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const limited = checkRateLimit(req);
-  if (limited) {
-    return NextResponse.json(
-      {
-        ok: false,
-        stored: false,
-        code: "RATE_LIMITED",
-        error: "Too many signup attempts from here in the last minute.",
-        nextStep: `Wait ${limited.retryAfterSeconds}s and try again.`,
-      },
-      {
-        status: 429,
-        headers: { "Retry-After": String(limited.retryAfterSeconds) },
-      }
-    );
+  // Global limiter (bug M1), fail-closed: signup writes contact details
+  // to KV, so an unthrottled flood is a storage/abuse problem.
+  const hostname = requestHostname(req);
+  let limited = await enforceRateLimit({
+    scope: "pilot",
+    key: requestClientKey(req),
+    limit: envLimit("PILOT_RATE_LIMIT_PER_MINUTE", 5),
+    fail: "closed",
+    hostname,
+  });
+  if (limited.allowed) {
+    limited = await enforceRateLimit({
+      scope: "pilot-global",
+      key: "global",
+      limit: envLimit("PILOT_GLOBAL_RATE_LIMIT_PER_MINUTE", 30),
+      fail: "closed",
+      hostname,
+    });
   }
+  const refusal = rateLimitRefusal(limited, {
+    ok: false,
+    stored: false,
+    code: limited.status === 503 ? "RATE_LIMITER_UNAVAILABLE" : "RATE_LIMITED",
+    error:
+      limited.status === 503
+        ? "Signup is briefly unavailable while we check request limits."
+        : "Too many signup attempts from here in the last minute.",
+    nextStep: `Wait ${limited.retryAfterSeconds}s and try again. Nothing was saved.`,
+  });
+  if (refusal) return refusal;
 
   let body: unknown;
   try {

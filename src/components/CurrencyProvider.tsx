@@ -20,6 +20,15 @@ interface CurrencyState {
   xlmSpreadBps: number | null;
   eurSpreadBps: number | null;
   rateSource: string;
+  /** Oracle freshness verdict (bug M6): fresh | degraded | stale. */
+  rateVerdict: "fresh" | "degraded" | "stale" | "loading";
+  /** False when rates are too old to quote from. */
+  rateQuoteUsable: boolean;
+  /** Consumer sentence about rate freshness, or null when fresh. */
+  rateFreshnessMessage: string | null;
+  /** NGN rate is from a fallback source, not the on-chain FX oracle. */
+  rateIsFallback: boolean;
+  rateAgeSeconds: number | null;
   rateLoaded: boolean;
   /** Plain-English fetch failure, or null when the last fetch succeeded. */
   rateError: string | null;
@@ -53,6 +62,11 @@ const CurrencyContext = createContext<CurrencyState>({
   xlmSpreadBps: null,
   eurSpreadBps: null,
   rateSource: "loading",
+  rateVerdict: "loading",
+  rateQuoteUsable: false,
+  rateFreshnessMessage: null,
+  rateIsFallback: false,
+  rateAgeSeconds: null,
   rateLoaded: false,
   rateError: null,
   rateFetchedAt: 0,
@@ -78,6 +92,13 @@ export function CurrencyProvider({ children }: { children: React.ReactNode }) {
   const [xlmSpreadBps, setXlmSpreadBps] = useState<number | null>(null);
   const [eurSpreadBps, setEurSpreadBps] = useState<number | null>(null);
   const [rateSource, setRateSource] = useState("loading");
+  const [rateVerdict, setRateVerdict] = useState<
+    "fresh" | "degraded" | "stale" | "loading"
+  >("loading");
+  const [rateQuoteUsable, setRateQuoteUsable] = useState(false);
+  const [rateFreshnessMessage, setRateFreshnessMessage] = useState<string | null>(null);
+  const [rateIsFallback, setRateIsFallback] = useState(false);
+  const [rateAgeSeconds, setRateAgeSeconds] = useState<number | null>(null);
   const [rateLoaded, setRateLoaded] = useState(false);
   const [rateError, setRateError] = useState<string | null>(null);
   const [rateFetchedAt, setRateFetchedAt] = useState(0);
@@ -127,6 +148,19 @@ export function CurrencyProvider({ children }: { children: React.ReactNode }) {
           : null
       );
       if (o?.fx?.source) setRateSource(String(o.fx.source));
+      // Freshness (bug M6): never present a stale/fallback rate as live.
+      const freshness = o?.freshness;
+      if (freshness?.verdict) {
+        setRateVerdict(freshness.verdict);
+        setRateQuoteUsable(freshness.quoteUsable === true);
+        setRateFreshnessMessage(
+          freshness.verdict === "fresh" ? null : String(freshness.consumerMessage ?? "")
+        );
+        setRateIsFallback(freshness.ngnIsFallback === true);
+        setRateAgeSeconds(
+          typeof freshness.fx?.ageSeconds === "number" ? freshness.fx.ageSeconds : null
+        );
+      }
       setRateLoaded(true);
       setRateError(null);
       setRateFetchedAt(Date.now());
@@ -210,6 +244,11 @@ export function CurrencyProvider({ children }: { children: React.ReactNode }) {
       xlmSpreadBps,
       eurSpreadBps,
       rateSource,
+      rateVerdict,
+      rateQuoteUsable,
+      rateFreshnessMessage,
+      rateIsFallback,
+      rateAgeSeconds,
       rateLoaded,
       rateError,
       rateFetchedAt,
@@ -231,6 +270,11 @@ export function CurrencyProvider({ children }: { children: React.ReactNode }) {
       xlmSpreadBps,
       eurSpreadBps,
       rateSource,
+      rateVerdict,
+      rateQuoteUsable,
+      rateFreshnessMessage,
+      rateIsFallback,
+      rateAgeSeconds,
       rateLoaded,
       rateError,
       rateFetchedAt,

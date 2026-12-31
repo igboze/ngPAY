@@ -318,6 +318,12 @@ function fakeDoNamespace(): DurableObjectNamespaceLike & {
     releaseSpend: async (res) => {
       await run(() => core.releaseSpend(res));
     },
+    checkRateLimit: async (bucketKey, limit, windowSeconds, nowMs) =>
+      (
+        await run(() =>
+          core.checkRateLimit(bucketKey, limit, windowSeconds, nowMs ?? Date.now())
+        )
+      ).decision,
   };
   return {
     persisted,
@@ -397,6 +403,46 @@ await ok("durable-object core: persisted writes rebuild identical state (evictio
     await store.reserveSpend(20, 25, { now: DAY }),
     null,
     "cap accounting survives reload"
+  );
+});
+
+await ok("rate limit (do): parallel burst admits exactly the limit, 429 retry-after", async () => {
+  const store = createDurableObjectAgentStore(fakeDoNamespace());
+  const results = await Promise.all(
+    Array.from({ length: 20 }, () => store.checkRateLimit("judge:abc", 3, 60, DAY))
+  );
+  assert.equal(results.filter((r) => r.allowed).length, 3);
+  const refused = results.find((r) => !r.allowed)!;
+  assert.ok(refused.retryAfterSeconds >= 1 && refused.retryAfterSeconds <= 60);
+  // Distinct bucket + next window are independent.
+  assert.equal((await store.checkRateLimit("judge:other", 3, 60, DAY)).allowed, true);
+  const nextWindow = new Date(DAY.getTime() + 61_000);
+  assert.equal((await store.checkRateLimit("judge:abc", 3, 60, nextWindow)).allowed, true);
+});
+
+await ok("rate limit (kv + memory): fixed window enforced, buckets independent", async () => {
+  for (const store of [createKvAgentStore(fakeKv()), createMemoryAgentStore()]) {
+    assert.equal((await store.checkRateLimit("pilot:x", 2, 60, DAY)).allowed, true);
+    assert.equal((await store.checkRateLimit("pilot:x", 2, 60, DAY)).allowed, true);
+    const third = await store.checkRateLimit("pilot:x", 2, 60, DAY);
+    assert.equal(third.allowed, false, `${store.kind} refuses over limit`);
+    assert.ok(third.retryAfterSeconds >= 1);
+    assert.equal((await store.checkRateLimit("pilot:y", 2, 60, DAY)).allowed, true);
+  }
+});
+
+await ok("rate limit (do): bucket survives eviction reload", async () => {
+  const ns = fakeDoNamespace() as DurableObjectNamespaceLike & {
+    persisted: Map<string, string>;
+    _evict: () => void;
+  };
+  const store = createDurableObjectAgentStore(ns);
+  await store.checkRateLimit("admin:z", 1, 60, DAY);
+  ns._evict();
+  assert.equal(
+    (await store.checkRateLimit("admin:z", 1, 60, DAY)).allowed,
+    false,
+    "rate-limit count survives reload"
   );
 });
 

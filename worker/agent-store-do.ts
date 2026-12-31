@@ -22,6 +22,7 @@ import {
   AgentStoreCore,
   dayOf,
   type ProofReservation,
+  type RateLimitDecision,
   type SpendReservation,
   type StoreWrite,
 } from "../src/lib/agent-store-core";
@@ -130,5 +131,24 @@ export class AgentStoreDO extends DurableObject {
 
   async releaseSpend(res: SpendReservation): Promise<void> {
     await this.run((core) => core.releaseSpend(res));
+  }
+
+  /**
+   * Global rate limit (bug M1): this one DO instance serializes every
+   * check across all isolates/regions, so the fixed-window counter is
+   * exact — unlike the old per-isolate limiters. No class rename or
+   * storage migration: rate-limit buckets are new `ratelimit:` keys in
+   * the existing DO storage, pruned on init like other records.
+   */
+  async checkRateLimit(
+    bucketKey: string,
+    limit: number,
+    windowSeconds: number,
+    nowMs?: number
+  ): Promise<RateLimitDecision> {
+    const { decision } = await this.run((core) =>
+      core.checkRateLimit(bucketKey, limit, windowSeconds, nowMs ?? Date.now())
+    );
+    return decision;
   }
 }

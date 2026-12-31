@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   authorizeAdminRequest,
-  clientKey,
   loadAdminAuthConfig,
   loadRateLimitConfig,
-  rateLimiterFor,
 } from "@/lib/agent-security";
+import {
+  enforceRateLimit,
+  rateLimitRefusal,
+  requestClientKey,
+  requestHostname,
+} from "@/lib/rate-limit";
 import { getRouterLinkById } from "@/lib/orbit-service";
 import {
   ensurePendingSweepRecord,
@@ -55,17 +59,25 @@ export const dynamic = "force-dynamic";
  * unknown settlementRef -> 404, binding conflict -> 409.
  */
 
-function guard(req: NextRequest): NextResponse | null {
+async function guard(req: NextRequest): Promise<NextResponse | null> {
   const authHeader = req.headers.get("authorization");
-  const rl = rateLimiterFor("admin", loadRateLimitConfig().adminPerMinute).check(
-    clientKey(req.headers, authHeader)
-  );
-  if (!rl.allowed) {
-    return NextResponse.json(
-      { error: "Rate limit exceeded. Slow down and retry.", code: "rate_limited" },
-      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
-    );
-  }
+  // Global limiter before auth (bug M1), fail-closed: this endpoint can
+  // trigger settler sweeps, so it never runs unthrottled.
+  const rl = await enforceRateLimit({
+    scope: "admin",
+    key: requestClientKey(req),
+    limit: loadRateLimitConfig().adminPerMinute,
+    fail: "closed",
+    hostname: requestHostname(req),
+  });
+  const refusal = rateLimitRefusal(rl, {
+    error:
+      rl.status === 503
+        ? "Rate limiter unavailable; admin endpoint is refusing requests."
+        : "Rate limit exceeded. Slow down and retry.",
+    code: rl.status === 503 ? "rate_limiter_unavailable" : "rate_limited",
+  });
+  if (refusal) return refusal;
   const decision = authorizeAdminRequest(loadAdminAuthConfig(), authHeader);
   if (!decision.allowed) {
     return NextResponse.json(
@@ -105,7 +117,7 @@ function outcomeBody(o: SweepRetryOutcome) {
 }
 
 export async function GET(req: NextRequest) {
-  const refused = guard(req);
+  const refused = await guard(req);
   if (refused) return refused;
   const store = getSweepRecoveryStore();
   const statusParam = (req.nextUrl.searchParams.get("status") || "all").toLowerCase();
@@ -143,7 +155,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const refused = guard(req);
+  const refused = await guard(req);
   if (refused) return refused;
   const store = getSweepRecoveryStore();
 
