@@ -6,10 +6,13 @@ import {
   loadRateLimitConfig,
   rateLimiterFor,
 } from "@/lib/agent-security";
+import { getRouterLinkById } from "@/lib/orbit-service";
 import {
   ensurePendingSweepRecord,
   getSweepRecoveryStore,
+  parseRescueParams,
   parseSweepRecoveryParams,
+  rescueMismatchedSettlement,
   retryPendingSweeps,
   retrySweepRecovery,
   SweepRecoveryConflictError,
@@ -39,6 +42,12 @@ export const dynamic = "force-dynamic";
  *         record persistence: records (binding immutable) then retries.
  * POST { action: "record", ...same params }
  *      -> persist a pending record without attempting a sweep yet.
+ * POST { action: "rescue", originalLinkId, destinationLinkId, asset,
+ *        amountAtomic, settlementTxHash }
+ *      -> mismatched-asset rescue: settlement attributed to a link whose
+ *         asset differs from the settled asset is swept (same idempotent
+ *         ref derived from the original binding) to a destination link
+ *         whose asset matches. Links verified on-chain first.
  *
  * Authorized, well-formed requests return 200 with the outcome in the
  * body (executed / terminal / reason) — including settler_not_configured,
@@ -204,6 +213,24 @@ export async function POST(req: NextRequest) {
         });
         return NextResponse.json({ network: "stellar:testnet", ...storeMeta(), ...outcomeBody(outcome) });
       }
+      case "rescue": {
+        const params = parseRescueParams(body);
+        const outcome = await rescueMismatchedSettlement(store, params, {
+          getLink: async (linkId) => {
+            const data = await getRouterLinkById(linkId);
+            const link = data.link as Record<string, unknown>;
+            const w = Number(link.split_wallet_bps);
+            const y = Number(link.split_yield_bps);
+            const s = Number(link.split_spend_bps);
+            return {
+              asset: String(link.asset ?? ""),
+              active: link.active !== false,
+              splitBps: w + y + s === 10_000 ? { wallet: w, savings: y, spend: s } : undefined,
+            };
+          },
+        });
+        return NextResponse.json({ network: "stellar:testnet", ...storeMeta(), rescue: true, ...outcomeBody(outcome) });
+      }
       case "record": {
         const params = parseSweepRecoveryParams(body);
         const { record, created } = await ensurePendingSweepRecord(store, params, {
@@ -220,7 +247,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
           {
             error:
-              "action must be \"retry\", \"retry_all\", \"recover\", or \"record\". See docs/x402-mcp.md.",
+              "action must be \"retry\", \"retry_all\", \"recover\", \"record\", or \"rescue\". See docs/x402-mcp.md.",
             code: "invalid_action",
           },
           { status: 400 }

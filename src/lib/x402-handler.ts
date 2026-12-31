@@ -78,6 +78,21 @@ export async function handleX402Resource(
       const data = await getRouterLinkById(opts.linkId);
       linkAddress = data.muxedAddress;
       const link = data.link as Record<string, unknown>;
+      // Prevention: never settle an asset the link cannot sweep. A USDC
+      // settlement attributed to an XLM-asset link strands in the router
+      // (AssetMismatch) — refuse BEFORE the 402 challenge so no money moves.
+      if (typeof link.asset === "string" && link.asset !== cfg.asset) {
+        return NextResponse.json(
+          {
+            error: `Link ${opts.linkId} is registered for a different asset than x402 settles; paying it would strand funds in the router. Use a link registered for the settlement asset (e.g. the USDC link) instead.`,
+            code: "link_asset_mismatch",
+            linkId: opts.linkId,
+            linkAsset: link.asset,
+            settlementAsset: cfg.asset,
+          },
+          { status: 422 }
+        );
+      }
       const w = Number(link.split_wallet_bps);
       const y = Number(link.split_yield_bps);
       const s = Number(link.split_spend_bps);

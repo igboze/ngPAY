@@ -55,7 +55,9 @@ export type SweepRecoveryStatus = "pending" | "recovered" | "already_swept";
 
 export interface SweepRecoveryParams {
   settlementRef: string; // 64-char lowercase hex
-  linkId: string; // numeric string
+  linkId: string; // destination link swept to (numeric string)
+  /** Rescue only: link the settlement was originally attributed to. */
+  originalLinkId?: string | null;
   asset: string; // SEP-41 contract id, C...
   amountAtomic: string; // positive integer string
   settlementTxHash: string | null;
@@ -65,7 +67,7 @@ export interface SweepRecoveryParams {
 export interface SweepRecoveryRecord extends SweepRecoveryParams {
   status: SweepRecoveryStatus;
   /** How the record first appeared. */
-  origin: "x402" | "admin_explicit" | "admin_retry";
+  origin: "x402" | "admin_explicit" | "admin_retry" | "admin_rescue";
   /** Sweep attempts that actually reached the invoker (config refusals don't count). */
   attempts: number;
   createdAt: string; // ISO
@@ -166,7 +168,8 @@ function sameBinding(a: SweepRecoveryParams, b: SweepRecoveryParams): boolean {
     a.linkId === b.linkId &&
     a.asset === b.asset &&
     a.amountAtomic === b.amountAtomic &&
-    a.routerContractId === b.routerContractId
+    a.routerContractId === b.routerContractId &&
+    (a.originalLinkId ?? null) === (b.originalLinkId ?? null)
   );
 }
 
@@ -794,4 +797,136 @@ export async function maybeAutoRetryOldestPending(deps: {
     );
     return null;
   }
+}
+
+/* --------------------- mismatched-asset rescue ---------------------- */
+
+/**
+ * Rescue for settlements attributed to a link whose registered asset
+ * differs from the settled asset (e.g. USDC settled for XLM link 1001):
+ * `sweep_settlement` against the original link reverts AssetMismatch, so
+ * the amount strands in the router.
+ *
+ * Design choice (no contract change / no router redeploy): rescue reuses
+ * the existing settler-authorized, idempotent `sweep_settlement`, aimed
+ * at a *destination* link whose registered asset matches the settled
+ * asset (e.g. USDC link 1002). Safety bounds:
+ * - Dual authorization: admin Bearer key (route) + settler secret (signs).
+ * - The settlementRef is derived server-side from the ORIGINAL binding
+ *   (settlement tx + original link + asset + amount + router), never
+ *   supplied by the caller, so a rescue consumes exactly that
+ *   settlement's idempotency slot — replay/already-rescued is terminal.
+ * - On-chain link verification before any sweep: original link asset
+ *   must differ from the settled asset (a real mismatch), destination
+ *   link asset must equal it, both links active. Funds can only land in
+ *   the destination link's configured wallet/savings/spend, never an
+ *   arbitrary address; amount is capped by the router balance on-chain.
+ * - Refund-to-payer was rejected: the payer is not reliably attributable
+ *   from facilitator settlement alone, and an arbitrary-address payout
+ *   would widen the drain surface. Destination-link rescue keeps the
+ *   existing blast-radius bound. Trust assumption (unchanged from sweep):
+ *   the operator/settler is trusted that the settlement really landed;
+ *   the record + tx hash make every rescue auditable.
+ */
+export interface RescueParams {
+  originalLinkId: string;
+  destinationLinkId: string;
+  asset: string;
+  amountAtomic: string;
+  settlementTxHash: string;
+  routerContractId: string;
+}
+
+export interface RescueLinkInfo {
+  asset: string;
+  active: boolean;
+  splitBps?: { wallet: number; savings: number; spend: number };
+}
+
+export function parseRescueParams(input: unknown): RescueParams {
+  if (!input || typeof input !== "object") fail("Rescue parameters must be an object.");
+  const v = input as Record<string, unknown>;
+  const id = (raw: unknown, name: string): string => {
+    const s =
+      typeof raw === "number" && Number.isSafeInteger(raw)
+        ? String(raw)
+        : String(raw ?? "").trim();
+    if (!/^\d+$/.test(s) || BigInt(s) <= 0n) fail(`${name} must be a positive integer.`);
+    return s;
+  };
+  const originalLinkId = id(v.originalLinkId, "originalLinkId");
+  const destinationLinkId = id(v.destinationLinkId, "destinationLinkId");
+  if (originalLinkId === destinationLinkId) {
+    fail("destinationLinkId must differ from originalLinkId; use action \"recover\" for same-link recovery.");
+  }
+  const asset = String(v.asset ?? "").trim();
+  if (!CONTRACT_ID.test(asset)) fail("asset must be a Stellar contract id (C..., 56 characters).");
+  const amountAtomic = String(v.amountAtomic ?? "").trim();
+  if (!/^\d+$/.test(amountAtomic) || BigInt(amountAtomic) <= 0n || BigInt(amountAtomic) > I128_MAX) {
+    fail("amountAtomic must be a positive integer string within i128 range.");
+  }
+  const settlementTxHash = String(v.settlementTxHash ?? "").trim().toLowerCase();
+  if (!HEX64.test(settlementTxHash)) {
+    fail("settlementTxHash is required (64 hex) — rescue must bind to the original settlement.");
+  }
+  const routerContractId = String(v.routerContractId ?? STELLAR_CONFIG.contracts.router).trim();
+  if (!CONTRACT_ID.test(routerContractId)) fail("routerContractId must be a Stellar contract id.");
+  return { originalLinkId, destinationLinkId, asset, amountAtomic, settlementTxHash, routerContractId };
+}
+
+/** Pure mismatch gate, unit-tested: throws validation error if not a real mismatch. */
+export function assertRescueMismatch(
+  params: RescueParams,
+  original: RescueLinkInfo,
+  destination: RescueLinkInfo
+): void {
+  if (!original.active) fail(`Original link ${params.originalLinkId} is inactive.`);
+  if (!destination.active) fail(`Destination link ${params.destinationLinkId} is inactive.`);
+  if (original.asset === params.asset) {
+    fail(
+      `Original link ${params.originalLinkId} already matches the settled asset; this is not a mismatch — use action "recover".`
+    );
+  }
+  if (destination.asset !== params.asset) {
+    fail(
+      `Destination link ${params.destinationLinkId} asset does not match the settled asset; rescue would revert AssetMismatch.`
+    );
+  }
+}
+
+export async function rescueMismatchedSettlement(
+  store: SweepRecoveryStore,
+  params: RescueParams,
+  deps: {
+    getLink: (linkId: string) => Promise<RescueLinkInfo>;
+    env?: Record<string, string | undefined>;
+    invoke?: SweepInvoker;
+    now?: Date;
+  }
+): Promise<SweepRetryOutcome> {
+  const [original, destination] = await Promise.all([
+    deps.getLink(params.originalLinkId),
+    deps.getLink(params.destinationLinkId),
+  ]);
+  assertRescueMismatch(params, original, destination);
+  const settlementRef = deriveSettlementRef({
+    settlementTxHash: params.settlementTxHash,
+    linkId: params.originalLinkId,
+    asset: params.asset,
+    amountAtomic: params.amountAtomic,
+    routerContractId: params.routerContractId,
+  });
+  return retrySweepRecovery(
+    store,
+    {
+      settlementRef,
+      linkId: params.destinationLinkId,
+      originalLinkId: params.originalLinkId,
+      asset: params.asset,
+      amountAtomic: params.amountAtomic,
+      settlementTxHash: params.settlementTxHash,
+      routerContractId: params.routerContractId,
+    },
+    { origin: "admin_rescue", env: deps.env, invoke: deps.invoke, splitBps: destination.splitBps, now: deps.now }
+  );
 }
