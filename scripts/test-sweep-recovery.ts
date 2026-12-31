@@ -25,7 +25,9 @@ import {
   createMemorySweepRecoveryStore,
   ensurePendingSweepRecord,
   maybeAutoRetryOldestPending,
+  parseRescueParams,
   parseSweepRecoveryParams,
+  rescueMismatchedSettlement,
   recordSweepOutcome,
   recordSweepOutcomeSafe,
   retryPendingSweeps,
@@ -652,6 +654,75 @@ await ok("auto-retry: disabled / unconfigured / exhausted / failure never throws
     invoke: successInvoker(),
   });
   assert.equal(manual.executed, true, "admin retry is not attempt-capped");
+});
+
+
+/* ---------------- mismatched-asset rescue ---------------- */
+const XLM_SAC = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
+const rescueInput = {
+  originalLinkId: "1001",
+  destinationLinkId: "1002",
+  asset: USDC,
+  amountAtomic: "1000000",
+  settlementTxHash: "84abe7a266b263ec22c3a6a7750c4044431fe2524743309de8ed84868fc9883c",
+  routerContractId: ROUTER,
+};
+const rescueLinks = async (id: string) =>
+  id === "1001"
+    ? { asset: XLM_SAC, active: true }
+    : { asset: USDC, active: true, splitBps: { wallet: 6000, savings: 2500, spend: 1500 } };
+
+await ok("rescue: validation refuses same-link, missing tx, bad amount", async () => {
+  assert.throws(() => parseRescueParams({ ...rescueInput, destinationLinkId: "1001" }), SweepRecoveryValidationError);
+  assert.throws(() => parseRescueParams({ ...rescueInput, settlementTxHash: "" }), SweepRecoveryValidationError);
+  assert.throws(() => parseRescueParams({ ...rescueInput, amountAtomic: "0" }), SweepRecoveryValidationError);
+  assert.equal(parseRescueParams(rescueInput).originalLinkId, "1001");
+});
+
+await ok("rescue: sweeps to destination link under original-binding ref, idempotent", async () => {
+  const store = createMemorySweepRecoveryStore();
+  const seen: SweepInvokeArgs[] = [];
+  const outcome = await rescueMismatchedSettlement(store, parseRescueParams(rescueInput), {
+    getLink: rescueLinks, env: SETTLER_ENV, invoke: successInvoker(seen), now: T0,
+  });
+  assert.equal(outcome.executed, true);
+  assert.equal(outcome.record.linkId, "1002");
+  assert.equal(outcome.record.originalLinkId, "1001");
+  assert.equal(outcome.record.origin, "admin_rescue");
+  const expectedRef = deriveSettlementRef({
+    settlementTxHash: rescueInput.settlementTxHash, linkId: "1001",
+    asset: USDC, amountAtomic: "1000000", routerContractId: ROUTER,
+  });
+  assert.equal(outcome.record.settlementRef, expectedRef);
+  assert.equal(seen[0].linkId, "1002", "sweep aimed at destination link");
+  assert.equal(seen[0].settlementRef, expectedRef);
+  // Already-rescued: second call terminal, invoker untouched.
+  const again = await rescueMismatchedSettlement(store, parseRescueParams(rescueInput), {
+    getLink: rescueLinks, env: SETTLER_ENV, invoke: successInvoker(seen), now: later(1000),
+  });
+  assert.equal(again.terminal, true);
+  assert.equal(again.skipped, "already_terminal");
+  assert.equal(seen.length, 1);
+});
+
+await ok("rescue: refuses non-mismatch and wrong destination asset before invoker", async () => {
+  const store = createMemorySweepRecoveryStore();
+  const seen: SweepInvokeArgs[] = [];
+  await assert.rejects(
+    rescueMismatchedSettlement(store, parseRescueParams(rescueInput), {
+      getLink: async () => ({ asset: USDC, active: true }),
+      env: SETTLER_ENV, invoke: successInvoker(seen),
+    }),
+    SweepRecoveryValidationError
+  );
+  await assert.rejects(
+    rescueMismatchedSettlement(store, parseRescueParams(rescueInput), {
+      getLink: async (id) => ({ asset: XLM_SAC, active: true }),
+      env: SETTLER_ENV, invoke: successInvoker(seen),
+    }),
+    SweepRecoveryValidationError
+  );
+  assert.equal(seen.length, 0, "invoker never touched on refused rescue");
 });
 
 console.log(`\n${passed} sweep-recovery tests passed`);

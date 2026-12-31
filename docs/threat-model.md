@@ -219,6 +219,19 @@ monotonic in the store, and a ref's link/asset/amount binding is
 immutable (conflicts refused), so a corrupted or replayed write cannot
 rebind a settlement to a different link or amount.
 
+Mismatched-asset rescue: settlements attributed to a link whose asset
+differs from the settled asset are rescued by sweeping to a registered
+destination link whose asset matches, under the settlementRef derived
+from the original binding. This does not widen the drain surface:
+dual authorization (admin key + settler), on-chain mismatch/match
+verification, destinations restricted to the destination link's split
+configuration, amount capped by router balance, idempotent ref.
+Refund-to-payer was rejected (payer not reliably attributable;
+arbitrary-address payout widens blast radius). Residual trust is the
+same as sweep: operator/settler trusted that the settlement landed,
+with the persisted record + settlement tx as audit trail. Prevention
+is at the x402 handler: `422 link_asset_mismatch` before settlement.
+
 Retry paths, in order of operator control:
 
 - **Admin endpoint** `POST/GET /api/admin/sweep-recovery`: Bearer

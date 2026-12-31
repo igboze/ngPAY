@@ -144,6 +144,26 @@ Known limit: the on-chain idempotency record uses the same 90-day
 persistent-TTL bump as link records; a mainnet version needs a
 max-TTL/archival-renewal strategy so replay protection cannot lapse.
 
+- **Mismatched-asset rescue (`action: "rescue"`):** a settlement
+  attributed to a link whose registered asset differs from the settled
+  asset (known case: 0.10 USDC, tx `84abe7a2…883c`, attributed to
+  XLM-asset link 1001) cannot sweep against that link
+  (`AssetMismatch`). Rescue reuses the existing settler-authorized,
+  idempotent `sweep_settlement` — no contract change, no router
+  redeploy — aimed at a destination link whose asset matches (USDC
+  link 1002). The settlementRef is derived server-side from the
+  ORIGINAL binding (tx + original link + asset + amount + router);
+  both links are verified on-chain first (real mismatch, destination
+  match, both active); funds only land in the destination link's
+  configured split destinations. Dual authorization: admin Bearer key
+  + settler secret. Already-rescued is terminal. Prevention: the x402
+  handler now refuses link payments whose link asset differs from the
+  settlement asset with `422 link_asset_mismatch` BEFORE the 402
+  challenge, so no money moves. Simulation of the known stranded
+  rescue (settler `GA4ZB6TC…PIA6`, ref `d452b4f6…f4c3a`) succeeds:
+  600000/250000/150000. Status: built, pending merge/deploy; the
+  stranded 0.10 USDC executes only via the deployed endpoint.
+
 Setup (owner, Windows PowerShell in the repo folder; names only here —
 values go in secret stores, never in git):
 
