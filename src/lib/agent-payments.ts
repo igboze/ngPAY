@@ -91,7 +91,12 @@ export function assertTestnet(cfg: AgentPaymentConfig): void {
   }
 }
 
-import { getAgentStore, type AgentStore } from "./agent-store";
+import {
+  getAgentStore,
+  type AgentStore,
+  type ProofReservation,
+  type SpendReservation,
+} from "./agent-store";
 
 /* ---------------- daily spend ledger ------------------------------------ */
 /* Durable via AGENT_STORE KV when bound (src/lib/agent-store.ts); the sync
@@ -165,22 +170,14 @@ export function checkSpendGuardrails(
   }
 }
 
-/** Store-backed guardrails: daily cap reads the durable spend ledger. */
-export async function checkSpendGuardrailsAsync(
-  cfg: AgentPaymentConfig,
-  req: SpendRequest,
-  store: AgentStore = getAgentStore()
-): Promise<void> {
+/** Guardrails that do not depend on ledger state (shared by all paths). */
+function checkStaticGuardrails(cfg: AgentPaymentConfig, req: SpendRequest): void {
   assertTestnet(cfg);
   if (!Number.isFinite(req.amountUsd) || req.amountUsd <= 0) {
     throw new GuardrailError("invalid_amount", "Amount must be a positive USD value.");
   }
   if (req.amountUsd > cfg.maxPerCallUsd) {
     throw new GuardrailError("per_call_cap", `Amount $${req.amountUsd.toFixed(2)} exceeds the per-call agent cap of $${cfg.maxPerCallUsd.toFixed(2)}. A human must raise AGENT_MAX_PER_CALL_USD or pay manually.`);
-  }
-  const spent = await store.spentTodayUsd();
-  if (spent + req.amountUsd > cfg.maxDailyUsd) {
-    throw new GuardrailError("daily_cap", `Daily agent cap of $${cfg.maxDailyUsd.toFixed(2)} would be exceeded ($${spent.toFixed(2)} already spent today, testnet).`);
   }
   if (cfg.allowlistedLinkIds.length && req.linkId && !cfg.allowlistedLinkIds.includes(String(req.linkId))) {
     throw new GuardrailError("link_not_allowlisted", `Orbit Link #${req.linkId} is not on the agent allowlist.`);
@@ -193,8 +190,116 @@ export async function checkSpendGuardrailsAsync(
   }
 }
 
+function dailyCapError(cfg: AgentPaymentConfig, spent: number): GuardrailError {
+  return new GuardrailError("daily_cap", `Daily agent cap of $${cfg.maxDailyUsd.toFixed(2)} would be exceeded ($${spent.toFixed(2)} already spent or reserved today, testnet).`);
+}
+
+/** Store-backed guardrails: daily cap reads the durable spend ledger. */
+export async function checkSpendGuardrailsAsync(
+  cfg: AgentPaymentConfig,
+  req: SpendRequest,
+  store: AgentStore = getAgentStore()
+): Promise<void> {
+  checkStaticGuardrails(cfg, req);
+  const spent = await store.spentTodayUsd();
+  if (spent + req.amountUsd > cfg.maxDailyUsd) {
+    throw dailyCapError(cfg, spent);
+  }
+}
+
 export async function recordSpendUsdAsync(amountUsd: number, store: AgentStore = getAgentStore()): Promise<void> {
   await store.recordSpendUsd(amountUsd);
+}
+
+/* ---------------- reserve → settle → confirm/release ------------------- */
+/**
+ * A held agent payment: daily-cap headroom (and, for x402, the payment
+ * proof) reserved BEFORE settlement. Confirm after settlement succeeds;
+ * release on any failure so neither the proof nor the cap headroom is
+ * burned by a payment that never landed. Unconfirmed holds expire in
+ * the store (default 10 min) if the process dies mid-settlement.
+ */
+export interface AgentPaymentReservation {
+  store: AgentStore;
+  spend: SpendReservation;
+  proof: ProofReservation | null;
+}
+
+export type ReserveAgentPaymentResult =
+  | { ok: true; reservation: AgentPaymentReservation }
+  | { ok: false; code: "replay_rejected"; error: string };
+
+/**
+ * Guardrails + atomic reservation. Throws GuardrailError for static
+ * guardrails and the daily cap; returns replay_rejected (spend hold
+ * already rolled back) when the proof is already claimed/reserved.
+ * The daily-cap check IS the reservation — there is no check-then-record
+ * window for concurrent payments to slip through (strictly so on the
+ * Durable Object store; best-effort on the KV fallback).
+ */
+export async function reserveAgentPayment(
+  cfg: AgentPaymentConfig,
+  req: SpendRequest & { proofId?: string },
+  store: AgentStore = getAgentStore()
+): Promise<ReserveAgentPaymentResult> {
+  checkStaticGuardrails(cfg, req);
+  const spend = await store.reserveSpend(req.amountUsd, cfg.maxDailyUsd);
+  if (!spend) {
+    throw dailyCapError(cfg, await store.spentTodayUsd());
+  }
+  let proof: ProofReservation | null = null;
+  if (req.proofId) {
+    proof = await store.reserveProof(req.proofId);
+    if (!proof) {
+      await store.releaseSpend(spend).catch(() => undefined);
+      return {
+        ok: false,
+        code: "replay_rejected",
+        error:
+          "This payment proof has already been used. Pay again for another delivery.",
+      };
+    }
+  }
+  return { ok: true, reservation: { store, spend, proof } };
+}
+
+/**
+ * Finalize after settlement succeeds. Idempotent. Best-effort: funds
+ * have already moved, so a confirm failure must not fail delivery —
+ * it is logged, and the hold's expiry + facilitator replay arbitration
+ * bound the risk (docs/threat-model.md §5).
+ */
+export async function confirmAgentPayment(
+  reservation: AgentPaymentReservation
+): Promise<void> {
+  try {
+    await reservation.store.confirmSpend(reservation.spend);
+    if (reservation.proof) {
+      await reservation.store.confirmProof(reservation.proof);
+    }
+  } catch (err) {
+    console.error(
+      "[ngpay] Failed to confirm agent-payment reservation after settlement; hold will expire. Investigate the agent store.",
+      err
+    );
+  }
+}
+
+/** Roll back after a failed/abandoned settlement. Best-effort; holds expire. */
+export async function releaseAgentPayment(
+  reservation: AgentPaymentReservation
+): Promise<void> {
+  try {
+    if (reservation.proof) {
+      await reservation.store.releaseProof(reservation.proof);
+    }
+    await reservation.store.releaseSpend(reservation.spend);
+  } catch (err) {
+    console.error(
+      "[ngpay] Failed to release agent-payment reservation; hold will expire.",
+      err
+    );
+  }
 }
 
 /**

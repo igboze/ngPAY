@@ -190,6 +190,26 @@ export function isAlreadySweptError(message: string): boolean {
   );
 }
 
+/** True when config points at mainnet — sweeps are testnet-only. */
+export function isMainnetSweepConfig(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  const network = (env.NEXT_PUBLIC_STELLAR_NETWORK || "testnet").toLowerCase();
+  const passphrase = env.NEXT_PUBLIC_STELLAR_NETWORK_PASSPHRASE || "";
+  return (
+    network !== "testnet" ||
+    STELLAR_CONFIG.network !== "testnet" ||
+    /public global stellar network/i.test(passphrase)
+  );
+}
+
+/** True when a settler secret is configured (value never leaves this check). */
+export function isSettlerConfigured(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return !!(env.NGPAY_SETTLER_SECRET || "").trim();
+}
+
 export interface SweepDecisionInput {
   mode: "mock" | "facilitator";
   linkId?: string | null;
@@ -213,13 +233,7 @@ export function decideSweepAttempt(
       detail: "Mock mode: no funds moved, no on-chain split executed.",
     };
   }
-  const network = (env.NEXT_PUBLIC_STELLAR_NETWORK || "testnet").toLowerCase();
-  const passphrase = env.NEXT_PUBLIC_STELLAR_NETWORK_PASSPHRASE || "";
-  if (
-    network !== "testnet" ||
-    STELLAR_CONFIG.network !== "testnet" ||
-    /public global stellar network/i.test(passphrase)
-  ) {
+  if (isMainnetSweepConfig(env)) {
     return {
       attempt: false,
       reason: "mainnet_refused",
@@ -243,7 +257,7 @@ export function decideSweepAttempt(
         "Facilitator settlement returned no transaction hash, so no idempotent sweep reference can be derived.",
     };
   }
-  if (!(env.NGPAY_SETTLER_SECRET || "").trim()) {
+  if (!isSettlerConfigured(env)) {
     return {
       attempt: false,
       reason: "settler_not_configured",
@@ -257,7 +271,7 @@ export function decideSweepAttempt(
 /* ------------------------- on-chain execution --------------------------- */
 
 /** Default invoker: sign `sweep_settlement` with the settler keypair. */
-async function invokeSweepOnChain(
+export async function invokeSweepOnChain(
   args: SweepInvokeArgs
 ): Promise<{ hash: string; returnValue: unknown }> {
   const [{ Keypair, xdr }, client] = await Promise.all([
@@ -281,43 +295,53 @@ async function invokeSweepOnChain(
 }
 
 /**
- * Attempt the executed split for one facilitator settlement. Never throws:
- * the payment has already settled, so a sweep problem must degrade the
- * receipt wording, not fail delivery. `executed: true` is returned only
- * when the sweep transaction is confirmed on-chain (non-null return value
- * from the polling submit path).
+ * Attempt `sweep_settlement` for an explicit, already-derived settlement
+ * reference. This is the recovery path (src/lib/sweep-recovery.ts): the
+ * same ref is reused on every retry, so the contract's idempotency record
+ * makes retries safe — a second success is impossible, it returns
+ * `already_swept`. Never throws. `executed: true` only on a confirmed
+ * sweep tx. Mainnet config and a missing settler secret refuse before the
+ * invoker is touched.
  */
-export async function executeSplitAfterSettlement(params: {
-  mode: "mock" | "facilitator";
-  linkId?: string | null;
+export async function attemptSweepWithSettlementRef(params: {
+  linkId: string;
   asset: string;
   amountAtomic: string;
-  settlementTxHash: string | null;
+  settlementRef: string;
   splitBps?: { wallet: number; savings: number; spend: number };
   routerContractId?: string;
   env?: Record<string, string | undefined>;
   invoke?: SweepInvoker;
 }): Promise<ExecutedSplitResult> {
   const env = params.env ?? process.env;
-  const decision = decideSweepAttempt({
-    mode: params.mode,
-    linkId: params.linkId,
-    settlementTxHash: params.settlementTxHash,
-    env,
-  });
-  if (!decision.attempt) {
-    return { executed: false, reason: decision.reason, detail: decision.detail };
+  const settlementRef = params.settlementRef.trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(settlementRef)) {
+    return {
+      executed: false,
+      reason: "sweep_failed",
+      detail: "settlement_ref must be 64 hex characters (32 bytes); refusing to sweep.",
+    };
   }
-
+  if (isMainnetSweepConfig(env)) {
+    return {
+      executed: false,
+      reason: "mainnet_refused",
+      detail:
+        "Executed split is a Stellar Testnet prototype; mainnet configuration is refused.",
+      settlementRef,
+    };
+  }
+  if (!isSettlerConfigured(env)) {
+    return {
+      executed: false,
+      reason: "settler_not_configured",
+      detail:
+        "NGPAY_SETTLER_SECRET is not set on the server; the settled amount remains in the router until the settler secret is configured and the sweep is retried.",
+      settlementRef,
+    };
+  }
   const routerContractId =
     params.routerContractId || STELLAR_CONFIG.contracts.router;
-  const settlementRef = deriveSettlementRef({
-    settlementTxHash: params.settlementTxHash as string,
-    linkId: params.linkId as string,
-    asset: params.asset,
-    amountAtomic: params.amountAtomic,
-    routerContractId,
-  });
 
   try {
     const invoke = params.invoke ?? invokeSweepOnChain;
@@ -395,4 +419,59 @@ export async function executeSplitAfterSettlement(params: {
       settlementRef,
     };
   }
+}
+
+/**
+ * Attempt the executed split for one facilitator settlement. Never throws:
+ * the payment has already settled, so a sweep problem must degrade the
+ * receipt wording, not fail delivery. `executed: true` is returned only
+ * when the sweep transaction is confirmed on-chain (non-null return value
+ * from the polling submit path). A non-executed result after settlement
+ * is the caller's cue to persist a pending recovery record
+ * (src/lib/sweep-recovery.ts) — note `settler_not_configured` results
+ * carry no settlementRef, so the caller derives it with
+ * `deriveSettlementRef` for the record.
+ */
+export async function executeSplitAfterSettlement(params: {
+  mode: "mock" | "facilitator";
+  linkId?: string | null;
+  asset: string;
+  amountAtomic: string;
+  settlementTxHash: string | null;
+  splitBps?: { wallet: number; savings: number; spend: number };
+  routerContractId?: string;
+  env?: Record<string, string | undefined>;
+  invoke?: SweepInvoker;
+}): Promise<ExecutedSplitResult> {
+  const env = params.env ?? process.env;
+  const decision = decideSweepAttempt({
+    mode: params.mode,
+    linkId: params.linkId,
+    settlementTxHash: params.settlementTxHash,
+    env,
+  });
+  if (!decision.attempt) {
+    return { executed: false, reason: decision.reason, detail: decision.detail };
+  }
+
+  const routerContractId =
+    params.routerContractId || STELLAR_CONFIG.contracts.router;
+  const settlementRef = deriveSettlementRef({
+    settlementTxHash: params.settlementTxHash as string,
+    linkId: params.linkId as string,
+    asset: params.asset,
+    amountAtomic: params.amountAtomic,
+    routerContractId,
+  });
+
+  return attemptSweepWithSettlementRef({
+    linkId: params.linkId as string,
+    asset: params.asset,
+    amountAtomic: params.amountAtomic,
+    settlementRef,
+    splitBps: params.splitBps,
+    routerContractId,
+    env,
+    invoke: params.invoke,
+  });
 }

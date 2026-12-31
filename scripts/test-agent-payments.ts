@@ -23,7 +23,10 @@ import {
   verifyMockPayment,
   checkSpendGuardrailsAsync,
   claimProofIdAsync,
+  confirmAgentPayment,
   recordSpendUsdAsync,
+  releaseAgentPayment,
+  reserveAgentPayment,
 } from "../src/lib/agent-payments";
 import {
   authorizeMcpRequest,
@@ -310,6 +313,81 @@ await ok("memory fallback store works (local dev path)", async () => {
   assert.equal(store.kind, "memory");
   assert.equal(await store.claimProof("p1"), true);
   assert.equal(await store.claimProof("p1"), false);
+});
+
+/* ------------- reserve → settle → confirm/release wiring -------------- */
+
+await ok("reserveAgentPayment: release frees proof + cap; confirm burns both", async () => {
+  const store = createMemoryAgentStore();
+  const first = await reserveAgentPayment(
+    cfg,
+    { amountUsd: 0.1, proofId: "proof-wire" },
+    store
+  );
+  assert.ok(first.ok);
+  assert.equal(await store.spentTodayUsd(), 0.1, "hold counts against cap pre-settlement");
+  // Concurrent duplicate proof: replay rejected, and its spend hold is
+  // rolled back (cap not eaten by the rejected attempt).
+  const dup = await reserveAgentPayment(
+    cfg,
+    { amountUsd: 0.1, proofId: "proof-wire" },
+    store
+  );
+  assert.equal(dup.ok, false);
+  if (!dup.ok) assert.equal(dup.code, "replay_rejected");
+  assert.equal(await store.spentTodayUsd(), 0.1, "rejected replay released its spend hold");
+  // Settlement failure path: release frees proof and cap for a retry.
+  await releaseAgentPayment(first.reservation);
+  assert.equal(await store.spentTodayUsd(), 0);
+  const retry = await reserveAgentPayment(
+    cfg,
+    { amountUsd: 0.1, proofId: "proof-wire" },
+    store
+  );
+  assert.ok(retry.ok, "same proof can retry after a released failure");
+  await confirmAgentPayment(retry.reservation);
+  await confirmAgentPayment(retry.reservation); // idempotent
+  assert.equal(await store.spentTodayUsd(), 0.1, "confirm counts exactly once");
+  const replay = await reserveAgentPayment(
+    cfg,
+    { amountUsd: 0.1, proofId: "proof-wire" },
+    store
+  );
+  assert.equal(replay.ok, false, "confirmed proof can never replay");
+});
+
+await ok("reserveAgentPayment: daily cap is the reservation (parallel cannot overshoot)", async () => {
+  const store = createMemoryAgentStore();
+  // cfg daily cap $25, per-call $5: 10 parallel $5 reservations, 5 fit.
+  const results = await Promise.allSettled(
+    Array.from({ length: 10 }, (_, i) =>
+      reserveAgentPayment(
+        cfg,
+        { amountUsd: 5, humanConfirmed: true, proofId: `proof-cap-${i}` },
+        store
+      )
+    )
+  );
+  const okCount = results.filter(
+    (r) => r.status === "fulfilled" && r.value.ok
+  ).length;
+  const capCount = results.filter(
+    (r) =>
+      r.status === "rejected" &&
+      r.reason instanceof GuardrailError &&
+      r.reason.code === "daily_cap"
+  ).length;
+  assert.equal(okCount, 5, "exactly $25 of parallel reservations fit");
+  assert.equal(capCount, 5, "the rest fail daily_cap before settlement");
+  assert.equal(await store.spentTodayUsd(), 25);
+  // A cap-rejected proof was never reserved: it stays usable tomorrow /
+  // after release. (Proofs of rejected attempts are not burned.)
+  const rejectedIdx = results.findIndex((r) => r.status === "rejected");
+  assert.equal(
+    await store.claimProof(`proof-cap-${rejectedIdx}`),
+    true,
+    "cap rejection does not burn the proof"
+  );
 });
 
 /* ---------------- executed split (sweep_settlement) ------------------- */

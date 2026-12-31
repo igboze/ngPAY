@@ -1,34 +1,28 @@
 /**
  * ngPAY Orbit — durable replay + daily-spend store for agent payments.
  *
- * Backend: Cloudflare KV binding `AGENT_STORE` when present (declared in
- * cloudflare.config.ts), otherwise an in-process fallback for local dev
- * with a loud one-time warning. The fallback resets on restart and does
- * not share state across Worker isolates — never rely on it in production.
+ * Backend preference (docs/threat-model.md §5):
+ *   1. Durable Object `AgentStoreDO` (strict atomicity): one global DO
+ *      instance serializes every reserve/confirm/release across all
+ *      Worker isolates and regions. The class is exported from the
+ *      custom Worker entry (`worker/index.ts`, delegating fetch to
+ *      vinext) and declared in `cloudflare.config.ts` `exports`; the
+ *      entry stashes the namespace (`ctx.exports.AgentStoreDO`) into
+ *      `globalThis.__env.AGENT_STORE_DO` for handlers. State machine:
+ *      `src/lib/agent-store-core.ts`; DO host: `worker/agent-store-do.ts`.
+ *   2. Cloudflare KV binding `AGENT_STORE` (fallback): reserve-then-
+ *      confirm with unique reservation ids, earliest-visible-wins,
+ *      append-only spend entries, in-isolate mutex. KV is eventually
+ *      consistent, so simultaneous cross-region requests can still both
+ *      pass inside the propagation window — a documented race, pinned
+ *      by a test. Facilitator settlement is the final replay arbiter.
+ *   3. In-process memory (local dev only, loud warning): resets on
+ *      restart, not shared across isolates. Never rely on it deployed.
  *
- * Atomicity — strongest feasible pattern over KV (docs/threat-model.md):
- * KV has no compare-and-swap and is eventually consistent, and a Durable
- * Object would need a DO class export + migration wired through the
- * vinext/Cloudflare config (entrypoint is `vinext/server/fetch-handler`),
- * which risks breaking deploy. So this store layers:
- *   1. An in-process mutex serializing claim/reserve critical sections
- *      within one isolate (the common concurrent-retry case).
- *   2. Reserve-then-confirm with unique reservation ids in per-reservation
- *      keys (`replay-res:{proofId}:{id}`): earliest visible reservation
- *      wins; losers delete their hold. Confirm writes the final
- *      `replay:{proofId}` claim (7-day TTL); release/expiry frees retries.
- *   3. Spend as append-only per-entry keys (no read-modify-write counter
- *      to clobber): pending reservations count toward the daily cap,
- *      confirm makes them durable, release/expiry frees headroom. After
- *      writing its entry a reserver re-reads the day total and rolls
- *      back if the cap is now exceeded. The legacy `spend:{day}` counter
- *      remains a base amount so pre-existing ledgers are not lost.
- * Remaining race (honest, pinned by a test): two requests in different
- * regions whose KV reads never see each other's writes inside the
- * propagation window can both pass. The facilitator settlement is the
- * final arbiter for replay (a proof cannot settle twice on-chain) and
- * per-call/daily caps bound spend blast radius. Strict atomicity =
- * Durable Object; that is the documented mainnet upgrade path.
+ * Handlers reserve before settlement, confirm on success, release on
+ * failure (src/lib/agent-payments.ts `reserveAgentPayment`), so a failed
+ * settlement neither burns the proof nor eats daily-cap headroom.
+ * Unconfirmed reservations expire (default 10 min >> settlement window).
  */
 
 export interface KvLike {
@@ -40,27 +34,29 @@ export interface KvLike {
   }): Promise<{ keys: { name: string }[]; list_complete?: boolean }>;
 }
 
-export interface ProofReservation {
-  id: string;
-  proofId: string;
-}
+import {
+  AgentStoreCore,
+  assertValidAmount,
+  dayOf,
+  newReservationId,
+  REPLAY_TTL_SECONDS,
+  RESERVATION_TTL_SECONDS,
+  SPEND_ENTRY_TTL_SECONDS,
+  type ProofReservation,
+  type ReserveOptions,
+  type SpendReservation,
+} from "./agent-store-core";
 
-export interface SpendReservation {
-  id: string;
-  amountUsd: number;
-  /** Day bucket (YYYY-MM-DD, UTC) the reservation counts against. */
-  day: string;
-}
-
-export interface ReserveOptions {
-  now?: Date;
-  ttlSeconds?: number;
-}
+export type { ProofReservation, ReserveOptions, SpendReservation };
 
 export interface AgentStore {
-  kind: "kv" | "memory";
+  kind: "durable-object" | "kv" | "memory";
   /** True if this proof id was newly claimed; false if already used. */
-  claimProof(proofId: string, ttlSeconds?: number): Promise<boolean>;
+  claimProof(
+    proofId: string,
+    ttlSeconds?: number,
+    opts?: ReserveOptions
+  ): Promise<boolean>;
   spentTodayUsd(now?: Date): Promise<number>;
   recordSpendUsd(amountUsd: number, now?: Date): Promise<void>;
   /**
@@ -89,31 +85,10 @@ export interface AgentStore {
   releaseSpend(res: SpendReservation): Promise<void>;
 }
 
-const REPLAY_TTL_SECONDS = 7 * 24 * 3600; // >> 120s payment validity window
-const RESERVATION_TTL_SECONDS = 10 * 60;
-const SPEND_ENTRY_TTL_SECONDS = 2 * 24 * 3600;
-const dayOf = (now: Date) => now.toISOString().slice(0, 10);
 const spendEntryPrefix = (day: string) => `spend-entry:${day}:`;
 const spendEntryKey = (day: string, id: string) => `${spendEntryPrefix(day)}${id}`;
 const proofResPrefix = (proofId: string) => `replay-res:${proofId}:`;
 const proofResKey = (proofId: string, id: string) => `${proofResPrefix(proofId)}${id}`;
-
-function newReservationId(): string {
-  const c = globalThis.crypto as Crypto | undefined;
-  if (c && typeof c.randomUUID === "function") return c.randomUUID();
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random()
-    .toString(36)
-    .slice(2)}`;
-}
-
-function assertValidAmount(amountUsd: number, capUsd: number): void {
-  if (!Number.isFinite(amountUsd) || amountUsd <= 0) {
-    throw new RangeError(`amountUsd must be positive and finite, got ${amountUsd}`);
-  }
-  if (!Number.isFinite(capUsd) || capUsd <= 0) {
-    throw new RangeError(`capUsd must be positive and finite, got ${capUsd}`);
-  }
-}
 
 /** Serialize async critical sections per key within this isolate. */
 class KeyedMutex {
@@ -306,10 +281,11 @@ export function createKvAgentStore(kv: KvLike): AgentStore {
       }
     },
 
-    async claimProof(proofId, ttlSeconds = REPLAY_TTL_SECONDS) {
+    async claimProof(proofId, ttlSeconds = REPLAY_TTL_SECONDS, opts = {}) {
       // Reserve + confirm in one step (back-compat for existing callers).
       // The final claim keeps the caller's TTL (default 7 days).
       const res = await store.reserveProof(proofId, {
+        now: opts.now,
         ttlSeconds: Math.min(ttlSeconds, RESERVATION_TTL_SECONDS),
       });
       if (!res) return false;
@@ -424,136 +400,137 @@ export function createKvAgentStore(kv: KvLike): AgentStore {
 }
 
 export function createMemoryAgentStore(): AgentStore {
-  // Single isolate: check-and-set with no await in between is atomic.
-  // Expiry is logical (expiresAt vs the caller's now) to mirror KV store.
-  const proofs = new Map<
-    string,
-    { state: "reserved" | "confirmed"; id: string; expiresAt: number }
-  >();
-  const spendEntries = new Map<string, SpendEntry & { day: string }>();
-
-  const liveProof = (proofId: string, nowMs: number) => {
-    const p = proofs.get(proofId);
-    if (p && p.state === "reserved" && p.expiresAt <= nowMs) {
-      proofs.delete(proofId);
-      return undefined;
-    }
-    return p;
-  };
-  const spentForDay = (day: string, nowMs: number) => {
-    let total = 0;
-    for (const e of spendEntries.values()) {
-      if (e.day !== day || !(e.amountUsd > 0)) continue;
-      if (e.state === "confirmed") total += e.amountUsd;
-      else if ((e.expiresAt ?? 0) > nowMs) total += e.amountUsd;
-    }
-    return total;
-  };
-
-  const store: AgentStore = {
+  // Local-dev fallback only. Same state machine as the Durable Object,
+  // but confined to this isolate: resets on restart, invisible to other
+  // isolates/regions. getAgentStore() warns loudly when this is used.
+  const core = new AgentStoreCore();
+  const nowMs = (opts?: ReserveOptions) => (opts?.now ?? new Date()).getTime();
+  return {
     kind: "memory",
     async reserveProof(proofId, opts = {}) {
-      const now = opts.now ?? new Date();
-      const ttlSeconds = opts.ttlSeconds ?? RESERVATION_TTL_SECONDS;
-      if (liveProof(proofId, now.getTime())) return null;
-      const id = newReservationId();
-      proofs.set(proofId, {
-        state: "reserved",
-        id,
-        expiresAt: now.getTime() + ttlSeconds * 1000,
-      });
-      return { id, proofId };
+      return core.reserveProof(proofId, nowMs(opts), opts.ttlSeconds).reservation;
     },
     async confirmProof(res) {
-      const p = proofs.get(res.proofId);
-      if (p && p.id !== res.id) return false;
-      proofs.set(res.proofId, {
-        state: "confirmed",
-        id: res.id,
-        expiresAt: Date.now() + REPLAY_TTL_SECONDS * 1000,
-      });
-      return true;
+      return core.confirmProof(res, Date.now()).ok;
     },
     async releaseProof(res) {
-      const p = proofs.get(res.proofId);
-      if (p && p.state === "reserved" && p.id === res.id) proofs.delete(res.proofId);
+      core.releaseProof(res);
     },
-    async claimProof(proofId, ttlSeconds = REPLAY_TTL_SECONDS) {
-      if (liveProof(proofId, Date.now())) return false;
-      proofs.set(proofId, {
-        state: "confirmed",
-        id: newReservationId(),
-        expiresAt: Date.now() + ttlSeconds * 1000,
-      });
-      return true;
+    async claimProof(proofId, ttlSeconds = REPLAY_TTL_SECONDS, opts = {}) {
+      return core.claimProof(proofId, nowMs(opts), ttlSeconds).ok;
     },
     async spentTodayUsd(now = new Date()) {
-      return spentForDay(dayOf(now), now.getTime());
+      return core.spentTodayUsd(dayOf(now), now.getTime());
     },
     async recordSpendUsd(amountUsd, now = new Date()) {
-      if (!(amountUsd > 0)) return;
-      const id = newReservationId();
-      spendEntries.set(id, {
-        amountUsd,
-        state: "confirmed",
-        reservationId: id,
-        createdAt: now.getTime(),
-        day: dayOf(now),
-      });
+      core.recordSpendUsd(amountUsd, now.getTime());
     },
     async reserveSpend(amountUsd, capUsd, opts = {}) {
-      assertValidAmount(amountUsd, capUsd);
-      const now = opts.now ?? new Date();
-      const ttlSeconds = opts.ttlSeconds ?? RESERVATION_TTL_SECONDS;
-      const day = dayOf(now);
-      if (amountUsd > capUsd) return null;
-      if (spentForDay(day, now.getTime()) + amountUsd > capUsd) return null;
-      const id = newReservationId();
-      spendEntries.set(id, {
-        amountUsd,
-        state: "pending",
-        reservationId: id,
-        createdAt: now.getTime(),
-        expiresAt: now.getTime() + ttlSeconds * 1000,
-        day,
-      });
-      return { id, amountUsd, day };
+      return core.reserveSpend(amountUsd, capUsd, nowMs(opts), opts.ttlSeconds)
+        .reservation;
     },
     async confirmSpend(res) {
-      const e = spendEntries.get(res.id);
-      if (e) {
-        e.state = "confirmed";
-        delete e.expiresAt;
-      } else {
-        spendEntries.set(res.id, {
-          amountUsd: res.amountUsd,
-          state: "confirmed",
-          reservationId: res.id,
-          createdAt: Date.now(),
-          day: res.day,
-        });
-      }
-      return true;
+      return core.confirmSpend(res, Date.now()).ok;
     },
     async releaseSpend(res) {
-      const e = spendEntries.get(res.id);
-      if (e && e.state === "pending") spendEntries.delete(res.id);
+      core.releaseSpend(res);
     },
   };
-  return store;
+}
+
+/**
+ * RPC surface of the AgentStoreDO Durable Object (worker/agent-store-do.ts).
+ * Plain serializable args; `nowMs` omitted = the DO's own clock is
+ * authoritative for expiry, so isolate clock skew cannot extend holds.
+ */
+export interface AgentStoreDoStub {
+  reserveProof(
+    proofId: string,
+    ttlSeconds?: number,
+    nowMs?: number
+  ): Promise<ProofReservation | null>;
+  confirmProof(res: ProofReservation, nowMs?: number): Promise<boolean>;
+  releaseProof(res: ProofReservation): Promise<void>;
+  claimProof(proofId: string, ttlSeconds?: number, nowMs?: number): Promise<boolean>;
+  spentTodayUsd(nowMs?: number): Promise<number>;
+  recordSpendUsd(amountUsd: number, nowMs?: number): Promise<void>;
+  reserveSpend(
+    amountUsd: number,
+    capUsd: number,
+    ttlSeconds?: number,
+    nowMs?: number
+  ): Promise<SpendReservation | null>;
+  confirmSpend(res: SpendReservation, nowMs?: number): Promise<boolean>;
+  releaseSpend(res: SpendReservation): Promise<void>;
+}
+
+export interface DurableObjectNamespaceLike {
+  idFromName(name: string): unknown;
+  get(id: unknown): AgentStoreDoStub;
+}
+
+/**
+ * Strictly-atomic store backed by one global Durable Object instance.
+ * A single instance is intentional: agent-payment volume is low, and one
+ * serializer makes replay + daily-cap arbitration trivially correct
+ * across every isolate/region. Shard by day only if volume ever demands
+ * it (proofs would still need a global home).
+ *
+ * The stub is created per operation and the namespace re-resolved per
+ * operation: Workers I/O objects (DO stubs, ctx.exports factories) are
+ * bound to the request that created them and throw "Cannot perform I/O
+ * on behalf of a different request" when cached across requests in an
+ * isolate (verified in workerd via Miniflare).
+ */
+export function createDurableObjectAgentStore(
+  nsOrResolver:
+    | DurableObjectNamespaceLike
+    | (() => DurableObjectNamespaceLike | null)
+): AgentStore {
+  const getStub = (): AgentStoreDoStub => {
+    const ns =
+      typeof nsOrResolver === "function" ? nsOrResolver() : nsOrResolver;
+    if (!ns) throw new Error("AgentStoreDO namespace is not available");
+    return ns.get(ns.idFromName("ngpay-agent-store-v1"));
+  };
+  const nowMs = (opts?: ReserveOptions) => opts?.now?.getTime();
+  return {
+    kind: "durable-object",
+    reserveProof: (proofId, opts = {}) =>
+      getStub().reserveProof(proofId, opts.ttlSeconds, nowMs(opts)),
+    confirmProof: (res) => getStub().confirmProof(res),
+    releaseProof: (res) => getStub().releaseProof(res),
+    claimProof: (proofId, ttlSeconds = REPLAY_TTL_SECONDS, opts = {}) =>
+      getStub().claimProof(proofId, ttlSeconds, nowMs(opts)),
+    spentTodayUsd: (now) => getStub().spentTodayUsd(now?.getTime()),
+    recordSpendUsd: (amountUsd, now) =>
+      getStub().recordSpendUsd(amountUsd, now?.getTime()),
+    reserveSpend: (amountUsd, capUsd, opts = {}) =>
+      getStub().reserveSpend(amountUsd, capUsd, opts.ttlSeconds, nowMs(opts)),
+    confirmSpend: (res) => getStub().confirmSpend(res),
+    releaseSpend: (res) => getStub().releaseSpend(res),
+  };
 }
 
 let cached: AgentStore | null = null;
 let warned = false;
 
-function resolveKvBinding(): KvLike | null {
+function bindingCandidates(name: string): unknown[] {
   const g = globalThis as Record<string, unknown>;
-  const candidates: unknown[] = [
-    g.AGENT_STORE,
-    (g.__env as Record<string, unknown> | undefined)?.AGENT_STORE,
-    (g.env as Record<string, unknown> | undefined)?.AGENT_STORE,
+  return [
+    g[name],
+    (g.__env as Record<string, unknown> | undefined)?.[name],
+    (g.env as Record<string, unknown> | undefined)?.[name],
   ];
-  for (const c of candidates) {
+}
+
+/**
+ * Resolve the shared `AGENT_STORE` KV binding, if present. Exported so
+ * sibling durable stores (sweep recovery) use the same binding instead of
+ * re-implementing binding discovery. Null = no binding (local dev).
+ */
+export function resolveAgentStoreKvBinding(): KvLike | null {
+  for (const c of bindingCandidates("AGENT_STORE")) {
     if (
       c &&
       typeof c === "object" &&
@@ -566,21 +543,59 @@ function resolveKvBinding(): KvLike | null {
   return null;
 }
 
-/** Singleton store: KV binding if present, else warned in-process fallback. */
+function resolveDoNamespace(): DurableObjectNamespaceLike | null {
+  // Stashed by worker/index.ts from ctx.exports.AgentStoreDO (the
+  // cf/config way to reach this Worker's own DO export), or an explicit
+  // AGENT_STORE_DO env binding if one is ever declared.
+  for (const c of bindingCandidates("AGENT_STORE_DO")) {
+    // Note: ctx.exports.<Class> is a function object with namespace
+    // methods (verified in workerd via Miniflare), not a plain object.
+    if (
+      c &&
+      (typeof c === "object" || typeof c === "function") &&
+      typeof (c as DurableObjectNamespaceLike).idFromName === "function" &&
+      typeof (c as DurableObjectNamespaceLike).get === "function"
+    ) {
+      return c as DurableObjectNamespaceLike;
+    }
+  }
+  return null;
+}
+
+const KIND_RANK: Record<AgentStore["kind"], number> = {
+  memory: 0,
+  kv: 1,
+  "durable-object": 2,
+};
+
+/**
+ * Singleton store: Durable Object > KV > warned in-process fallback.
+ * Re-resolves until the best backend is found, so an early call before
+ * the Worker entry stashed bindings cannot pin the isolate to the
+ * memory fallback for its whole lifetime. Never downgrades.
+ */
 export function getAgentStore(): AgentStore {
-  if (cached) return cached;
-  const kv = resolveKvBinding();
+  if (cached && cached.kind === "durable-object") return cached;
+  if (resolveDoNamespace()) {
+    // Resolver form: namespace + stub are re-acquired per operation
+    // (Workers I/O objects cannot cross requests; see above).
+    cached = createDurableObjectAgentStore(() => resolveDoNamespace());
+    return cached;
+  }
+  if (cached && KIND_RANK[cached.kind] >= KIND_RANK.kv) return cached;
+  const kv = resolveAgentStoreKvBinding();
   if (kv) {
     cached = createKvAgentStore(kv);
-  } else {
-    if (!warned) {
-      warned = true;
-      console.warn(
-        "[ngpay] AGENT_STORE KV binding not found — replay/spend store is IN-PROCESS ONLY (resets on restart, not shared across isolates). Create the KV namespace and bind it as AGENT_STORE before production use. See docs/x402-mcp.md."
-      );
-    }
-    cached = createMemoryAgentStore();
+    return cached;
   }
+  if (cached) return cached;
+  if (!warned) {
+    warned = true;
+    console.warn(
+      "[ngpay] No AgentStoreDO namespace or AGENT_STORE KV binding found — replay/spend store is IN-PROCESS ONLY (resets on restart, not shared across isolates). This is local-dev only; deployed Workers must run via worker/index.ts with the DO export declared in cloudflare.config.ts. See docs/x402-mcp.md."
+    );
+  }
+  cached = createMemoryAgentStore();
   return cached;
 }
 

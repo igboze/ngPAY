@@ -51,8 +51,10 @@ AI agent ──MCP tools/list, tools/call──────────► /api/
   SEP-41 asset, `payTo`, `areFeesSponsored: true`).
 - Paid retry carries `PAYMENT-SIGNATURE` (base64 `PaymentPayload` with the
   signed Soroban authorization entry, per the Stellar exact scheme).
-- Server verifies + settles via the facilitator, replay-checks the proof
-  (one proof = one delivery, `409 replay_rejected` on reuse), then returns
+- Server reserves cap headroom + the proof in the agent store (one
+  proof = one delivery, `409 replay_rejected` on reuse), verifies +
+  settles via the facilitator, confirms the reservation (releases it on
+  any settlement failure), then returns
   the resource and a receipt: USD + NGN amount, wallet/savings/spend split,
   tx hash + explorer link (facilitator mode), in body and `PAYMENT-RESPONSE`.
 - Guardrails run before settlement: caps, allowlist, confirm threshold
@@ -156,6 +158,119 @@ settle via the x402 handler — they invoke `deposit_muxed` directly, so
 their split is already executed on-chain in that tx and their results say
 `settlement: "executed_split"`, `settlementMethod: "deposit_muxed"`.
 
+### Sweep recovery (stranded settlements)
+
+A settled payment whose sweep fails, is unconfirmed, or cannot run yet
+(`NGPAY_SETTLER_SECRET` unset) leaves the amount sitting in the router.
+That state is now persisted and retryable instead of living only in
+receipt wording (`src/lib/sweep-recovery.ts`):
+
+- **Record:** one per settlement, keyed by the idempotent
+  `settlementRef`, stored in the same `AGENT_STORE` KV binding as
+  replay/spend state (`sweep-recovery:<ref>` keys). Without the KV
+  binding it falls back to in-process memory with a loud warning —
+  receipts and the admin endpoint label this (`storeKind: "memory"`,
+  `durable: false`); memory records reset on restart and are **not**
+  durable. Pending records have no TTL (stranded funds must not silently
+  expire); terminal records self-clean after 90 days.
+- **Lifecycle:** `pending` → `recovered` (sweep tx confirmed, breakdown
+  stored) or `already_swept` (contract error #10 — the ref was swept
+  before; a terminal success state, not an error). Terminal states never
+  regress, and a ref's link/asset/amount/router binding is immutable:
+  conflicting parameters for an existing ref are refused (`409`), never
+  overwritten. The x402 handler records pending on
+  `settler_not_configured` / `sweep_failed` / `sweep_unconfirmed` after
+  settlement (deriving the ref itself when the settler is unconfigured)
+  and marks recovered/already_swept on success. Mock mode, no-link, and
+  missing-settlement-tx results record nothing — there is no sweepable
+  stranded settlement to track. Recording never blocks delivery.
+- **Retry safety:** every retry reuses the **same** `settlementRef`, so
+  the contract's idempotency record makes double-pay impossible;
+  concurrent retries resolve to one sweep plus `already_swept` for the
+  rest. Config refusals (settler unset, mainnet) leave the record
+  pending and do not consume an attempt.
+- **Automatic retry (bounded):** after a paid x402 request's own sweep
+  handling, the handler opportunistically retries at most **one** older
+  pending record — oldest first, 60s cooldown since its last attempt,
+  max 10 auto attempts (a permanently failing record must not burn a
+  sweep on every payment), only when the settler is configured. Failure
+  never affects the current request; the honest cost is added latency on
+  that request when a retry reaches the invoker, which is why unpaid
+  `402` challenges never trigger it. Disable with
+  `SWEEP_RECOVERY_AUTO_RETRY=false`. The admin endpoint below is the
+  primary, operator-driven path; auto-retry is opportunistic healing.
+- **Admin endpoint (operator only, never public):**
+  `GET /api/admin/sweep-recovery?status=pending|recovered|already_swept|all`
+  lists records + counts + store durability;
+  `POST /api/admin/sweep-recovery` with
+  `{"action":"retry","settlementRef":"…"}` retries one stored record,
+  `{"action":"retry_all","limit":5}` retries the oldest pending
+  (limit capped at 10, sequential),
+  `{"action":"recover","settlementRef":"…","linkId":"1002","asset":"C…","amountAtomic":"1000000","settlementTxHash":"…"}`
+  recovers with explicit parameters (for settlements that predate record
+  persistence: records the binding, then retries), and
+  `{"action":"record", …same params}` persists a pending record without
+  sweeping yet. Auth is `Authorization: Bearer <NGPAY_ADMIN_API_KEY>` —
+  a dedicated key, **fail-closed**: unset → `503
+  admin_auth_not_configured` for every request, wrong → `401`. There is
+  no public-reads opt-in. Rate limited per IP/key
+  (`ADMIN_RATE_LIMIT_PER_MINUTE`, default 30). Authorized well-formed
+  requests return `200` with the outcome in the body (`executed`,
+  `terminal`, `reason`, record) — including `settler_not_configured`,
+  where the record stays pending; validation → `400`, unknown ref →
+  `404`, binding conflict → `409`.
+
+Setup (owner, Windows PowerShell in the repo folder; values go in secret
+stores, never in git):
+
+```powershell
+npx wrangler secret put NGPAY_ADMIN_API_KEY --name ngpay-orbit
+npx wrangler secret put NGPAY_SETTLER_SECRET --name ngpay-orbit
+npm run deploy:vinext
+```
+
+`NGPAY_SETTLER_SECRET` must be the secret matching the on-chain settler
+`GA4ZB6TCQ7EPWYKIWWFFEHGTIIWTLO5EG775QDJ7OULMUAEYDYWCPIA6`; recovery
+executes only after deploy, through that Worker secret. Pick a long
+random admin key, distinct from `MCP_API_KEY` and the settler secret.
+
+#### Known stranded settlement (recover after deploy)
+
+One settlement predates record persistence, so it exists on-chain and in
+this document only — no production record is seeded for it. Recover it
+with explicit parameters once the endpoint is deployed with both secrets
+set:
+
+- Settlement tx `0550ffcadc44468e949da792d2633128d4a905e8caf005991066ff511904fd1d`
+  (0.10 USDC into router `CBRYSXECPK33JX227ETAXRY73HCTCQD2VGMZSYPVJG6HPNTGNPB5VYBP`)
+- `settlementRef` `d7fe0a3e2a0d01310c04181273ecd0accfe95e5a76c8b5d7f49947c85d75d590`
+  (exactly the deterministic derivation for this settlement)
+- Link `1002`, asset USDC SAC
+  `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA`,
+  amount `1000000` atomic (0.10 USDC)
+- Simulated against Stellar Testnet RPC 2026-12-30 (simulation only,
+  nothing signed or submitted; source = settler
+  `GA4ZB6TCQ7EPWYKIWWFFEHGTIIWTLO5EG775QDJ7OULMUAEYDYWCPIA6`, latest
+  ledger `6522848`): `sweep_settlement` simulation **succeeded** with
+  breakdown wallet `600000` / savings `250000` / spend `150000` atomic,
+  one auth entry (settler signature required at submission). The router's
+  USDC balance at simulation time was `2000000` atomic (0.20 USDC) —
+  more than this one settlement — so reconcile for other stranded
+  settlements before and after recovering this one; do not assume this
+  record is the only stranded amount.
+
+Recovery call (Windows PowerShell; paste your admin key at the prompt):
+
+```powershell
+$adminKey = Read-Host "NGPAY_ADMIN_API_KEY"
+curl.exe -X POST "https://ngpay-orbit.igbozeigboze.workers.dev/api/admin/sweep-recovery" -H "Authorization: Bearer $adminKey" -H "content-type: application/json" -d '{"action":"recover","settlementRef":"d7fe0a3e2a0d01310c04181273ecd0accfe95e5a76c8b5d7f49947c85d75d590","linkId":"1002","asset":"CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA","amountAtomic":"1000000","settlementTxHash":"0550ffcadc44468e949da792d2633128d4a905e8caf005991066ff511904fd1d"}'
+curl.exe "https://ngpay-orbit.igbozeigboze.workers.dev/api/admin/sweep-recovery?status=all" -H "Authorization: Bearer $adminKey"
+```
+
+Success is `executed: true` with a sweep tx hash (or `terminal: true` /
+`already_swept` if it was swept in the meantime — also success). Verify
+the link destinations' USDC balances moved +0.06 / +0.025 / +0.015.
+
 ## MCP server
 
 Tools: `fx_guard_status`, `quote_fx`, `list_links`, `get_link`,
@@ -225,7 +340,7 @@ dependency) to keep the prototype auditable; migrating to the official
 | Env | Default | Meaning |
 |---|---|---|
 | `AGENT_MAX_PER_CALL_USD` | 5 | Hard per-call cap for agent payments |
-| `AGENT_MAX_DAILY_USD` | 25 | Daily cap (durable ledger in AGENT_STORE KV when bound) |
+| `AGENT_MAX_DAILY_USD` | 25 | Daily cap (hard cap via AgentStoreDO; KV/memory fallback) |
 | `MCP_API_KEY` | (unset = writes disabled) | Bearer key for MCP HTTP; server-only secret |
 | `MCP_PUBLIC_READS` | false | Allow unauthenticated MCP read tools |
 | `MCP_RATE_LIMIT_PER_MINUTE` | 60 | Per IP/key MCP HTTP limit (per isolate) |
@@ -236,6 +351,9 @@ dependency) to keep the prototype auditable; migrating to the official
 | `AGENT_ALLOWLIST_RECIPIENTS` | (any) | Comma-separated recipient addresses |
 | `NGPAY_SETTLER_SECRET` | (unset = allocation-only) | Server-only settler key (`S...`) for executed split sweep; testnet only, must match on-chain `set_settler` |
 | `NEXT_PUBLIC_NGPAY_ROUTER_CONTRACT_ID` | deployed router | Router `C...` id; update when the sweep-capable router is redeployed |
+| `NGPAY_ADMIN_API_KEY` | (unset = admin endpoint disabled) | Bearer key for `/api/admin/sweep-recovery`; server-only secret, fail-closed, never public |
+| `ADMIN_RATE_LIMIT_PER_MINUTE` | 30 | Per IP/key admin endpoint limit (per isolate) |
+| `SWEEP_RECOVERY_AUTO_RETRY` | true | Bounded opportunistic retry of oldest pending sweep on paid x402 requests; `false` disables |
 
 Testnet-only is enforced in code: mainnet network config or a non-testnet
 facilitator URL is refused. Demo-signer actions are ephemeral testnet
@@ -251,7 +369,13 @@ the accounts.
 
 ```bash
 npm run test:agent   # 402 challenge, caps, replay, split conservation,
-                     # mock verify, facilitator client (injected fetch)
+                     # mock verify, facilitator client (injected fetch),
+                     # reserve→confirm/release wiring; chains
+                     # test:recovery so it cannot be skipped
+npm run test:store   # reservation semantics + parallel-claim/spend
+                     # concurrency on DO-simulated, KV and memory stores
+npm run test:recovery # sweep-recovery lifecycle, admin auth fail-closed,
+                     # retry success/failure/already-swept (injected invoker)
 ```
 
 ## Mainnet path (owner decisions)
@@ -264,8 +388,10 @@ npm run test:agent   # 402 challenge, caps, replay, split conservation,
    Mainnet would additionally need a custody design for the settler key
    (HSM/KMS, rotation, monitoring) — the current hot-key model is
    testnet-only.
-3. ~~Durable spend ledger + replay store~~ — done via `AGENT_STORE` KV
-   binding (see below); Durable Object upgrade for strict atomicity.
+3. ~~Durable spend ledger + replay store~~ — done: `AgentStoreDO`
+   Durable Object for strict atomicity (see below), KV fallback.
+   Live only after the first deploy carrying the DO export creates the
+   namespace and the parallel-payment check above passes.
 4. ~~MCP HTTP auth, rate limiting~~ — done (Bearer key, fail-closed
    writes, per-IP/key limits); hosting/domain remains.
 5. Cap defaults and confirm thresholds for real money; compliance review.
@@ -277,14 +403,46 @@ npm run test:agent   # 402 challenge, caps, replay, split conservation,
 - MCP TypeScript SDK: https://ts.sdk.modelcontextprotocol.io/v2/get-started/first-server.html
 
 
-## Durable replay + spend store (AGENT_STORE KV)
+## Durable replay + spend store (Durable Object, KV fallback)
 
-Replay claims and the daily spend ledger live in Cloudflare KV when the
-`AGENT_STORE` binding is present (declared in `cloudflare.config.ts`);
-otherwise the server falls back to an in-process store and logs a loud
-warning — that fallback resets on restart and is local-dev only.
+Replay claims and the daily spend ledger are arbitrated by the
+**`AgentStoreDO` Durable Object** — one global instance serializes every
+reserve/confirm/release across all Worker isolates and regions, so the
+daily cap is a hard cap and one proof unlocks exactly one delivery, even
+under parallel requests. Wiring:
 
-One-time setup (Windows PowerShell, in the repo folder):
+- `worker/index.ts` is the Worker entry: it delegates fetch to
+  `vinext/server/fetch-handler` (vinext's documented custom-worker
+  pattern) and re-exports the DO class — a DO class must be exported
+  from the entry module. It also stashes the request bindings
+  (`globalThis.__env`, including the DO namespace from
+  `ctx.exports.AgentStoreDO`) where route handlers can reach them.
+- `cloudflare.config.ts` declares
+  `exports: { AgentStoreDO: exports.durableObject({ storage: "sqlite" }) }`.
+  **First deploy with this config creates the namespace** (the cf
+  tooling generates the migration). Renaming the class afterwards
+  requires a `state: "renamed"` export entry — do not rename casually.
+- State machine: `src/lib/agent-store-core.ts` (synchronous, shared
+  with the memory fallback); DO host: `worker/agent-store-do.ts`;
+  client + backend selection: `src/lib/agent-store.ts`
+  (Durable Object > KV > in-process memory).
+
+Handlers reserve before settlement and confirm/release after
+(`reserveAgentPayment` in `src/lib/agent-payments.ts`): x402 holds
+daily-cap headroom + the payment proof, MCP `pay_link` /
+`create_payment_link` hold cap headroom. A failed settlement releases
+both — the proof is not burned and cap headroom is not eaten.
+Unconfirmed holds expire after 10 minutes (>> settlement window).
+
+Fallbacks, honestly labelled: if the DO namespace is unavailable, the
+`AGENT_STORE` KV binding is used with reserve-then-confirm
+(earliest-visible-wins, append-only spend entries). KV is eventually
+consistent, so simultaneous cross-region requests could both pass
+inside the propagation window — facilitator settlement remains the
+final replay arbiter there. With neither binding, an in-process store
+is used with a loud warning: local-dev only, resets on restart. The KV
+binding also still serves pilot signups. One-time KV setup (Windows
+PowerShell, in the repo folder):
 
 ```powershell
 npx wrangler kv namespace create AGENT_STORE
@@ -292,13 +450,14 @@ npx wrangler kv namespace create AGENT_STORE
 
 Take the namespace id it prints and record it in your Cloudflare/wrangler
 configuration for the `AGENT_STORE` binding, then redeploy
-(`npm run deploy:vinext`). Keys: `replay:<proofId>` (7-day TTL, far beyond
-the 120s payment validity window) and `spend:<yyyy-mm-dd>` (daily USD
-ledger, 2-day TTL).
+(`npm run deploy:vinext`). KV keys: `sweep-recovery:<settlementRef>`
+(pending sweep records, no TTL while pending; see "Sweep recovery" above)
+plus, on the KV fallback path only, `replay:<proofId>` and
+`spend:<yyyy-mm-dd>`.
 
-Honest caveat: KV is eventually consistent, so a replay claim is
-atomic-enough, not strictly atomic — simultaneous requests in different
-regions could both observe "unclaimed" inside the propagation window.
-Facilitator settlement is the final arbiter (a proof cannot settle twice
-on-chain) and caps bound the blast radius. A Durable Object gives strict
-atomicity and is the documented upgrade before mainnet value.
+Cutover note: the DO starts empty. Replay claims/spend recorded in KV
+before the first DO deploy are not migrated — deploy in a quiet window;
+the exposure is bounded by the 120s payment validity window (replay)
+and one day's cap accounting (spend). Verify after deploy: parallel
+same-proof payments return one `200` and the rest `409 replay_rejected`,
+and parallel payments cannot exceed `AGENT_MAX_DAILY_USD`.

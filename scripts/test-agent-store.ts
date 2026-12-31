@@ -4,16 +4,24 @@
  *
  * Covers reserve-then-confirm for replay proofs and daily spend over a
  * fake Cloudflare KV (get/put/delete/list), the legacy-key compatibility
- * path, the no-list degraded fallback, the in-process memory store, and
- * one explicitly-labelled KNOWN LIMITATION: under stale KV reads the
+ * path, the no-list degraded fallback, the in-process memory store, the
+ * Durable Object store (simulated single-instance serialization over
+ * the same AgentStoreCore the real DO hosts, with delayed persistence),
+ * parallel-claim / parallel-spend concurrency on every backend, and one
+ * explicitly-labelled KNOWN LIMITATION: under stale KV reads the
  * eventual-consistency race remains (see docs/threat-model.md).
  */
 import assert from "node:assert";
 import {
+  createDurableObjectAgentStore,
   createKvAgentStore,
   createMemoryAgentStore,
+  type AgentStore,
+  type AgentStoreDoStub,
+  type DurableObjectNamespaceLike,
   type KvLike,
 } from "../src/lib/agent-store";
+import { AgentStoreCore } from "../src/lib/agent-store-core";
 
 let passed = 0;
 async function ok(name: string, fn: () => void | Promise<void>) {
@@ -58,10 +66,19 @@ await ok("kv replay: claim once-only, distinct proofs independent", async () => 
 
 await ok("kv replay: reservation blocks, release frees, confirm is final", async () => {
   const store = createKvAgentStore(fakeKv());
-  const first = await store.reserveProof("proof-r", { now: DAY });
+  // Long TTL: claimProof below uses the real clock, so a default-TTL hold
+  // anchored at the fixed DAY would already be expired when this test
+  // runs more than 10 minutes after DAY (time-bomb fixed 2026-12-30).
+  const first = await store.reserveProof("proof-r", {
+    now: DAY,
+    ttlSeconds: 30 * 24 * 3600,
+  });
   assert.ok(first);
   assert.equal(await store.reserveProof("proof-r", { now: DAY }), null);
-  assert.equal(await store.claimProof("proof-r"), false);
+  // Explicit now: the hold is anchored at DAY, so a wall-clock claim
+  // after DAY+10min would (correctly) see it expired — this assertion
+  // must not depend on when the suite runs.
+  assert.equal(await store.claimProof("proof-r", undefined, { now: DAY }), false);
   await store.releaseProof(first);
   const second = await store.reserveProof("proof-r", { now: DAY });
   assert.ok(second);
@@ -243,5 +260,144 @@ await ok(
     );
   }
 );
+
+/* ---------------- concurrency: parallel claims / spend ----------------- */
+/**
+ * Simulated Durable Object namespace: one instance, RPC calls serialized
+ * through a queue (the DO input-gate guarantee), core mutations persisted
+ * to a Map with an artificial delay so any interleaving bug would show.
+ * The real DO (worker/agent-store-do.ts) hosts the same AgentStoreCore.
+ */
+function fakeDoNamespace(): DurableObjectNamespaceLike & {
+  persisted: Map<string, string>;
+} {
+  const persisted = new Map<string, string>();
+  let core = new AgentStoreCore();
+  let chain: Promise<unknown> = Promise.resolve();
+  const run = <T,>(op: () => { writes: { key: string; value: string | null }[] } & T) => {
+    const task = chain.then(async () => {
+      const result = op();
+      // Delayed persistence: if calls could interleave here, parallel
+      // reservations would overshoot — serialization must prevent that.
+      await new Promise((r) => setTimeout(r, Math.random() * 3));
+      for (const w of result.writes) {
+        if (w.value === null) persisted.delete(w.key);
+        else persisted.set(w.key, w.value);
+      }
+      return result;
+    });
+    chain = task.then(
+      () => undefined,
+      () => undefined
+    );
+    return task;
+  };
+  const stub: AgentStoreDoStub = {
+    reserveProof: async (proofId, ttl, nowMs) =>
+      (await run(() => core.reserveProof(proofId, nowMs ?? Date.now(), ttl)))
+        .reservation,
+    confirmProof: async (res, nowMs) =>
+      (await run(() => core.confirmProof(res, nowMs ?? Date.now()))).ok,
+    releaseProof: async (res) => {
+      await run(() => core.releaseProof(res));
+    },
+    claimProof: async (proofId, ttl, nowMs) =>
+      (await run(() => core.claimProof(proofId, nowMs ?? Date.now(), ttl))).ok,
+    spentTodayUsd: async (nowMs) => {
+      const now = nowMs ?? Date.now();
+      return core.spentTodayUsd(new Date(now).toISOString().slice(0, 10), now);
+    },
+    recordSpendUsd: async (amountUsd, nowMs) => {
+      await run(() => core.recordSpendUsd(amountUsd, nowMs ?? Date.now()));
+    },
+    reserveSpend: async (amountUsd, capUsd, ttl, nowMs) =>
+      (await run(() => core.reserveSpend(amountUsd, capUsd, nowMs ?? Date.now(), ttl)))
+        .reservation,
+    confirmSpend: async (res, nowMs) =>
+      (await run(() => core.confirmSpend(res, nowMs ?? Date.now()))).ok,
+    releaseSpend: async (res) => {
+      await run(() => core.releaseSpend(res));
+    },
+  };
+  return {
+    persisted,
+    idFromName: (name) => name,
+    get: () => stub,
+    // Test-only: simulate DO eviction + reload from persisted storage.
+    ...({ _evict: () => { core = AgentStoreCore.fromEntries(persisted); } } as object),
+  } as DurableObjectNamespaceLike & { persisted: Map<string, string> };
+}
+
+async function assertParallelSafety(store: AgentStore, label: string) {
+  // 20 parallel reservations of the same proof: exactly one wins.
+  const proofResults = await Promise.all(
+    Array.from({ length: 20 }, () => store.reserveProof("proof-parallel", { now: DAY }))
+  );
+  const winners = proofResults.filter((r) => r !== null);
+  assert.equal(winners.length, 1, `${label}: exactly one proof reservation wins`);
+  assert.equal(await store.confirmProof(winners[0]!), true);
+  assert.equal(
+    await store.claimProof("proof-parallel", undefined, { now: DAY }),
+    false,
+    `${label}: confirmed proof cannot be re-claimed`
+  );
+
+  // 20 parallel $2 spend reservations against a $25 cap: exactly 12 fit
+  // ($24); the cap is never exceeded, confirmed or pending.
+  const spendResults = await Promise.all(
+    Array.from({ length: 20 }, () => store.reserveSpend(2, 25, { now: DAY }))
+  );
+  const holds = spendResults.filter((r) => r !== null);
+  assert.equal(holds.length, 12, `${label}: 12 x $2 fits the $25 cap, no more`);
+  assert.equal(await store.spentTodayUsd(DAY), 24, `${label}: pending holds count`);
+  await Promise.all(holds.map((h) => store.confirmSpend(h!)));
+  assert.equal(await store.spentTodayUsd(DAY), 24, `${label}: confirm never double-counts`);
+  assert.equal(
+    await store.reserveSpend(2, 25, { now: DAY }),
+    null,
+    `${label}: cap still enforced after parallel confirms`
+  );
+}
+
+await ok("concurrency (durable-object store): parallel claims one wins, spend never exceeds cap", async () => {
+  const store = createDurableObjectAgentStore(fakeDoNamespace());
+  assert.equal(store.kind, "durable-object");
+  await assertParallelSafety(store, "do");
+});
+
+await ok("concurrency (kv store, one isolate): parallel claims one wins, spend never exceeds cap", async () => {
+  await assertParallelSafety(createKvAgentStore(fakeKv()), "kv");
+});
+
+await ok("concurrency (memory store): parallel claims one wins, spend never exceeds cap", async () => {
+  await assertParallelSafety(createMemoryAgentStore(), "memory");
+});
+
+await ok("durable-object core: persisted writes rebuild identical state (eviction reload)", async () => {
+  const ns = fakeDoNamespace() as DurableObjectNamespaceLike & {
+    persisted: Map<string, string>;
+    _evict: () => void;
+  };
+  const store = createDurableObjectAgentStore(ns);
+  const proof = await store.reserveProof("proof-persist", { now: DAY });
+  assert.ok(proof);
+  await store.confirmProof(proof);
+  const hold = await store.reserveSpend(7.5, 25, { now: DAY });
+  assert.ok(hold);
+  await store.confirmSpend(hold);
+  assert.ok(ns.persisted.size >= 2, "mutations were persisted");
+  ns._evict();
+  assert.equal(
+    await store.claimProof("proof-persist", undefined, { now: DAY }),
+    false,
+    "confirmed proof survives reload"
+  );
+  assert.equal(await store.spentTodayUsd(DAY), 7.5, "confirmed spend survives reload");
+  assert.equal(
+    await store.reserveSpend(20, 25, { now: DAY }),
+    null,
+    "cap accounting survives reload"
+  );
+});
 
 console.log(`\n${passed} agent-store tests passed`);
