@@ -187,6 +187,38 @@ export default function JudgePage() {
             ))}
           </ol>
 
+          <div className="flex flex-wrap gap-3 pt-1">
+            <button
+              type="button"
+              onClick={run}
+              disabled={running}
+              className="w-full sm:w-auto min-h-[52px] inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-[#10B981] hover:bg-[#34D399] disabled:opacity-60 text-[#050908] font-bold text-base transition cursor-pointer"
+            >
+              {running ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  Running on Testnet… {elapsed}s
+                </>
+              ) : (
+                <>
+                  <Play className="w-5 h-5" strokeWidth={2} />
+                  Run the split — {amount} test XLM
+                </>
+              )}
+            </button>
+            <Link
+              href="/pay/1001"
+              className="min-h-[52px] inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.12] text-[#F3F7F5] font-semibold text-sm transition"
+            >
+              Open the sample checkout (Testnet) <ArrowRight className="w-4 h-4" />
+            </Link>
+          </div>
+          <p className="text-xs text-[#9FB3AA]" aria-live="polite">
+            {running
+              ? "Funding a fresh Testnet payer and waiting for the ledger to confirm — nothing is claimed until it does."
+              : "Before you click: this usually takes under a minute (a fresh Testnet payer is funded, pays, and waits for ledger confirmation). You can leave this page open and watch it finish."}
+          </p>
+
           {link && (
             <div className="orbit-card rounded-2xl p-5 space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
@@ -197,9 +229,14 @@ export default function JudgePage() {
                   <div className="text-xl font-extrabold text-[#F3F7F5] mt-1">
                     {link.title}
                   </div>
-                  <div className="font-mono text-xs text-[#9FB3AA] break-all mt-1">
-                    {link.muxedAddress}
-                  </div>
+                  <details className="mt-1">
+                    <summary className="cursor-pointer text-xs text-[#9FB3AA] min-h-[44px] flex items-center">
+                      Link address (technical)
+                    </summary>
+                    <div className="font-mono text-xs text-[#9FB3AA] break-all">
+                      {link.muxedAddress}
+                    </div>
+                  </details>
                 </div>
                 <span
                   className={`px-2.5 py-1 rounded-lg font-mono text-[11px] shrink-0 border ${
@@ -234,7 +271,7 @@ export default function JudgePage() {
           )}
 
           {readiness && !readiness.ok && (
-            <p className="text-sm text-[#F59E0B] flex items-start gap-2">
+            <p role="status" className="text-sm text-[#F59E0B] flex items-start gap-2">
               <TriangleAlert className="w-4 h-4 shrink-0 mt-0.5" />
               <span>
                 {readiness.error} {readiness.nextStep}
@@ -242,49 +279,16 @@ export default function JudgePage() {
             </p>
           )}
 
-          <div className="flex flex-wrap gap-3 pt-1">
-            <button
-              type="button"
-              onClick={run}
-              disabled={running}
-              className="w-full sm:w-auto min-h-[52px] inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-[#10B981] hover:bg-[#34D399] disabled:opacity-60 text-[#050908] font-bold text-base transition cursor-pointer"
-            >
-              {running ? (
-                <>
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                  Running on Testnet… {elapsed}s
-                </>
-              ) : (
-                <>
-                  <Play className="w-5 h-5" strokeWidth={2} />
-                  Run the split — {amount} test XLM
-                </>
-              )}
-            </button>
-            <Link
-              href="/pay/1001"
-              className="min-h-[52px] inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.12] text-[#F3F7F5] font-semibold text-sm transition"
-            >
-              Open checkout #1001 <ArrowRight className="w-4 h-4" />
-            </Link>
-          </div>
-          {running && (
-            <p className="text-xs text-[#9FB3AA]">
-              Funding a fresh Testnet payer, submitting deposit_muxed, and
-              waiting for RPC confirmation. This usually takes under a minute;
-              nothing is claimed until the ledger confirms it.
-            </p>
-          )}
         </div>
       </section>
 
       {error && (
-        <section className="glass-panel rounded-2xl p-5 sm:p-6 space-y-3 border-[#F59E0B]/30">
+        <section aria-live="polite" className="glass-panel rounded-2xl p-5 sm:p-6 space-y-3 border-[#F59E0B]/30">
           <div className="flex items-start gap-2.5">
             <TriangleAlert className="w-5 h-5 text-[#F59E0B] shrink-0 mt-0.5" />
             <div className="space-y-1">
               <h2 className="font-bold text-[#F3F7F5]">
-                Split not executed{error.code ? ` · ${error.code}` : ""}
+                The split did not go through
               </h2>
               <p className="text-sm text-[#9FB3AA]">{error.error}</p>
               {error.nextStep && (
@@ -292,6 +296,14 @@ export default function JudgePage() {
               )}
             </div>
           </div>
+          {error.code && (
+            <details className="text-xs text-[#9FB3AA]">
+              <summary className="cursor-pointer min-h-[44px] flex items-center font-semibold text-[#F3F7F5]">
+                Technical details
+              </summary>
+              <p className="font-mono pb-1">Error code: {error.code}</p>
+            </details>
+          )}
           {error.tx && (
             <a
               href={error.tx.explorerUrl}
@@ -314,7 +326,7 @@ export default function JudgePage() {
       )}
 
       {result && (
-        <section className="orbit-card rounded-3xl p-5 sm:p-8 space-y-6">
+        <section aria-live="polite" className="orbit-card rounded-3xl p-5 sm:p-8 space-y-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-1">
               <div className="mono-label text-[#34D399] flex items-center gap-1.5">
@@ -324,6 +336,14 @@ export default function JudgePage() {
               <h2 className="text-2xl sm:text-3xl font-extrabold text-[#F3F7F5]">
                 {fmtXlm(result.amountXlm)} arrived already split.
               </h2>
+              <p className="text-sm text-[#9FB3AA]">
+                In plain terms: one payment of {fmtXlm(result.amountXlm)} of
+                free test money arrived, and instead of landing in one place
+                it was automatically divided — {fmtXlm(result.split.wallet.xlm)}{" "}
+                to Wallet, {fmtXlm(result.split.savings.xlm)} to Savings, and{" "}
+                {fmtXlm(result.split.spend.xlm)} to Spend — in a single
+                transaction, with no manual sorting afterwards.
+              </p>
               <p className="text-sm text-[#9FB3AA]">
                 Don&apos;t trust the screenshot. Check the ledger.
               </p>
@@ -414,6 +434,15 @@ export default function JudgePage() {
             <span className="font-mono">{shortenStellar(result.payer, 6)}</span>{" "}
             — {result.payerLabel}.
           </p>
+          <button
+            type="button"
+            onClick={run}
+            disabled={running}
+            className="min-h-[48px] inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#10B981] hover:bg-[#34D399] disabled:opacity-60 text-[#050908] font-bold text-sm cursor-pointer transition"
+          >
+            <Play className="w-4 h-4" strokeWidth={2} />
+            Run it again
+          </button>
         </section>
       )}
 

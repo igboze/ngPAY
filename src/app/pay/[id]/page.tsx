@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
@@ -60,6 +60,7 @@ interface LinkCheckoutData {
     split_yield_bps: number;
     split_spend_bps: number;
     active: boolean;
+    asset?: string;
   };
 }
 
@@ -93,8 +94,8 @@ export default function PayLinkCheckoutPage() {
   const [actionError, setActionError] = useState<HumanError | null>(null);
 
   // Primary fiat amount input (remembered currency USD or NGN)
-  const [fiatInput, setFiatInput] = useState<string>("5");
-  const [inputInitialized, setInputInitialized] = useState(false);
+  const [fiatInput, setFiatInput] = useState<string>("");
+  const amountInitForRef = useRef<string | null>(null);
 
   const [showNoWalletGuide, setShowNoWalletGuide] = useState(false);
   const [confirmMode, setConfirmMode] = useState<"wallet" | "demo" | null>(null);
@@ -108,12 +109,6 @@ export default function PayLinkCheckoutPage() {
     split?: { to_wallet?: string; to_yield?: string; to_spend?: string };
   } | null>(null);
 
-  useEffect(() => {
-    if (!inputInitialized) {
-      setFiatInput(currency === "NGN" ? "5000" : "5");
-      setInputInitialized(true);
-    }
-  }, [currency, inputInitialized]);
 
   const handleCurrencyChange = (next: FiatCurrency) => {
     if (next === currency) return;
@@ -310,16 +305,63 @@ export default function PayLinkCheckoutPage() {
   const targetXlm = link ? fromStroops(link.target_amount) : 0;
   const fundedXlm = link ? fromStroops(link.funded_amount) : 0;
   const pct = targetXlm > 0 ? Math.min(100, (fundedXlm / targetXlm) * 100) : 0;
+  const assetKind: "USDC" | "XLM" | null = !link?.asset
+    ? null
+    : link.asset === STELLAR_CONFIG.assets.usdcSac
+    ? "USDC"
+    : link.asset === STELLAR_CONFIG.assets.xlmSac
+    ? "XLM"
+    : null;
+  const remainingUnits = Math.max(0, targetXlm - fundedXlm);
+  const fullyPaid = targetXlm > 0 && fundedXlm >= targetXlm;
+  const partlyPaid = fundedXlm > 0 && !fullyPaid;
+  // Fiat value of the remaining goal, in the payer's chosen currency.
+  const remainingFiat =
+    assetKind === "USDC"
+      ? currency === "NGN"
+        ? remainingUnits * ngnPerUsd
+        : remainingUnits
+      : currency === "NGN"
+      ? remainingUnits * xlmUsd * ngnPerUsd
+      : remainingUnits * xlmUsd;
+  const payInFull = () => {
+    if (remainingFiat > 0) {
+      setFiatInput(
+        currency === "NGN"
+          ? String(Math.round(remainingFiat))
+          : remainingFiat.toFixed(2)
+      );
+    }
+  };
   const presets = currency === "NGN" ? [2500, 10000, 50000] : [2, 10, 25];
+
+  // Default the amount to what's left of the goal, once per link.
+  useEffect(() => {
+    if (!link || amountInitForRef.current === link.id) return;
+    amountInitForRef.current = link.id;
+    if (remainingFiat > 0) {
+      setFiatInput(
+        currency === "NGN"
+          ? String(Math.round(remainingFiat))
+          : remainingFiat.toFixed(2)
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [link?.id]);
 
   return (
     <div className="max-w-2xl mx-auto space-y-5">
-      <Link
-        href="/links"
-        className="inline-flex items-center gap-1.5 text-xs text-[#9FB3AA] hover:text-[#34D399]"
-      >
-        <ArrowLeft className="w-3.5 h-3.5" /> Back to Payment Links
-      </Link>
+      <div className="flex flex-wrap items-center gap-4 text-xs">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1.5 text-[#9FB3AA] hover:text-[#34D399]"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" /> ngPAY Orbit home
+        </Link>
+        <Link href="/about" className="text-[#9FB3AA] hover:text-[#34D399]">
+          How ngPAY Orbit works
+        </Link>
+      </div>
 
       {/* Loading Skeleton so first paint never looks empty/broken */}
       {loading && (
@@ -418,11 +460,11 @@ export default function PayLinkCheckoutPage() {
             <div className="rounded-2xl bg-[#050908]/85 border border-white/[0.08] p-4 space-y-2.5 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[#9FB3AA] font-medium">
-                  Payment recipient
+                  You&apos;re paying the owner of this link
                 </span>
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F59E0B]/12 border border-[#F59E0B]/30 text-[#F59E0B] font-mono text-[11px]">
                   <ShieldAlert className="w-3 h-3" />
-                  Unverified Testnet sender
+                  Unverified Testnet recipient
                 </span>
               </div>
 
@@ -452,17 +494,22 @@ export default function PayLinkCheckoutPage() {
                 </button>
               </div>
 
+              <p className="text-[#9FB3AA] leading-relaxed">
+                ngPAY Orbit hasn&apos;t verified who this recipient is — check
+                the address above matches the person who sent you this link
+                before paying.
+              </p>
               <div className="flex flex-wrap items-center justify-between gap-2 text-[#9FB3AA]">
-                <span>
-                  Due date:{" "}
-                  <strong className="text-[#F3F7F5]">
-                    {link.due_date || "No due date set"}
-                  </strong>
-                </span>
                 <span className="font-mono">
                   {link.contributions} payment
                   {link.contributions === 1 ? "" : "s"} received
                 </span>
+                {assetKind && (
+                  <span className="px-2 py-0.5 rounded bg-[#10B981]/15 text-[#34D399] font-mono font-bold">
+                    Priced in {assetKind}
+                    {assetKind === "USDC" ? " (digital dollars)" : " (test tokens)"}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -472,15 +519,22 @@ export default function PayLinkCheckoutPage() {
             <div className="flex flex-wrap justify-between gap-2 text-xs font-mono">
               <div>
                 <span className="text-[#34D399] font-bold">
-                  {formatPrimaryFiat(fundedXlm)} received
+                  {assetKind === "USDC"
+                    ? `${formatUsd(fundedXlm)} received`
+                    : `${formatPrimaryFiat(fundedXlm)} received`}
                 </span>
                 <span className="text-[#9FB3AA] ml-1.5">
-                  ({fundedXlm.toFixed(1)} XLM)
+                  ({fundedXlm.toFixed(assetKind === "USDC" ? 2 : 1)}{" "}
+                  {assetKind ?? "units"})
                 </span>
               </div>
               <div className="text-[#9FB3AA]">
-                Goal {formatPrimaryFiat(targetXlm)} ({targetXlm.toFixed(0)} XLM
-                · {pct.toFixed(0)}%)
+                Goal{" "}
+                {assetKind === "USDC"
+                  ? formatUsd(targetXlm)
+                  : formatPrimaryFiat(targetXlm)}{" "}
+                ({targetXlm.toFixed(assetKind === "USDC" ? 2 : 0)}{" "}
+                {assetKind ?? "units"} · {pct.toFixed(0)}%)
               </div>
             </div>
             <div className="h-2.5 rounded-full bg-[#050908] overflow-hidden border border-white/[0.08]">
@@ -489,11 +543,81 @@ export default function PayLinkCheckoutPage() {
                 style={{ width: `${pct}%` }}
               />
             </div>
+            {fullyPaid ? (
+              <p className="text-xs text-[#34D399] leading-relaxed">
+                <strong>Goal reached — this link is fully paid.</strong> It
+                stays open, so you can still pay more if you meant to; any
+                extra payment splits the same way.
+              </p>
+            ) : partlyPaid ? (
+              <p className="text-xs text-[#9FB3AA] leading-relaxed">
+                <strong className="text-[#F3F7F5]">Partly paid.</strong>{" "}
+                {remainingUnits.toFixed(assetKind === "USDC" ? 2 : 1)}{" "}
+                {assetKind ?? "units"} left to reach the goal. The goal
+                isn&apos;t a fixed price — pay part or all of what&apos;s
+                left; the link stays open either way.
+              </p>
+            ) : (
+              <p className="text-xs text-[#9FB3AA] leading-relaxed">
+                The goal isn&apos;t a fixed price — you can pay any amount,
+                in parts, up to or over it. The link stays open.
+              </p>
+            )}
           </div>
+
+          {/* Asset honesty: human checkout deposits test XLM, never faked USDC */}
+          {assetKind === "USDC" ? (
+            <div className="rounded-2xl bg-[#F59E0B]/12 border border-[#F59E0B]/40 px-4 py-3 text-xs text-[#F3F7F5] space-y-2">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
+                <div className="leading-relaxed">
+                  <strong className="text-[#F59E0B]">
+                    This link is priced in USDC (digital dollars).
+                  </strong>{" "}
+                  Paying on this page deposits free{" "}
+                  <strong>test XLM</strong> on Stellar Testnet — not USDC.
+                  To pay actual USDC (for example from an AI agent), use the
+                  agent payment endpoint instead:
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 pl-6">
+                <code className="font-mono text-[11px] bg-[#050908] border border-white/[0.1] rounded-lg px-2.5 py-1.5 break-all">
+                  /api/x402/pay/{link.id}
+                </code>
+                <button
+                  type="button"
+                  onClick={() =>
+                    copyText(
+                      "x402",
+                      `${window.location.origin}/api/x402/pay/${link.id}`
+                    )
+                  }
+                  className="inline-flex items-center gap-1 text-[#34D399] font-semibold cursor-pointer"
+                >
+                  {copiedKey === "x402" ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  {copiedKey === "x402" ? "Copied" : "Copy endpoint"}
+                </button>
+              </div>
+            </div>
+          ) : assetKind === null ? (
+            <p className="text-xs text-[#9FB3AA] leading-relaxed">
+              Heads-up: this page couldn&apos;t confirm which asset this link
+              was created for, so amounts below are shown as test XLM — what
+              paying here deposits on Stellar Testnet.
+            </p>
+          ) : null}
 
           {/* Action error (humanized) */}
           {actionError && (
-            <div className="rounded-xl bg-[#F87171]/10 border border-[#F87171]/35 p-4 text-xs text-[#F87171] space-y-1.5">
+            <div
+              role="alert"
+              aria-live="polite"
+              className="rounded-xl bg-[#F87171]/10 border border-[#F87171]/35 p-4 text-xs text-[#F87171] space-y-1.5"
+            >
               <div className="flex items-start gap-2 font-bold">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{actionError.message}</span>
@@ -546,6 +670,19 @@ export default function PayLinkCheckoutPage() {
                 />
               </div>
               <div className="flex items-center gap-1.5 flex-wrap">
+                {!fullyPaid && remainingFiat > 0 && (
+                  <button
+                    type="button"
+                    onClick={payInFull}
+                    className="px-3 py-2 min-h-[40px] rounded-xl bg-[#10B981]/15 hover:bg-[#10B981]/25 border border-[#10B981]/40 font-mono text-xs font-bold text-[#34D399] cursor-pointer"
+                  >
+                    Pay in full (
+                    {currency === "NGN"
+                      ? formatNgn(Math.round(remainingFiat))
+                      : formatUsd(remainingFiat)}
+                    )
+                  </button>
+                )}
                 {presets.map((p) => (
                   <button
                     key={p}
@@ -590,6 +727,13 @@ export default function PayLinkCheckoutPage() {
                 </div>
               </div>
 
+              <p className="text-[#9FB3AA] leading-relaxed">
+                &ldquo;Protected&rdquo; means the rate is checked against two
+                independent feeds — if they disagree, quotes pause instead of
+                guessing. The rate refreshes every {rateTtlSeconds}s and can
+                change your total before you confirm; the confirmation screen
+                always shows the final amount you&apos;re approving.
+              </p>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[#9FB3AA]">Stellar network fee</span>
                 <span className="font-mono text-[#F3F7F5]">
@@ -710,6 +854,18 @@ export default function PayLinkCheckoutPage() {
               </div>
             )}
 
+            {!canSign && STELLAR_CONFIG.isTestnet && (
+              <button
+                type="button"
+                disabled={busy || !amountValid || !link.active}
+                onClick={() => setConfirmMode("demo")}
+                className="w-full min-h-[48px] py-3 px-4 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-[#F59E0B]/40 disabled:opacity-45 text-[#F3F7F5] font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition"
+              >
+                <Play className="w-4 h-4 text-[#F59E0B]" />
+                Preview payment without a wallet (Testnet demo payer)
+              </button>
+            )}
+
             {/* "I don't have a Stellar wallet" 2-minute guide right on Checkout */}
             {!canSign && (
               <div className="rounded-2xl bg-[#050908]/80 border border-white/[0.08] overflow-hidden">
@@ -775,17 +931,6 @@ export default function PayLinkCheckoutPage() {
                           Create Free Testnet Demo Wallet
                         </button>
                       )}
-                      {STELLAR_CONFIG.isTestnet && (
-                        <button
-                          type="button"
-                          disabled={busy || !amountValid || !link.active}
-                          onClick={() => setConfirmMode("demo")}
-                          className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.12] text-[#F3F7F5] font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
-                        >
-                          <Play className="w-3.5 h-3.5 text-[#F59E0B]" />
-                          Preview Payment Without Wallet (Testnet)
-                        </button>
-                      )}
                     </div>
                   </div>
                 )}
@@ -808,7 +953,11 @@ export default function PayLinkCheckoutPage() {
 
           {/* Post-Payment Receipt Card (Share + Download + Print + Explorer) */}
           {receipt && (
-            <div className="rounded-2xl bg-[#10B981]/10 border border-[#10B981]/40 p-5 space-y-4 text-xs">
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-2xl bg-[#10B981]/10 border border-[#10B981]/40 p-5 space-y-4 text-xs"
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 font-extrabold text-sm text-[#34D399]">
                   <CheckCircle2 className="w-5 h-5 shrink-0" />

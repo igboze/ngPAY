@@ -7,9 +7,7 @@ import {
   Smartphone,
   CheckCircle2,
   ExternalLink,
-  AlertCircle,
   ShieldAlert,
-  ChevronDown,
   Terminal,
 } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
@@ -30,16 +28,22 @@ interface ChatMsg {
   buttons?: InlineBtn[][];
 }
 
-const PARITY_MATRIX = [
-  { feature: "Home Menu & Task Picker", web: "/", bot: "/start" },
-  { feature: "My Money (Fiat + XLM Balance & My Links)", web: "Header / Home", bot: "/wallet" },
-  { feature: "Create an Auto-Splitting Payment Link", web: "/links", bot: "/newlink" },
-  { feature: "Confirm & Pay an Invoice (Fiat First)", web: "/pay/1001", bot: "/pay 1001 $5" },
-  { feature: "Family & Team Weekly Budgets", web: "/vault", bot: "/budget" },
-  { feature: "Protected USD/NGN Exchange Rates", web: "/rails", bot: "/rates · /quote 50000" },
-  { feature: "Nigeria NGN On/Off-Ramp (Paj Cash v2)", web: "/rails", bot: "/ngn · /onramp 20000" },
-  { feature: "Testnet Cash-In / Cash-Out Partner", web: "/rails", bot: "/cashout" },
-  { feature: "Ledger Proof & Developer Tools", web: "Advanced drawers", bot: "/advanced" },
+const PARITY_MATRIX: Array<{
+  feature: string;
+  webLabel: string;
+  webHref: string | null;
+  botLabel: string;
+  botCmd: string;
+}> = [
+  { feature: "Home Menu & Task Picker", webLabel: "Open web home", webHref: "/", botLabel: "/start", botCmd: "/start" },
+  { feature: "My Money (Fiat + XLM Balance & My Links)", webLabel: "Open web home", webHref: "/", botLabel: "/wallet", botCmd: "/wallet" },
+  { feature: "Create an Auto-Splitting Payment Link", webLabel: "Open /links", webHref: "/links", botLabel: "/newlink", botCmd: "/newlink" },
+  { feature: "Confirm & Pay an Invoice (Fiat First)", webLabel: "Open /pay/1001", webHref: "/pay/1001", botLabel: "/pay 1001 $5", botCmd: "/pay 1001 $5" },
+  { feature: "Family & Team Weekly Budgets", webLabel: "Open /vault", webHref: "/vault", botLabel: "/budget", botCmd: "/budget" },
+  { feature: "Protected USD/NGN Exchange Rates", webLabel: "Open /rails", webHref: "/rails", botLabel: "/rates · /quote 50000", botCmd: "/rates" },
+  { feature: "Nigeria NGN On/Off-Ramp (Paj Cash v2)", webLabel: "Open /rails", webHref: "/rails", botLabel: "/ngn · /onramp 20000", botCmd: "/ngn" },
+  { feature: "Testnet Cash-In / Cash-Out Partner", webLabel: "Open /rails", webHref: "/rails", botLabel: "/cashout", botCmd: "/cashout" },
+  { feature: "Ledger Proof & Developer Tools", webLabel: "Advanced sections in the web app", webHref: null, botLabel: "/advanced", botCmd: "/advanced" },
 ];
 
 /**
@@ -63,7 +67,7 @@ function renderBotFormattedText(text: string): React.ReactNode {
             return (
               <code
                 key={i}
-                className="px-1.5 py-0.5 rounded bg-[#050908] border border-white/[0.1] font-mono text-[11px] text-[#34D399] break-all"
+                className="px-1.5 py-0.5 rounded bg-[#050908] border border-white/[0.1] font-mono text-sm text-[#34D399] break-all"
               >
                 {tok.slice(1, -1)}
               </code>
@@ -89,11 +93,24 @@ export default function TelegramBotPage() {
     configured: boolean;
     botInfo?: { username?: string; first_name?: string } | null;
   } | null>(null);
-  const [messages, setMessages] = useState<ChatMsg[]>([]);
-  const [initialLoading, setInitialLoading] = useState(true);
+  const [messages, setMessages] = useState<ChatMsg[]>([
+    {
+      id: "sim-intro",
+      role: "bot",
+      text: [
+        "*Before you start — this simulator has its own demo wallet.*",
+        "Demo wallet with play money — we hold the demo keys for you. Never send real money here.",
+        "",
+        "It is separate from your Telegram bot wallet and your web wallet, so balances and links you create here do not carry over to those. It uses the same Stellar Testnet service and rules, so what you practise here works the same way there.",
+        "",
+        "Tap *Start simulator* below to create or reopen this simulator wallet and load the home menu.",
+      ].join("\n"),
+    },
+  ]);
+  const [started, setStarted] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(false);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [setupMsg, setSetupMsg] = useState<string | null>(null);
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const hasInteractedRef = useRef(false);
 
@@ -110,6 +127,7 @@ export default function TelegramBotPage() {
   const sendCommand = async (cmdText: string, isInitial = false) => {
     const clean = cmdText.trim();
     if (!clean || (busy && !isInitial)) return;
+    setStarted(true);
     if (!isInitial) hasInteractedRef.current = true;
     setBusy(true);
     if (!isInitial) {
@@ -174,8 +192,8 @@ export default function TelegramBotPage() {
       .then(setBotStatus)
       .catch(() => {});
 
-    sendCommand("/start", true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Deliberately no auto-/start: starting provisions the simulator demo
+    // wallet, so the user taps Start after reading the explanation above.
   }, []);
 
   useEffect(() => {
@@ -188,25 +206,6 @@ export default function TelegramBotPage() {
     }
   }, [messages]);
 
-  const handleRegisterWebhook = async () => {
-    setSetupMsg(null);
-    const res = await fetch("/api/telegram/setup", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ appUrl: window.location.origin }),
-    });
-    const d = await res.json();
-    if (res.ok && d.ok) {
-      setSetupMsg(
-        `Synced live Telegram webhook, ${d.commands ? "task-first commands" : "commands"}, and Mini App button.`
-      );
-    } else {
-      setSetupMsg(
-        d.error || "Could not sync Telegram webhook — check bot configuration."
-      );
-    }
-  };
-
   const botUsername =
     botStatus?.botInfo?.username || STELLAR_CONFIG.officialTelegramHandle;
 
@@ -216,7 +215,7 @@ export default function TelegramBotPage() {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1.5">
           <div className="mono-label text-[#34D399]">
-            Telegram Bot + Mini App · Full Parity With Web
+            Telegram bot and Mini App — same features as the web app
           </div>
           <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-[#F3F7F5]">
             Use ngPAY Orbit right inside Telegram.
@@ -240,7 +239,7 @@ export default function TelegramBotPage() {
       </div>
 
       {/* Pinned Anti-Phishing Trust Banner */}
-      <div className="rounded-2xl bg-[#0B1210] border border-[#F59E0B]/35 px-4 py-3 text-xs text-[#F3F7F5] flex items-start gap-2.5">
+      <div className="rounded-2xl bg-[#0B1210] border border-[#F59E0B]/35 px-4 py-3 text-sm text-[#F3F7F5] flex items-start gap-2.5">
         <ShieldAlert className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
         <div>
           <strong className="text-[#F59E0B]">Official Telegram handle:</strong>{" "}
@@ -251,7 +250,7 @@ export default function TelegramBotPage() {
       </div>
 
       {isTelegram && (
-        <div className="rounded-2xl bg-[#10B981]/10 border border-[#10B981]/35 px-4 py-3 text-xs text-[#34D399] flex items-center gap-2">
+        <div className="rounded-2xl bg-[#10B981]/10 border border-[#10B981]/35 px-4 py-3 text-sm text-[#34D399] flex items-center gap-2">
           <Smartphone className="w-4 h-4 shrink-0" />
           <span>
             Running inside <strong>Telegram Mini App</strong>
@@ -270,15 +269,16 @@ export default function TelegramBotPage() {
                 <div className="font-bold text-sm text-[#F3F7F5] flex items-center gap-2">
                   <span>Interactive Web Simulator</span>
                 </div>
-                <div className="text-xs text-[#9FB3AA]">
-                  Runs the same Stellar Testnet engine as{" "}
+                <div className="text-sm text-[#9FB3AA]">
+                  Same Stellar Testnet service and rules as{" "}
                   <span className="font-mono text-[#34D399]">
                     @{botUsername}
                   </span>
+                  , but with its own separate demo wallet
                 </div>
               </div>
             </div>
-            <span className="px-2.5 py-1 rounded-lg bg-[#F59E0B]/12 border border-[#F59E0B]/35 font-mono text-[11px] text-[#F59E0B] inline-flex items-center gap-1">
+            <span className="px-2.5 py-1 rounded-lg bg-[#F59E0B]/12 border border-[#F59E0B]/35 font-mono text-sm text-[#F59E0B] inline-flex items-center gap-1">
               <Terminal className="w-3 h-3" />
               WEB PREVIEW
             </span>
@@ -286,6 +286,9 @@ export default function TelegramBotPage() {
 
           <div
             ref={chatContainerRef}
+            role="log"
+            aria-live="polite"
+            aria-label="Telegram simulator conversation"
             className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#050908]"
           >
             {initialLoading ? (
@@ -310,7 +313,7 @@ export default function TelegramBotPage() {
                   }`}
                 >
                   <div
-                    className={`max-w-[92%] rounded-2xl px-4 py-3 text-xs leading-relaxed ${
+                    className={`max-w-[92%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                       m.role === "user"
                         ? "bg-[#10B981] text-[#050908] font-bold"
                         : "bg-[#0B1210] border border-white/[0.08] text-[#F3F7F5]"
@@ -330,7 +333,7 @@ export default function TelegramBotPage() {
                                   key={bIdx}
                                   disabled={busy}
                                   onClick={() => sendCommand(btn.callback_data!)}
-                                  className="flex-1 min-h-[38px] py-2 px-2.5 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.12] text-[#F3F7F5] text-xs font-semibold cursor-pointer transition"
+                                  className="flex-1 min-h-[44px] py-2 px-2.5 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.12] text-[#F3F7F5] text-sm font-semibold cursor-pointer transition"
                                 >
                                   {btn.text}
                                 </button>
@@ -348,7 +351,7 @@ export default function TelegramBotPage() {
                                 <Link
                                   key={bIdx}
                                   href={rel}
-                                  className="flex-1 min-h-[38px] py-2 px-2.5 rounded-xl bg-[#10B981] hover:bg-[#34D399] text-[#050908] text-xs font-bold flex items-center justify-center text-center"
+                                  className="flex-1 min-h-[44px] py-2 px-2.5 rounded-xl bg-[#10B981] hover:bg-[#34D399] text-[#050908] text-sm font-bold flex items-center justify-center text-center"
                                 >
                                   {btn.text}
                                 </Link>
@@ -359,7 +362,7 @@ export default function TelegramBotPage() {
                                 key={bIdx}
                                 type="button"
                                 onClick={() => openExternalUrl(targetUrl)}
-                                className="flex-1 min-h-[38px] py-2 px-2.5 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.1] text-[#38BDF8] text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                                className="flex-1 min-h-[44px] py-2 px-2.5 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.1] text-[#38BDF8] text-sm font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
                               >
                                 {btn.text}
                                 <ExternalLink className="w-3 h-3" />
@@ -373,8 +376,18 @@ export default function TelegramBotPage() {
                 </div>
               ))
             )}
+            {!started && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => sendCommand("/start", true)}
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#34D399] disabled:opacity-45 text-[#050908] font-extrabold text-sm cursor-pointer transition"
+              >
+                Start simulator
+              </button>
+            )}
             {busy && !initialLoading && (
-              <div className="text-xs font-mono text-[#34D399]">
+              <div className="text-sm font-mono text-[#34D399]">
                 Updating from Stellar Testnet...
               </div>
             )}
@@ -386,7 +399,7 @@ export default function TelegramBotPage() {
                 { label: "Home", cmd: "/start" },
                 { label: "My money", cmd: "/wallet" },
                 { label: "Create link", cmd: "/newlink" },
-                { label: "Pay #1001 ($2)", cmd: "/pay 1001 $2" },
+                { label: "Pay #1001 ($5)", cmd: "/pay 1001 $5" },
                 { label: "Help", cmd: "/help" },
                 { label: "Advanced", cmd: "/advanced" },
               ].map((item) => (
@@ -394,7 +407,7 @@ export default function TelegramBotPage() {
                   key={item.cmd}
                   disabled={busy}
                   onClick={() => sendCommand(item.cmd)}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#050908] hover:bg-white/[0.06] border border-white/[0.08] text-xs text-[#9FB3AA] hover:text-[#F3F7F5] cursor-pointer"
+                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#050908] hover:bg-white/[0.06] border border-white/[0.08] text-sm text-[#9FB3AA] hover:text-[#F3F7F5] cursor-pointer"
                 >
                   {item.label}
                 </button>
@@ -407,16 +420,21 @@ export default function TelegramBotPage() {
               }}
               className="flex gap-2"
             >
+              <label htmlFor="telegram-simulator-input" className="sr-only">
+                Message the Telegram simulator
+              </label>
               <input
+                id="telegram-simulator-input"
+                aria-label="Message the Telegram simulator"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder="Type /pay 1001 $5, /quote 50000, or /help..."
-                className="flex-1 min-h-[42px] px-3.5 py-2 rounded-xl bg-[#050908] border border-white/[0.12] text-xs font-mono text-[#F3F7F5] outline-none focus:border-[#10B981]"
+                className="flex-1 min-h-[44px] px-3.5 py-2 rounded-xl bg-[#050908] border border-white/[0.12] text-sm font-mono text-[#F3F7F5] outline-none focus:border-[#10B981]"
               />
               <button
                 disabled={busy}
                 type="submit"
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#10B981] hover:bg-[#34D399] disabled:opacity-45 text-[#050908] font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#10B981] hover:bg-[#34D399] disabled:opacity-45 text-[#050908] font-bold text-sm inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5" />
                 Send
@@ -425,65 +443,55 @@ export default function TelegramBotPage() {
           </div>
         </div>
 
-        {/* Right: Web <-> Telegram Feature Parity + Collapsible Admin Provisioning */}
+        {/* Right: Web <-> Telegram feature parity, each row clickable */}
         <div className="lg:col-span-5 space-y-5">
           <div className="glass-panel rounded-2xl p-5 sm:p-6 space-y-4">
             <h2 className="font-bold text-base text-[#F3F7F5] flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-[#10B981]" />
               Same Product on Web, Mobile &amp; Telegram
             </h2>
-            <p className="text-xs text-[#9FB3AA] leading-relaxed">
-              The live Telegram bot (<span className="font-mono text-[#F3F7F5]">@{botUsername}</span>)
-              and this web simulator share the exact same Stellar Testnet
-              service — balances, payment links, budgets, and exchange rates
-              stay 100% in sync.
+            <p className="text-sm text-[#9FB3AA] leading-relaxed">
+              The web app, the live Telegram bot (
+              <span className="font-mono text-[#F3F7F5]">@{botUsername}</span>
+              ), and this simulator offer the same features and use the same
+              Stellar Testnet service and rules. They do{" "}
+              <strong className="text-[#F3F7F5]">not</strong> share a wallet:
+              each has its own demo wallet, so a balance or link created in
+              one does not appear in the others. Exchange rates and payment
+              rules are the same everywhere.
             </p>
-            <div className="divide-y divide-white/[0.06] text-xs">
+            <div className="divide-y divide-white/[0.06] text-sm">
               {PARITY_MATRIX.map((row) => (
-                <div
-                  key={row.feature}
-                  className="py-2.5 flex items-center justify-between gap-2"
-                >
-                  <span className="text-[#F3F7F5] font-medium">
-                    {row.feature}
-                  </span>
-                  <span className="font-mono text-[11px] text-[#34D399] shrink-0">
-                    {row.bot}
-                  </span>
+                <div key={row.feature} className="py-3 space-y-2">
+                  <div className="text-[#F3F7F5] font-medium">{row.feature}</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {row.webHref ? (
+                      <Link
+                        href={row.webHref}
+                        className="min-h-[44px] inline-flex items-center px-3 py-2 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.12] text-sm font-semibold text-[#F3F7F5]"
+                      >
+                        {row.webLabel}
+                      </Link>
+                    ) : (
+                      <span className="min-h-[44px] inline-flex items-center px-3 py-2 text-sm text-[#9FB3AA]">
+                        {row.webLabel}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => sendCommand(row.botCmd)}
+                      aria-label={`Run ${row.botCmd} in the simulator`}
+                      className="min-h-[44px] inline-flex items-center px-3 py-2 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-[#10B981]/40 font-mono text-sm text-[#34D399] cursor-pointer disabled:opacity-45"
+                    >
+                      Run {row.botLabel} in simulator
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
           </div>
 
-          <details className="glass-panel rounded-2xl p-5 group">
-            <summary className="list-none cursor-pointer flex items-center justify-between text-xs text-[#9FB3AA] hover:text-[#F3F7F5]">
-              <span className="mono-label">
-                Advanced / Operator Webhook Sync
-              </span>
-              <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" />
-            </summary>
-            <div className="mt-4 space-y-3">
-              <p className="text-xs text-[#9FB3AA] leading-relaxed">
-                {botStatus?.configured
-                  ? `Connected to live bot @${botUsername}. Operators can re-sync the webhook, command menu, and Mini App button below.`
-                  : "Set TELEGRAM_BOT_TOKEN as a server environment secret, then sync the live webhook below."}
-              </p>
-              <button
-                type="button"
-                onClick={handleRegisterWebhook}
-                className="w-full min-h-[42px] py-2.5 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-[#10B981]/40 text-[#34D399] font-bold text-xs cursor-pointer"
-              >
-                Sync Webhook, Commands &amp; Mini App Button
-              </button>
-
-              {setupMsg && (
-                <div className="rounded-xl bg-[#050908] border border-white/[0.08] p-3 text-xs font-mono text-[#9FB3AA] flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
-                  <span className="break-all">{setupMsg}</span>
-                </div>
-              )}
-            </div>
-          </details>
         </div>
       </div>
     </div>

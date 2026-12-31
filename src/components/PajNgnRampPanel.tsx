@@ -9,7 +9,6 @@ import {
   Building2,
   Check,
   CheckCircle2,
-  ChevronDown,
   Copy,
   RefreshCw,
   Wallet,
@@ -28,7 +27,8 @@ export function PajNgnRampPanel() {
 
   const [snap, setSnap] = useState<PajStatusSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<"onramp" | "offramp">("onramp");
+  // Freelancers usually arrive to cash out, so start there.
+  const [tab, setTab] = useState<"onramp" | "offramp">("offramp");
 
   // On-ramp inputs (NGN -> Stellar USDC)
   const [ngnInput, setNgnInput] = useState<string>("20000");
@@ -46,6 +46,12 @@ export function PajNgnRampPanel() {
   const [error, setError] = useState<HumanError | null>(null);
   const [order, setOrder] = useState<PajOrderRecord | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [previewQuote, setPreviewQuote] = useState<{
+    direction: "onramp" | "offramp";
+    ngn: number;
+    usdc: number;
+    rate: number;
+  } | null>(null);
 
   const loadSnapshot = useCallback(async () => {
     try {
@@ -83,6 +89,17 @@ export function PajNgnRampPanel() {
 
   const onRampRate = snap?.rates.onRampRate ?? 1492;
   const offRampRate = snap?.rates.offRampRate ?? 1474;
+  const isLive = snap?.canExecuteLiveOrders === true;
+  const ratesAreFallback =
+    !snap || snap.rates.source === "reference_fallback";
+  const spreadPerUsd = Math.max(0, onRampRate - offRampRate);
+  const spreadPct =
+    onRampRate + offRampRate > 0
+      ? (spreadPerUsd / ((onRampRate + offRampRate) / 2)) * 100
+      : 0;
+  // Never surface operator/setup wording from the server on a public page.
+  const safeNote = (note?: string) =>
+    note && !/PAJ_|wrangler|secret|api[_ ]?key/i.test(note) ? note : null;
 
   const ngnVal = Number(ngnInput);
   const onrampValid = Number.isFinite(ngnVal) && ngnVal >= 1000;
@@ -106,6 +123,7 @@ export function PajNgnRampPanel() {
     e.preventDefault();
     setError(null);
     setOrder(null);
+    setPreviewQuote(null);
 
     if (tab === "onramp") {
       if (!onrampValid) {
@@ -116,18 +134,21 @@ export function PajNgnRampPanel() {
         });
         return;
       }
-      const addrErr = validateStellarAddress(
-        recipientStellar,
-        "Destination Stellar wallet"
-      );
-      if (addrErr) {
-        setError({
-          code: "INVALID_ADDRESS",
-          message: addrErr,
-          nextStep:
-            "Connect your Stellar wallet above or paste a valid 56-character G... address.",
-        });
-        return;
+      // Wallet address is only required for a live order, not a preview.
+      if (isLive || recipientStellar.trim()) {
+        const addrErr = validateStellarAddress(
+          recipientStellar,
+          "Destination Stellar wallet"
+        );
+        if (addrErr) {
+          setError({
+            code: "INVALID_ADDRESS",
+            message: addrErr,
+            nextStep:
+              "Connect your Stellar wallet above or paste a valid 56-character G... address.",
+          });
+          return;
+        }
       }
     } else {
       if (!offrampValid) {
@@ -138,7 +159,9 @@ export function PajNgnRampPanel() {
         });
         return;
       }
-      if (!/^\d{10}$/.test(nubanClean)) {
+      // Bank details are only required (and only checked) for a live
+      // order. A preview quote never needs your real account number.
+      if ((isLive || nubanClean) && !/^\d{10}$/.test(nubanClean)) {
         setError({
           code: "INVALID_NUBAN",
           message: "Enter a valid 10-digit Nigerian bank account number.",
@@ -146,6 +169,17 @@ export function PajNgnRampPanel() {
         });
         return;
       }
+    }
+
+    if (!isLive) {
+      // Preview: quote locally, send nothing, create no order.
+      setPreviewQuote(
+        tab === "onramp"
+          ? { direction: tab, ngn: Math.round(ngnVal), usdc: estUsdcReceive, rate: onRampRate }
+          : { direction: tab, ngn: estNgnPayout, usdc: usdcVal, rate: offRampRate }
+      );
+      haptic("success");
+      return;
     }
 
     setConfirmOpen(true);
@@ -282,6 +316,23 @@ export function PajNgnRampPanel() {
         </div>
       </div>
 
+      {ratesAreFallback && !loading && (
+        <p className="text-xs text-[#F59E0B] leading-relaxed">
+          These are reference fallback rates for preview — not live Paj Cash
+          rates. Check again before relying on them for a real transfer.
+        </p>
+      )}
+      {spreadPerUsd > 0 && (
+        <p className="text-xs text-[#9FB3AA] leading-relaxed">
+          Buy/sell gap (spread):{" "}
+          <span className="font-mono text-[#F3F7F5]">
+            {formatNgn(spreadPerUsd)} per $1 (~{spreadPct.toFixed(2)}%)
+          </span>{" "}
+          — that gap is the partner margin built into both rates, on top of
+          the mid-market rate. ngPAY adds no extra fee here.
+        </p>
+      )}
+
       {/* Mode Transparency Notice */}
       {snap && !snap.canExecuteLiveOrders && (
         <div className="rounded-2xl bg-[#F59E0B]/10 border border-[#F59E0B]/35 px-4 py-3 text-xs text-[#F3F7F5] flex items-start gap-2.5">
@@ -291,8 +342,11 @@ export function PajNgnRampPanel() {
               Live Paj Cash NGN rates active — order execution is in preview mode.
             </strong>
             <p className="text-[#9FB3AA] leading-relaxed">
-              {snap.statusMessage} No real Naira or real bank accounts are
-              charged in preview mode.
+              {safeNote(snap.statusMessage) ??
+                "Order execution through this partner isn't switched on yet."}{" "}
+              No real Naira or real bank accounts are charged in preview
+              mode, and a preview quote never needs your real bank account
+              number.
             </p>
           </div>
         </div>
@@ -395,6 +449,7 @@ export function PajNgnRampPanel() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs font-medium text-[#9FB3AA]">
                   Destination Stellar Wallet (starts with G)
+                  {!isLive && " — optional for a preview quote"}
                 </label>
                 {publicKey ? (
                   <button
@@ -418,7 +473,7 @@ export function PajNgnRampPanel() {
               <input
                 value={recipientStellar}
                 onChange={(e) => setRecipientStellar(e.target.value)}
-                required
+                required={isLive}
                 placeholder="Paste your Stellar G... address"
                 className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.12] font-mono text-xs text-[#F3F7F5] placeholder:text-[#9FB3AA]/50 outline-none focus:border-[#10B981]"
               />
@@ -505,13 +560,14 @@ export function PajNgnRampPanel() {
               <div>
                 <label className="block text-xs font-medium text-[#9FB3AA] mb-1.5">
                   10-Digit Account Number (NUBAN)
+                  {!isLive && " — optional for a preview quote"}
                 </label>
                 <input
                   value={accountNumber}
                   onChange={(e) =>
                     setAccountNumber(e.target.value.replace(/[^\d]/g, "").slice(0, 10))
                   }
-                  required
+                  required={isLive}
                   inputMode="numeric"
                   maxLength={10}
                   placeholder="e.g. 0123456789"
@@ -519,6 +575,13 @@ export function PajNgnRampPanel() {
                 />
                 {nubanErr && (
                   <p className="text-xs text-[#F87171] mt-1">{nubanErr}</p>
+                )}
+                {!isLive && (
+                  <p className="text-xs text-[#9FB3AA] mt-1 leading-relaxed">
+                    Leave this blank for a preview — we only ask for your
+                    real account number when a live payout is actually being
+                    created.
+                  </p>
                 )}
               </div>
             </div>
@@ -550,6 +613,33 @@ export function PajNgnRampPanel() {
           </>
         )}
       </form>
+
+      {previewQuote && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-2xl p-5 space-y-2.5 text-xs border bg-[#050908] border-[#F59E0B]/40"
+        >
+          <div className="font-extrabold text-sm text-[#F59E0B] flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            Preview quote — no order created, no real funds
+          </div>
+          <p className="font-mono text-[#F3F7F5]">
+            {previewQuote.direction === "onramp"
+              ? `${formatNgn(previewQuote.ngn)} → ≈ ${formatUsd(previewQuote.usdc)} USDC on Stellar`
+              : `${formatUsd(previewQuote.usdc)} USDC → ≈ ${formatNgn(previewQuote.ngn)} to a Nigerian bank`}
+            {" · rate "}
+            {formatNgn(previewQuote.rate)} / $1
+            {ratesAreFallback ? " (reference fallback, not live)" : ""}
+          </p>
+          <p className="text-[#9FB3AA] leading-relaxed">
+            This quote was calculated on this page only. Nothing was sent to
+            Paj Cash and no bank details were needed. When live orders switch
+            on, you&apos;ll review the final rate and destination before
+            anything moves.
+          </p>
+        </div>
+      )}
 
       {/* Created Order / Preview Result Card */}
       {order && (
@@ -693,10 +783,66 @@ export function PajNgnRampPanel() {
             )}
           </div>
 
-          {order.note && (
+          {safeNote(order.note) && (
             <p className="text-xs text-[#9FB3AA] leading-relaxed">
-              {order.note}
+              {safeNote(order.note)}
             </p>
+          )}
+
+          {order.mode === "live_stellar" && (
+            <div className="rounded-xl bg-[#0B1210] border border-[#10B981]/30 p-3.5 space-y-2">
+              <div className="font-bold text-[#34D399]">Your next steps</div>
+              {order.direction === "offramp" ? (
+                <ol className="list-decimal pl-4 space-y-1.5 text-[#F3F7F5]/90 leading-relaxed">
+                  <li>
+                    Send exactly{" "}
+                    <span className="font-mono font-bold">
+                      {formatUsd(order.tokenAmount)} USDC
+                    </span>{" "}
+                    on Stellar to the deposit address above.
+                  </li>
+                  <li>
+                    Memo / reference for this order:{" "}
+                    <span className="font-mono text-[#F59E0B] break-all">
+                      {order.referenceId || order.id}
+                    </span>{" "}
+                    — include it as the memo if your wallet offers one, and
+                    keep it for support either way.
+                  </li>
+                  <li>
+                    Then tap &ldquo;Refresh Order Status&rdquo; below. Paj
+                    Cash pays {formatNgn(order.fiatAmount)} into your bank
+                    via NIBSS once your USDC arrives.
+                  </li>
+                </ol>
+              ) : (
+                <ol className="list-decimal pl-4 space-y-1.5 text-[#F3F7F5]/90 leading-relaxed">
+                  <li>
+                    Transfer exactly{" "}
+                    <span className="font-mono font-bold">
+                      {formatNgn(order.fiatAmount)}
+                    </span>{" "}
+                    to the account number above
+                    {order.expiresInMinutes
+                      ? ` within ${order.expiresInMinutes} minutes`
+                      : ""}
+                    .
+                  </li>
+                  <li>
+                    Use reference{" "}
+                    <span className="font-mono text-[#F59E0B] break-all">
+                      {order.referenceId || order.id}
+                    </span>{" "}
+                    as the transfer narration if your bank asks for one.
+                  </li>
+                  <li>
+                    Then tap &ldquo;Refresh Order Status&rdquo; below — USDC
+                    is delivered to your Stellar wallet once the transfer
+                    lands.
+                  </li>
+                </ol>
+              )}
+            </div>
           )}
 
           {order.mode === "live_stellar" && (
@@ -714,38 +860,6 @@ export function PajNgnRampPanel() {
           )}
         </div>
       )}
-
-      {/* Operator Setup Disclosure */}
-      <details className="pt-2 border-t border-white/[0.08] group">
-        <summary className="list-none cursor-pointer flex items-center justify-between text-xs text-[#9FB3AA] hover:text-[#F3F7F5]">
-          <span className="mono-label">
-            Advanced / Enable Live Production Paj Cash Orders (Worker Secrets)
-          </span>
-          <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" />
-        </summary>
-        <div className="mt-3 space-y-2 text-xs text-[#9FB3AA] leading-relaxed">
-          <p>
-            Set these Cloudflare Worker secrets (never commit keys to git) to
-            switch this panel from preview mode to live NGN production orders
-            immediately:
-          </p>
-          <pre className="rounded-xl bg-[#050908] border border-white/[0.08] p-3 font-mono text-[11px] text-[#34D399] overflow-x-auto">
-{`npx wrangler secret put PAJ_API_KEY --name ngpay-orbit
-npx wrangler secret put PAJ_WEBHOOK_SECRET --name ngpay-orbit
-# Optional overrides if Paj provides a custom Stellar chain/mint:
-# PAJ_STELLAR_CHAIN=STELLAR
-# PAJ_STELLAR_USDC_MINT=CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75
-# PAJ_FORCE_STELLAR=true`}
-          </pre>
-          <p>
-            Verified webhook URL:{" "}
-            <code className="font-mono text-[#F3F7F5]">
-              /api/paj/webhook
-            </code>{" "}
-            (validates <span className="font-mono">X-PAJ-Signature</span> HMAC-SHA256).
-          </p>
-        </div>
-      </details>
 
       {/* Mandatory Pre-Execution Confirmation Modal */}
       <ConfirmActionModal

@@ -1,4 +1,7 @@
+import type { Metadata } from "next";
 import Link from "next/link";
+
+export const metadata: Metadata = { title: "Fees" };
 import { Receipt, AlertTriangle } from "lucide-react";
 
 export default function FeesPage() {
@@ -21,7 +24,7 @@ export default function FeesPage() {
             {
               item: "Creating a Payment Link (Stellar Testnet)",
               fee: "$0.00 ngPAY fee + ~0.0001 test XLM network fee",
-              note: "Testnet only — free play tokens, less than ₦1 equivalent.",
+              note: "Testnet only — test XLM has no monetary value, so there is no Naira or dollar equivalent to charge.",
             },
             {
               item: "Paying an Orbit Link & 3-Way Auto-Split",
@@ -35,8 +38,8 @@ export default function FeesPage() {
             },
             {
               item: "Mainnet Cash-In / Cash-Out & Cross-Chain Partners",
-              fee: "Set by each licensed partner (adapter stage — not live)",
-              note: "Exact partner fees and FX spreads will be displayed before confirmation once mainnet launches.",
+              fee: "Not yet published (adapter stage — not live)",
+              note: "No mainnet partner is contracted yet. If a corridor launches, its fees and FX spread will be shown before you confirm — never after.",
             },
           ].map((row) => (
             <div key={row.item} className="p-5 space-y-1.5">
@@ -58,11 +61,12 @@ export default function FeesPage() {
       <div className="rounded-xl bg-[#0B1210] border border-[#F59E0B]/35 p-4 text-xs text-[#9FB3AA] flex items-start gap-2.5">
         <AlertTriangle className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
         <div>
-          <strong className="text-[#F59E0B]">
-            [OWNER DECISION: Mainnet Fee Schedule]
-          </strong>{" "}
-          Before enabling Stellar Mainnet, the platform owner will publish the
-          final mainnet platform fee schedule (if any) on this page.
+          <strong className="text-[#F59E0B]">Mainnet fees: not yet published.</strong>{" "}
+          This is a Stellar Testnet demo and no real funds move, so there is
+          no mainnet fee schedule to quote yet. Fiat amounts shown elsewhere
+          in the app are display conversions of test tokens — the test tokens
+          themselves have no monetary value. Any future mainnet fees will be
+          published on this page before real money is accepted.
         </div>
       </div>
 
@@ -71,7 +75,7 @@ export default function FeesPage() {
           About &amp; Custody →
         </Link>
         <Link href="/pay/1001" className="text-[#34D399] hover:underline font-semibold">
-          Try Sample Checkout →
+          Try the sample checkout (Testnet) →
         </Link>
       </div>
     </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ShieldCheck,
   Lock,
@@ -17,6 +17,8 @@ import {
   Copy,
   Check,
   HelpCircle,
+  AlertTriangle,
+  Download,
 } from "lucide-react";
 import { ConfirmActionModal } from "@/components/ConfirmActionModal";
 import {
@@ -130,6 +132,9 @@ export default function VaultPage() {
   } | null>(null);
   const [demoResult, setDemoResult] = useState<VaultDemoResult | null>(null);
   const [copiedAddr, setCopiedAddr] = useState<string | null>(null);
+  const [guardianConfirm, setGuardianConfirm] = useState(false);
+  const [keyBackedUp, setKeyBackedUp] = useState(false);
+  const errorRef = useRef<HTMLDivElement | null>(null);
 
   const loadVault = useCallback(
     async (sponsor = "", beneficiary = "") => {
@@ -157,6 +162,26 @@ export default function VaultPage() {
   useEffect(() => {
     loadVault();
   }, [loadVault]);
+
+  // My budgets: prefill the owner side from the connected wallet, and look
+  // the budget up automatically once a recipient is also known.
+  useEffect(() => {
+    if (publicKey) {
+      setLookupSponsor((prev) => prev || publicKey);
+      const ben = lookupBeneficiary.trim() || beneficiaryInput.trim();
+      if (ben.startsWith("G") && ben.length === 56) {
+        setLookupBeneficiary(ben);
+        loadVault(publicKey, ben);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [publicKey]);
+
+  useEffect(() => {
+    if (error) {
+      errorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [error]);
 
   const copyAddr = (key: string, val: string) => {
     navigator.clipboard.writeText(val);
@@ -224,10 +249,6 @@ export default function VaultPage() {
     setError(null);
     setTxNotice(null);
 
-    if (!canSign) {
-      openWalletModal();
-      return;
-    }
     const benErr = validateStellarAddress(beneficiaryInput, "Recipient wallet");
     if (benErr) {
       setError({
@@ -254,6 +275,19 @@ export default function VaultPage() {
       });
       return;
     }
+    if (capNum > fundNum) {
+      setError({
+        code: "CAP_EXCEEDS_DEPOSIT",
+        message: "The weekly spending limit is bigger than the total deposit.",
+        nextStep:
+          "Lower the weekly limit to at most the deposit amount, or increase the deposit — otherwise the first week could drain the whole budget.",
+      });
+      return;
+    }
+    if (!canSign) {
+      openWalletModal();
+      return;
+    }
     setConfirmKind("create");
   };
 
@@ -266,6 +300,14 @@ export default function VaultPage() {
         code: "INVALID_AMOUNT",
         message: "Enter sample amounts or click 'Load example' first.",
         nextStep: "Both deposit and weekly cap must be greater than zero.",
+      });
+      return;
+    }
+    if (capNum > fundNum) {
+      setError({
+        code: "CAP_EXCEEDS_DEPOSIT",
+        message: "The weekly limit is bigger than the deposit.",
+        nextStep: "Lower the weekly limit or raise the deposit so the limit is at most the deposit.",
       });
       return;
     }
@@ -343,6 +385,26 @@ export default function VaultPage() {
     }
   };
 
+  const downloadBackupKey = () => {
+    if (!pqKeys) return;
+    const lines = [
+      "ngPAY Orbit — Backup Emergency Lock Key (Stellar Testnet)",
+      "Keep this file private. Anyone with this secret can freeze your budget.",
+      "This key exists only in your browser session — if you lose this backup, the backup lock cannot be used after a reload.",
+      "",
+      `Public key (hex): ${pqKeys.publicKeyHex}`,
+      `Secret key (hex): ${pqKeys.secretKeyHex}`,
+    ].join("\n");
+    const blob = new Blob([lines], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "ngpay-orbit-backup-lock-key.txt";
+    a.click();
+    URL.revokeObjectURL(url);
+    setKeyBackedUp(true);
+  };
+
   const handleBindGuardian = async () => {
     setError(null);
     setTxNotice(null);
@@ -359,6 +421,8 @@ export default function VaultPage() {
         publicKeyBytes: kp.publicKeyBytes.length,
       };
       setPqKeys(keys);
+      setKeyBackedUp(false);
+      setGuardianConfirm(false);
 
       const tx = await executeContractCall({
         operation: "vault_set_pq_guardian",
@@ -493,16 +557,6 @@ export default function VaultPage() {
         </div>
       )}
 
-      {error && (
-        <div className="rounded-xl bg-[#F87171]/10 border border-[#F87171]/35 p-4 text-xs text-[#F87171] space-y-1">
-          <div className="flex items-start gap-2 font-bold">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{error.message}</span>
-          </div>
-          <p className="text-[#F3F7F5]/85 pl-6">{error.nextStep}</p>
-        </div>
-      )}
-
       {txNotice && (
         <div className="rounded-xl bg-[#10B981]/10 border border-[#10B981]/35 px-4 py-3 text-xs text-[#34D399] flex flex-wrap items-center justify-between gap-2">
           <span className="flex items-center gap-2 font-bold">
@@ -583,9 +637,17 @@ export default function VaultPage() {
                       placeholder="Paste recipient Stellar address (G...)"
                       className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#050908] border border-white/[0.12] font-mono text-xs text-[#F3F7F5] placeholder:text-[#9FB3AA]/50 outline-none focus:border-[#10B981]"
                     />
-                    {benValidation && (
+                    {benValidation ? (
                       <p className="text-xs text-[#F87171] mt-1">
                         {benValidation}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-[#9FB3AA] mt-1 leading-relaxed">
+                        Their Stellar wallet address — 56 characters starting
+                        with G. They need a Stellar wallet to receive and
+                        spend: they can start a free Testnet demo wallet in
+                        the Telegram bot/Mini App or here on the web, then
+                        send you the address.
                       </p>
                     )}
                   </div>
@@ -684,6 +746,21 @@ export default function VaultPage() {
                   </div>
                 </div>
 
+                {error && modeTab === "budget" && (
+                  <div
+                    ref={errorRef}
+                    role="alert"
+                    aria-live="polite"
+                    className="rounded-xl bg-[#F87171]/10 border border-[#F87171]/35 p-4 text-xs text-[#F87171] space-y-1"
+                  >
+                    <div className="flex items-start gap-2 font-bold">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{error.message}</span>
+                    </div>
+                    <p className="text-[#F3F7F5]/85 pl-6">{error.nextStep}</p>
+                  </div>
+                )}
+
                 <button
                   disabled={busy}
                   type="submit"
@@ -695,6 +772,20 @@ export default function VaultPage() {
                     ? "Review & Fund Budget"
                     : "Connect Wallet to Set Up Budget"}
                 </button>
+                <p className="text-xs text-[#9FB3AA] leading-relaxed">
+                  How they spend it: the recipient spends from this budget
+                  through ngPAY Orbit on Telegram or the web app, up to the
+                  weekly limit and only to approved merchants if you set one.
+                  Honest current state: this is live on Stellar Testnet with
+                  test tokens — no real money moves yet, and you can pause
+                  the budget any time below.
+                </p>
+                {capNum > 0 && fundNum > 0 && capNum > fundNum && (
+                  <p className="text-xs text-[#F59E0B]">
+                    Weekly limit is bigger than the deposit — lower the limit
+                    or raise the deposit before funding.
+                  </p>
+                )}
               </form>
 
               {/* Plain-English Backup Emergency Lock (protocol details tucked under Advanced) */}
@@ -712,11 +803,51 @@ export default function VaultPage() {
                   Add a separate backup lock key so you can pause this budget
                   instantly if your main wallet or phone is ever lost or stolen.
                 </p>
+                <div className="rounded-xl bg-[#F59E0B]/12 border border-[#F59E0B]/40 px-3.5 py-3 text-xs text-[#F3F7F5] flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
+                  <div className="leading-relaxed">
+                    <strong className="text-[#F59E0B]">
+                      Back this key up before you rely on it.
+                    </strong>{" "}
+                    The backup key is generated in your browser and held only
+                    for this page session —{" "}
+                    <strong>reloading the page loses it</strong> unless you
+                    download or copy it right after activating. There is no
+                    recovery: we never see the secret.
+                  </div>
+                </div>
+                {guardianConfirm && !pqKeys && (
+                  <div className="rounded-xl bg-[#0B1210] border border-[#F59E0B]/40 p-3.5 text-xs space-y-2.5">
+                    <p className="text-[#F3F7F5] leading-relaxed">
+                      Activate a new backup lock key for your wallet? This
+                      replaces any previous backup key, and the new secret
+                      will exist only in this browser session until you back
+                      it up.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={handleBindGuardian}
+                        className="min-h-[38px] px-3.5 py-2 rounded-lg bg-[#F59E0B] text-[#050908] font-bold cursor-pointer disabled:opacity-45"
+                      >
+                        Yes, activate backup lock
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setGuardianConfirm(false)}
+                        className="min-h-[38px] px-3.5 py-2 rounded-lg bg-[#050908] border border-white/[0.12] text-[#F3F7F5] font-semibold cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <div className="grid sm:grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     disabled={busy || !canSign}
-                    onClick={handleBindGuardian}
+                    onClick={() => setGuardianConfirm(true)}
                     className="min-h-[42px] py-2.5 px-3 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-[#F59E0B]/40 disabled:opacity-45 text-[#F59E0B] font-bold text-xs cursor-pointer"
                   >
                     1. Activate Backup Lock Key
@@ -731,10 +862,58 @@ export default function VaultPage() {
                     2. Trigger Emergency Lock
                   </button>
                 </div>
+                {!canSign && (
+                  <p className="text-xs text-[#9FB3AA]">
+                    Connect a wallet above to activate or trigger the backup
+                    lock.
+                  </p>
+                )}
+                {canSign && !pqKeys && (
+                  <p className="text-xs text-[#9FB3AA]">
+                    &ldquo;Trigger Emergency Lock&rdquo; unlocks after step 1
+                    creates your backup key in this session.
+                  </p>
+                )}
                 {pqKeys && (
-                  <div className="font-mono text-xs text-[#34D399]">
-                    Backup lock key ready — generated in your browser, secret
-                    never sent to our server, held only for this page session.
+                  <div className="space-y-2.5">
+                    <div className="font-mono text-xs text-[#34D399]">
+                      Backup lock key ready — generated in your browser,
+                      secret never sent to our server, held only for this
+                      page session.
+                    </div>
+                    {!keyBackedUp && (
+                      <p className="text-xs text-[#F59E0B] font-semibold">
+                        Not backed up yet — download or copy it now; a reload
+                        loses it.
+                      </p>
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={downloadBackupKey}
+                        className="min-h-[38px] px-3.5 py-2 rounded-lg bg-[#F59E0B] text-[#050908] font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Download backup key
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          copyAddr("pqsecret", pqKeys.secretKeyHex);
+                          setKeyBackedUp(true);
+                        }}
+                        className="min-h-[38px] px-3.5 py-2 rounded-lg bg-[#0B1210] border border-white/[0.12] text-[#F3F7F5] font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        {copiedAddr === "pqsecret" ? (
+                          <Check className="w-3.5 h-3.5 text-[#10B981]" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        {copiedAddr === "pqsecret"
+                          ? "Secret copied — store it safely"
+                          : "Copy secret key"}
+                      </button>
+                    </div>
                   </div>
                 )}
 
@@ -813,6 +992,20 @@ export default function VaultPage() {
                 </div>
               </div>
 
+              {error && modeTab === "walkthrough" && (
+                <div
+                  ref={errorRef}
+                  role="alert"
+                  aria-live="polite"
+                  className="rounded-xl bg-[#F87171]/10 border border-[#F87171]/35 p-4 text-xs text-[#F87171] space-y-1"
+                >
+                  <div className="flex items-start gap-2 font-bold">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{error.message}</span>
+                  </div>
+                  <p className="text-[#F3F7F5]/85 pl-6">{error.nextStep}</p>
+                </div>
+              )}
               <button
                 disabled={busy}
                 type="submit"
@@ -888,6 +1081,12 @@ export default function VaultPage() {
               </button>
             </div>
 
+            {publicKey && (
+              <p className="text-xs text-[#9FB3AA]">
+                Your connected wallet is filled in as the budget owner —
+                add the recipient to see your budget.
+              </p>
+            )}
             <div className="space-y-2 text-xs">
               <input
                 value={lookupSponsor}

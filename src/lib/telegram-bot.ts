@@ -115,9 +115,11 @@ export const TELEGRAM_COMMANDS = [
   { command: "budget", description: "Family & team weekly budgets" },
   { command: "ngn", description: "Nigeria NGN on/off-ramp (Paj Cash v2)" },
   { command: "rates", description: "Check protected USD/NGN exchange rates" },
+  { command: "quote", description: "Estimate a conversion (e.g. /quote 50000)" },
   { command: "cashout", description: "Cash-in / cash-out partners" },
+  { command: "currency", description: "Show amounts in USD or NGN first" },
   { command: "help", description: "Examples & safety guide" },
-  { command: "advanced", description: "Ledger proof, W... tools & protocol tests" },
+  { command: "advanced", description: "Proof of payment & developer tools" },
 ];
 
 const ALL_KNOWN_COMMANDS = [
@@ -150,6 +152,8 @@ const ALL_KNOWN_COMMANDS = [
   "withdraw",
   "bridge",
   "cctp",
+  "status",
+  "vaultdemo",
 ];
 
 const COMMAND_ALIASES: Record<string, string> = {
@@ -231,64 +235,61 @@ function suggestClosestCommand(unknownCmd: string): string {
 }
 
 function testnetLine(): string {
-  // Bot payments execute via the server-held Testnet demo signer
-  // (src/lib/telegram-wallet.ts): custodial for demo only, labelled here so
-  // every bot surface carries the custody truth. See docs/threat-model.md.
+  // Plain custody truth on every surface; the accurate detail (custodial
+  // Testnet demo signer held server-side, src/lib/telegram-wallet.ts) lives
+  // in /wallet. See docs/threat-model.md.
   return STELLAR_CONFIG.isTestnet
-    ? `_Testnet demo — server-held demo signer, no real funds move. Never send mainnet money here._`
+    ? `_Demo wallet with play money — we hold the demo keys for you. Never send real money here._`
     : `_Stellar Mainnet_`;
 }
 
 /**
- * Parses a user-entered payment amount in USD (`$5`, `5USD`), NGN (`₦5000`, `5000NGN`),
- * or XLM (`15`, `15XLM`) and returns the normalized XLM amount.
+ * Parses a user-entered payment amount in USD (`$5`, `5USD`), NGN (`₦5000`,
+ * `5000NGN`), or XLM (`15XLM`). Never invents a default amount, never guesses
+ * the currency of a bare number, and never silently clamps: callers must ask
+ * the user again for "missing" / "invalid" / "out_of_range", and ask which
+ * currency for "bare".
  */
+type ParsedAmount =
+  | { kind: "ok"; xlm: number; label: string }
+  | { kind: "missing" | "invalid" | "out_of_range" }
+  | { kind: "bare"; num: number };
+
 function parseFlexibleAmountToXlm(
   rawArg: string | undefined,
   rates: { ngnPerUsd: number; xlmUsd: number },
   preferred: BotCurrency
-): { xlm: number; label: string } {
-  const token = (rawArg || "").trim();
-  if (!token) {
-    const defaultUsd = 2;
-    return {
-      xlm: Math.max(1, Number((defaultUsd / rates.xlmUsd).toFixed(2))),
-      label: formatUsd(defaultUsd),
-    };
+): ParsedAmount {
+  void preferred;
+  const token = (rawArg || "").trim().replace(/\s+/g, "");
+  if (!token) return { kind: "missing" };
+  const m = token.match(/^([$₦])?(\d+(?:\.\d+)?)(USD|NGN|XLM)?$/i);
+  if (!m) return { kind: "invalid" };
+  const num = Number(m[2]);
+  if (!Number.isFinite(num) || num <= 0) return { kind: "invalid" };
+  const symbol = m[1] || "";
+  const suffix = (m[3] || "").toUpperCase();
+  if ((symbol === "$" && suffix && suffix !== "USD") ||
+      (symbol === "₦" && suffix && suffix !== "NGN")) {
+    return { kind: "invalid" };
   }
-  const upper = token.toUpperCase();
-  const num = Number(upper.replace(/[^0-9.]/g, ""));
-  if (!Number.isFinite(num) || num <= 0) {
-    const defaultUsd = 2;
-    return {
-      xlm: Math.max(1, Number((defaultUsd / rates.xlmUsd).toFixed(2))),
-      label: formatUsd(defaultUsd),
-    };
+  if (!symbol && !suffix) return { kind: "bare", num };
+  let xlm: number;
+  let label: string;
+  if (symbol === "₦" || suffix === "NGN") {
+    xlm = Number(((num / rates.ngnPerUsd) / rates.xlmUsd).toFixed(2));
+    label = formatNgn(num);
+  } else if (symbol === "$" || suffix === "USD") {
+    xlm = Number((num / rates.xlmUsd).toFixed(2));
+    label = formatUsd(num);
+  } else {
+    xlm = Number(num.toFixed(2));
+    label = `${num.toFixed(2)} XLM`;
   }
-  if (upper.includes("₦") || upper.includes("NGN")) {
-    const usd = num / rates.ngnPerUsd;
-    return {
-      xlm: Math.min(500, Math.max(0.5, Number((usd / rates.xlmUsd).toFixed(2)))),
-      label: formatNgn(num),
-    };
+  if (!Number.isFinite(xlm) || xlm < 0.5 || xlm > 500) {
+    return { kind: "out_of_range" };
   }
-  if (upper.includes("$") || upper.includes("USD")) {
-    return {
-      xlm: Math.min(500, Math.max(0.5, Number((num / rates.xlmUsd).toFixed(2)))),
-      label: formatUsd(num),
-    };
-  }
-  if (upper.includes("XLM")) {
-    return {
-      xlm: Math.min(500, Math.max(0.5, Number(num.toFixed(2)))),
-      label: `${num.toFixed(2)} XLM`,
-    };
-  }
-  // Bare number: treat as XLM if <= 500 when explicit XLM syntax used, or USD/NGN if user typed fiat?
-  // Keep numeric `/pay 1001 15` predictable as XLM while displaying fiat first so legacy scripts still work!
-  const xlm = Math.min(500, Math.max(0.5, Number(num.toFixed(2))));
-  const f = formatFiatFirstFromXlm(xlm, rates, preferred);
-  return { xlm, label: f.primaryFiat };
+  return { kind: "ok", xlm, label };
 }
 
 /**
@@ -296,7 +297,25 @@ function parseFlexibleAmountToXlm(
  * 1. Live Telegram Bot Webhook (`POST /api/telegram/webhook`)
  * 2. Interactive Web Simulator on `/telegram`
  */
+/** Every reply carries a Home escape hatch, including advanced/dead ends. */
+function withHomeButton(reply: TelegramReply): TelegramReply {
+  const buttons = reply.buttons ? [...reply.buttons] : [];
+  const hasHome = buttons.some((row) =>
+    row.some((b) => b.callback_data === "start")
+  );
+  if (!hasHome) buttons.push([{ text: "Home", callback_data: "start" }]);
+  return { ...reply, buttons };
+}
+
 export async function handleTelegramInput(params: {
+  input: string;
+  baseUrl?: string;
+  userId?: string | number;
+}): Promise<TelegramReply> {
+  return withHomeButton(await handleTelegramInputInner(params));
+}
+
+async function handleTelegramInputInner(params: {
   input: string;
   baseUrl?: string;
   userId?: string | number;
@@ -305,7 +324,7 @@ export async function handleTelegramInput(params: {
   const raw = params.input.trim();
   const normalized = raw.replace(/^\/+/, "").trim();
   const parts = normalized.split(/\s+/);
-  const cmd = (parts[0] || "start").toLowerCase().split("@")[0];
+  let cmd = (parts[0] || "start").toLowerCase().split("@")[0];
   const args = parts.slice(1);
   const effectiveUserId = params.userId ? String(params.userId) : "web-sim-guest";
   const mem = getUserMemory(effectiveUserId);
@@ -331,7 +350,7 @@ export async function handleTelegramInput(params: {
         buttons: [
           [
             { text: "My money", callback_data: "wallet" },
-            { text: "Home menu", callback_data: "start" },
+            { text: "Home", callback_data: "start" },
           ],
         ],
       };
@@ -375,7 +394,7 @@ export async function handleTelegramInput(params: {
         mem.wizard.step = "target";
         return {
           text: [
-            `*Step 3 of 3 — Set Target Amount*`,
+            `*Step 3 of 4 — Set Target Amount*`,
             `Split set to *${nums[0]}% Wallet · ${nums[1]}% Savings · ${nums[2]}% Spend*.`,
             ``,
             `Pick a target amount below, or reply with a custom title & amount (e.g. \`Logo Design $150\`):`,
@@ -394,19 +413,30 @@ export async function handleTelegramInput(params: {
       if (mem.wizard.kind === "create_link" && mem.wizard.step === "target") {
         const { ngnPerUsd, xlmUsd } = await getRates();
         const matchAmt = raw.match(/(\$|₦)?\s*([0-9]+(?:\.[0-9]+)?)\s*(USD|NGN)?/i);
-        let targetUsd = 100;
-        let customTitle = raw.trim();
-        if (matchAmt) {
-          const val = Number(matchAmt[2]);
-          const isNgn =
-            matchAmt[1] === "₦" ||
-            (matchAmt[3] || "").toUpperCase() === "NGN" ||
-            (mem.currency === "NGN" && !matchAmt[1] && !matchAmt[3]);
-          if (Number.isFinite(val) && val > 0) {
-            targetUsd = isNgn ? Math.max(1, val / ngnPerUsd) : val;
-          }
-          customTitle = raw.replace(matchAmt[0], "").trim() || mem.wizard.title;
+        if (!matchAmt || !(Number(matchAmt[2]) > 0)) {
+          return {
+            text: [
+              `I need a target amount — I won't guess one.`,
+              `Reply with a title and amount with its currency, like \`Logo Design $150\` or \`Groceries 50000NGN\`, or pick a target below:`,
+            ].join("\n"),
+            buttons: [
+              [
+                { text: "$25 Target", callback_data: "wiz_link_amt 25" },
+                { text: "$100 Target", callback_data: "wiz_link_amt 100" },
+                { text: "$500 Target", callback_data: "wiz_link_amt 500" },
+              ],
+              [{ text: "Cancel", callback_data: "cancel" }],
+            ],
+          };
         }
+        const bareTarget = !matchAmt[1] && !matchAmt[3];
+        const val = Number(matchAmt[2]);
+        const isNgn =
+          matchAmt[1] === "₦" ||
+          (matchAmt[3] || "").toUpperCase() === "NGN" ||
+          (mem.currency === "NGN" && bareTarget);
+        let targetUsd = isNgn ? Math.max(1, val / ngnPerUsd) : val;
+        let customTitle = raw.replace(matchAmt[0], "").trim() || mem.wizard.title;
         mem.wizard.title = customTitle.slice(0, 56) || "Payment Link";
         mem.wizard.targetUsd = Math.min(50000, Math.max(1, targetUsd));
         mem.wizard.step = "confirm";
@@ -418,13 +448,16 @@ export async function handleTelegramInput(params: {
 
         return {
           text: [
-            `*Confirm New Payment Link*`,
+            `*Step 4 of 4 — Confirm New Payment Link*`,
             testnetLine(),
             ``,
             `Title: *${mem.wizard.title}*`,
             `Target: *${tFmt.primaryFiat}* (${tFmt.secondaryFiat} · ${tFmt.xlmText})`,
+            ...(bareTarget
+              ? [`*You typed a bare number, so this target is in ${mem.currency} (your display currency). Cancel and retype with $ or NGN if that's wrong.*`]
+              : []),
             `Split: *${mem.wizard.walletPct}% Wallet · ${mem.wizard.savingsPct}% Savings · ${mem.wizard.spendPct}% Spend*`,
-            `Destination wallet: \`${shortenStellar(userWallet.publicKey, 6)}\` (your Testnet wallet)`,
+            `Destination wallet: \`${shortenStellar(userWallet.publicKey, 6)}\` (your demo wallet — you are the recipient)`,
             `Network fee: ${feeFmt.primaryFiat} (${feeFmt.xlmText}) · ngPAY fee: $0`,
           ].join("\n"),
           buttons: [
@@ -464,30 +497,102 @@ export async function handleTelegramInput(params: {
       }
     }
 
-    // Currency preference toggle (`/currency NGN` or `/currency USD`)
-    if (cmd === "currency") {
-      const choice = (args[0] || "").toUpperCase();
-      if (choice === "NGN" || choice === "USD") {
-        mem.currency = choice;
-      } else {
-        mem.currency = mem.currency === "USD" ? "NGN" : "USD";
+    // Plain-word aliases ("balance", "send 1001 $5") work like their command.
+    if (!raw.startsWith("/") && COMMAND_ALIASES[cmd]) {
+      cmd = COMMAND_ALIASES[cmd];
+    }
+
+    // Free text that is not a command/callback: helpful intent fallback with
+    // buttons — never pretend the user typed a slash command.
+    const CALLBACK_COMMANDS = [
+      "paymenu",
+      "cancel_action",
+      "wiz_link_mode",
+      "wiz_link_split",
+      "wiz_link_custom_split",
+      "wiz_link_amt",
+      "wiz_link_confirm",
+      "wiz_budget_cap",
+      "wiz_budget_ben",
+      "wiz_budget_confirm",
+      "confirm_pay",
+      "confirm_split",
+      "confirm_onramp",
+      "confirm_offramp",
+    ];
+    if (
+      !raw.startsWith("/") &&
+      !ALL_KNOWN_COMMANDS.includes(cmd) &&
+      !CALLBACK_COMMANDS.includes(cmd)
+    ) {
+      if (mem.wizard) {
+        return {
+          text: [
+            `We're in the middle of a setup — pick one of the buttons from the last step, or tap *Cancel* to stop. Nothing has been sent.`,
+          ].join("\n"),
+          buttons: [[{ text: "Cancel setup", callback_data: "cancel" }]],
+        };
       }
+      const lower = raw.toLowerCase();
+      const lead = /get paid|invoice|payment link|create.*link/.test(lower)
+        ? `Sounds like you want to *get paid* — a payment link lets someone pay you and splits it automatically.`
+        : /\bpay\b|send|transfer/.test(lower)
+        ? `Sounds like you want to *pay someone* — you'll review the amount and recipient and confirm before anything moves.`
+        : /balance|money|wallet|how much/.test(lower)
+        ? `Sounds like you want to check your *balance* — tap *My balance* below.`
+        : `I didn't quite get that, so here's what I can do. Pick one:`;
+      const pastedAddress = raw.trim();
+      const addressButtons = validateStellarAddress(pastedAddress)
+        ? []
+        : [[{ text: "Check this wallet's balance", callback_data: `wallet ${pastedAddress}` }]];
       return {
-        text: [
-          `*Display currency updated to ${mem.currency}.*`,
-          `All balances, invoices, and payment confirmations will now show ${mem.currency} first (with equivalent XLM underneath).`,
-        ].join("\n"),
+        text: [lead, ``, testnetLine()].join("\n"),
         buttons: [
+          ...addressButtons,
           [
-            { text: "My money", callback_data: "wallet" },
-            { text: "Home menu", callback_data: "start" },
+            { text: "Get paid — create a link", callback_data: "newlink" },
+            { text: "Pay someone", callback_data: "paymenu" },
+          ],
+          [
+            { text: "My balance", callback_data: "wallet" },
+            { text: "Help", callback_data: "help" },
           ],
         ],
       };
     }
 
+    // Currency preference (`/currency NGN` or `/currency USD`)
+    if (cmd === "currency") {
+      const choice = (args[0] || "").toUpperCase();
+      if (choice !== "NGN" && choice !== "USD") {
+        return {
+          text: [
+            choice
+              ? `I don't know the currency *${args[0]}*. Amounts currently show *${mem.currency}* first.`
+              : `Amounts currently show *${mem.currency}* first. Which currency should come first?`,
+            `Pick one below, or send \`/currency NGN\` or \`/currency USD\`.`,
+          ].join("\n"),
+          buttons: [
+            [
+              { text: "Show USD first", callback_data: "currency USD" },
+              { text: "Show NGN first", callback_data: "currency NGN" },
+            ],
+          ],
+        };
+      }
+      mem.currency = choice;
+      return {
+        text: [
+          `*Display currency updated to ${mem.currency}.*`,
+          `All balances, invoices, and payment confirmations will now show ${mem.currency} first (with equivalent XLM underneath).`,
+        ].join("\n"),
+        buttons: [[{ text: "My money", callback_data: "wallet" }]],
+      };
+    }
+
     // 1. /start — Task-first, plain English, zero ledger/protocol jargon, pinned anti-phishing trust
     if (cmd === "start" || cmd === "menu") {
+      mem.wizard = undefined;
       const [userWallet, { ngnPerUsd, xlmUsd }] = await Promise.all([
         getOrProvisionTelegramWallet(effectiveUserId),
         getRates(),
@@ -509,7 +614,8 @@ export async function handleTelegramInput(params: {
         ``,
         returning
           ? `Welcome back! Your balance: *${balFmt.primaryFiat}* (${balFmt.secondaryFiat} · ${balFmt.xlmText})`
-          : `Your personal Testnet demo wallet is ready with *${balFmt.primaryFiat}* (${balFmt.secondaryFiat} · ${balFmt.xlmText}) to test everything free.`,
+          : `We've set up a demo wallet for you with *${balFmt.primaryFiat}* (${balFmt.secondaryFiat} · ${balFmt.xlmText}) of play money to test everything free.`,
+        `This Telegram demo wallet is separate from the web and simulator wallets — same features and rules, different balance.`,
         ``,
         `Official bot: \`@${STELLAR_CONFIG.officialTelegramHandle}\` — we will *never* ask for your recovery phrase or secret key.`,
         `What would you like to do?`,
@@ -542,17 +648,21 @@ export async function handleTelegramInput(params: {
           `*ngPAY Orbit Help*`,
           testnetLine(),
           ``,
-          `*Everyday actions:*`,
-          `- \`/newlink\` — Create a shareable payment link that auto-splits`,
-          `- \`/pay 1001 $5\` — Review & pay an invoice (you always confirm first)`,
-          `- \`/wallet\` — See your balance in ${mem.currency} & your links`,
+          `*Everyday actions (same list as the Telegram menu):*`,
+          `- \`/start\` — Open the home menu`,
+          `- \`/newlink\` — Get paid: create a shareable payment link that auto-splits`,
+          `- \`/pay 1001 $5\` — Review & pay an invoice (you always confirm first; always include the currency, e.g. $5, 5000NGN, or 15XLM)`,
+          `- \`/wallet\` — My money: see your balance in ${mem.currency} & your links`,
           `- \`/budget\` — Set or check a weekly family/team spending limit`,
-          `- \`/rates\` or \`/quote 50000\` — Check protected USD/NGN exchange rates`,
+          `- \`/ngn\` — Nigeria NGN on/off-ramp: buy USDC with Naira or cash out to a Nigerian bank`,
+          `- \`/rates\` — Check protected USD/NGN exchange rates`,
+          `- \`/quote 50000\` — Estimate what ₦50,000 converts to`,
           `- \`/cashout\` — Try Testnet cash-in/cash-out partners`,
-          `- \`/currency NGN\` or \`/currency USD\` — Switch your primary currency`,
+          `- \`/currency NGN\` or \`/currency USD\` — Choose which currency shows first (\`/currency\` alone asks; it never switches silently)`,
+          `- \`/help\` — This guide`,
+          `- \`/advanced\` — Proof of payment & developer tools`,
           ``,
           `*Security:* Official handle is \`@${STELLAR_CONFIG.officialTelegramHandle}\`. We never ask for your recovery phrase or secret key.`,
-          `Need ledger proof, contract IDs, or developer tools? Tap *Advanced* below.`,
         ].join("\n"),
         buttons: [
           [
@@ -625,7 +735,7 @@ export async function handleTelegramInput(params: {
           ].join("\n"),
           buttons: [
             [{ text: "Add Free Testnet Tokens", callback_data: `fund ${args[0]}` }],
-            [{ text: "Verify on Ledger", url: stellarExpertAccountUrl(args[0]) }],
+            [{ text: "See proof of payment", url: stellarExpertAccountUrl(args[0]) }],
           ],
         };
       }
@@ -670,7 +780,7 @@ export async function handleTelegramInput(params: {
             ? myLinkLines
             : ["None yet — tap *Get paid — create a link* to make your first one."]),
           ``,
-          `_Custody note: This is a custodial Testnet demo wallet — the ngPAY server holds its demo signer, linked consistently to your Telegram account so you never lose it while testing. It is not a self-custody wallet. Never send real mainnet money here._`,
+          `_Demo wallet with play money — we hold the demo keys for you. Never send real money here. Detail: this is a custodial Stellar Testnet demo wallet; the ngPAY server holds its demo signer, linked consistently to your Telegram account so you never lose it while testing. It is not a self-custody wallet, and it is separate from your web/simulator wallets._`,
         ].join("\n"),
         buttons: [
           [
@@ -682,8 +792,8 @@ export async function handleTelegramInput(params: {
             { text: "Top up Testnet tokens", callback_data: `fund ${w.publicKey}` },
           ],
           [
-            { text: "Verify on Ledger", url: stellarExpertAccountUrl(w.publicKey) },
             miniAppBtn("Open App", "/", baseUrl),
+            { text: "See proof of payment", url: stellarExpertAccountUrl(w.publicKey) },
           ],
         ],
       };
@@ -698,8 +808,8 @@ export async function handleTelegramInput(params: {
       const sample = (state.links[0] as Record<string, unknown> | undefined) || null;
       const sampleId = sample ? String(sample.id) : "1001";
       const sampleTitle = sample ? String(sample.title) : "Sample Invoice";
-      const twoUsdFmt = formatFiatFirstFromXlm(
-        2 / xlmUsd,
+      const fiveUsdFmt = formatFiatFirstFromXlm(
+        5 / xlmUsd,
         { ngnPerUsd, xlmUsd },
         mem.currency
       );
@@ -714,16 +824,16 @@ export async function handleTelegramInput(params: {
           `- \`/pay ${sampleId} 5000NGN\` (in Naira)`,
           ``,
           `You will always see the exact fiat total, recipient, and network fee and tap *Confirm* before any funds move.`,
-          `Or try the sample invoice *#${sampleId}* (${sampleTitle}) for ${twoUsdFmt.primaryFiat}:`,
+          `Or try the sample invoice *#${sampleId}* (${sampleTitle}) for ${fiveUsdFmt.primaryFiat}:`,
         ].join("\n"),
         buttons: [
           [
-            { text: `Review #${sampleId} ($2)`, callback_data: `pay ${sampleId} $2` },
             { text: `Review #${sampleId} ($5)`, callback_data: `pay ${sampleId} $5` },
+            { text: `Review #${sampleId} (₦5,000)`, callback_data: `pay ${sampleId} 5000NGN` },
           ],
           [
             miniAppBtn(`Open Checkout #${sampleId}`, `/pay/${sampleId}`, baseUrl),
-            { text: "Home menu", callback_data: "start" },
+            { text: "Home", callback_data: "start" },
           ],
         ],
       };
@@ -746,8 +856,8 @@ export async function handleTelegramInput(params: {
             `Try \`/pay 1001 $5\` — the link number comes right after \`/pay\`.`,
           ].join("\n"),
           buttons: [
-            [{ text: "Review Sample #1001 ($2)", callback_data: "pay 1001 $2" }],
-            [{ text: "Home menu", callback_data: "start" }],
+            [{ text: "Review Sample #1001 ($5)", callback_data: "pay 1001 $5" }],
+            [{ text: "Home", callback_data: "start" }],
           ],
         };
       }
@@ -759,10 +869,43 @@ export async function handleTelegramInput(params: {
       ]);
       const l = linkRes.link as Record<string, unknown>;
       const parsed = parseFlexibleAmountToXlm(
-        args[1],
+        args.slice(1).join(" "),
         { ngnPerUsd, xlmUsd },
         mem.currency
       );
+      if (parsed.kind === "bare") {
+        return {
+          text: [
+            `You typed just *${parsed.num}* — which currency did you mean?`,
+            `Nothing has been sent. Pick one, or send it again with the currency, like \`/pay ${linkId} $5\`, \`/pay ${linkId} 5000NGN\`, or \`/pay ${linkId} 15XLM\`.`,
+          ].join("\n"),
+          buttons: [
+            [
+              { text: `Pay $${parsed.num}`, callback_data: `pay ${linkId} $${parsed.num}` },
+              { text: `Pay ₦${parsed.num.toLocaleString()}`, callback_data: `pay ${linkId} ${parsed.num}NGN` },
+              { text: `Pay ${parsed.num} XLM`, callback_data: `pay ${linkId} ${parsed.num}XLM` },
+            ],
+          ],
+        };
+      }
+      if (parsed.kind !== "ok") {
+        return {
+          text: [
+            parsed.kind === "missing"
+              ? `How much do you want to pay invoice *#${linkId}*? I won't guess an amount.`
+              : parsed.kind === "out_of_range"
+              ? `That amount is outside the demo range (about 0.5–500 XLM). Nothing has been sent — try a smaller or larger amount with its currency.`
+              : `I couldn't read that amount. Nothing has been sent.`,
+            `Send it with the currency, for example \`/pay ${linkId} $5\`, \`/pay ${linkId} 5000NGN\`, or \`/pay ${linkId} 15XLM\` — or pick one:`,
+          ].join("\n"),
+          buttons: [
+            [
+              { text: "Pay $5", callback_data: `pay ${linkId} $5` },
+              { text: "Pay ₦5,000", callback_data: `pay ${linkId} 5000NGN` },
+            ],
+          ],
+        };
+      }
       const feeXlm = STELLAR_CONFIG.estimatedFeeXlm;
       const amtFmt = formatFiatFirstFromXlm(
         parsed.xlm,
@@ -787,8 +930,8 @@ export async function handleTelegramInput(params: {
           testnetLine(),
           ``,
           `Invoice: *#${l.id} — ${l.title}*`,
-          `Recipient: \`${shortenStellar(ownerStr, 6)}\` (unverified Testnet sender)`,
-          `Paying from: \`${shortenStellar(userWallet.publicKey, 5)}\` (server-held Testnet demo signer — custodial demo only)`,
+          `Recipient: \`${shortenStellar(ownerStr, 6)}\` (the person who will receive this payment)`,
+          `Paying from: \`${shortenStellar(userWallet.publicKey, 5)}\` (your demo wallet)`,
           ``,
           `Amount: *${amtFmt.primaryFiat}* (${amtFmt.secondaryFiat} · ${amtFmt.xlmText})`,
           `Network fee: ${feeFmt.primaryFiat} (${feeFmt.xlmText}) · ngPAY fee: $0`,
@@ -811,12 +954,18 @@ export async function handleTelegramInput(params: {
       };
     }
 
-    // 5b. confirm_pay <linkId> <amountXlm> — Executes ONLY after explicit user confirmation!
-    // Signing: server-held Testnet demo signer (telegram-wallet.ts, custodial
-    // demo only, refuses mainnet); fallback is an ephemeral demo signer.
+    // 5b. confirm_pay <linkId> <amountXlm> — Executes ONLY after explicit user
+    // confirmation of a reviewed amount. A malformed callback never defaults
+    // to some other link/amount.
     if (cmd === "confirm_pay") {
-      const linkId = (args[0] || "1001").trim();
-      const amount = Math.min(500, Math.max(0.5, Number(args[1] || 15)));
+      const linkId = (args[0] || "").trim();
+      const amount = Number(args[1]);
+      if (!/^\d+$/.test(linkId) || !Number.isFinite(amount) || amount < 0.5 || amount > 500) {
+        return {
+          text: `That confirmation was incomplete, so nothing was sent. Start again with the amount and currency, like \`/pay 1001 $5\`, and review before confirming.`,
+          buttons: [[{ text: "Pay someone", callback_data: "paymenu" }]],
+        };
+      }
       const routerId = STELLAR_CONFIG.contracts.router;
       const [{ ngnPerUsd, xlmUsd }, userWallet] = await Promise.all([
         getRates(),
@@ -886,16 +1035,15 @@ export async function handleTelegramInput(params: {
           `- Savings: ${sFmt.primaryFiat} (${sFmt.xlmText})`,
           `- Spend: ${pFmt.primaryFiat} (${pFmt.xlmText})`,
           `Receipt ID: \`${shortenStellar(txHash, 6)}\``,
-          `_Signed by the server-held Testnet demo signer (custodial demo only)._`,
         ].join("\n"),
         buttons: [
           [
-            { text: "Verify on Ledger", url: explorerUrl },
             miniAppBtn(`Open Receipt #${linkId}`, `/pay/${linkId}`, baseUrl),
+            { text: "See proof of payment", url: explorerUrl },
           ],
           [
             { text: "My money", callback_data: "wallet" },
-            { text: "Home menu", callback_data: "start" },
+            { text: "Home", callback_data: "start" },
           ],
         ],
       };
@@ -915,7 +1063,7 @@ export async function handleTelegramInput(params: {
       };
       return {
         text: [
-          `*Step 1 of 3 — Create a Payment Link*`,
+          `*Step 1 of 4 — Create a Payment Link*`,
           testnetLine(),
           ``,
           `What is this payment link for? Pick one below (or open the full builder in the app):`,
@@ -957,7 +1105,7 @@ export async function handleTelegramInput(params: {
       };
       return {
         text: [
-          `*Step 2 of 3 — Choose Your Auto-Split*`,
+          `*Step 2 of 4 — Choose Your Auto-Split*`,
           `Link type: *${defaultTitle}*`,
           ``,
           `How should every incoming payment split between *Wallet / Savings / Spend*?`,
@@ -994,7 +1142,7 @@ export async function handleTelegramInput(params: {
       }
       return {
         text: [
-          `*Enter Custom Split Percentages*`,
+          `*Step 2 of 4 — Enter Custom Split Percentages*`,
           `Reply with three numbers that add up to 100 (Wallet / Savings / Spend).`,
           `Example: \`70/20/10\``,
         ].join("\n"),
@@ -1003,10 +1151,10 @@ export async function handleTelegramInput(params: {
     }
 
     if (cmd === "wiz_link_split") {
-      const w = Number(args[0] || 60);
-      const s = Number(args[1] || 25);
-      const p = Number(args[2] || 15);
-      if (w + s + p !== 100) {
+      const w = Number(args[0]);
+      const s = Number(args[1]);
+      const p = Number(args[2]);
+      if (![w, s, p].every(Number.isFinite) || w + s + p !== 100) {
         return {
           text: `Those percentages total ${w + s + p}%. Pick a preset totaling 100% below.`,
           buttons: [[{ text: "Try Again", callback_data: "newlink" }]],
@@ -1029,7 +1177,7 @@ export async function handleTelegramInput(params: {
 
       return {
         text: [
-          `*Step 3 of 3 — Set Target Amount*`,
+          `*Step 3 of 4 — Set Target Amount*`,
           `Split: *${w}% Wallet · ${s}% Savings · ${p}% Spend*`,
           ``,
           `Pick a target amount below, or reply with a custom title & amount (for example: \`April Retainer $200\` or \`Groceries 50000NGN\`):`,
@@ -1046,7 +1194,20 @@ export async function handleTelegramInput(params: {
     }
 
     if (cmd === "wiz_link_amt") {
-      const usd = Math.min(50000, Math.max(1, Number(args[0] || 100)));
+      const usd = Number(args[0]);
+      if (!Number.isFinite(usd) || usd < 1 || usd > 50000) {
+        return {
+          text: `Pick a target amount — I won't guess one.`,
+          buttons: [
+            [
+              { text: "$25 Target", callback_data: "wiz_link_amt 25" },
+              { text: "$100 Target", callback_data: "wiz_link_amt 100" },
+              { text: "$500 Target", callback_data: "wiz_link_amt 500" },
+            ],
+            [{ text: "Cancel", callback_data: "cancel" }],
+          ],
+        };
+      }
       const prev =
         mem.wizard?.kind === "create_link"
           ? mem.wizard
@@ -1072,7 +1233,7 @@ export async function handleTelegramInput(params: {
 
       return {
         text: [
-          `*Confirm New Payment Link*`,
+          `*Step 4 of 4 — Confirm New Payment Link*`,
           testnetLine(),
           ``,
           `Title: *${mem.wizard.title}*`,
@@ -1142,11 +1303,11 @@ export async function handleTelegramInput(params: {
         buttons: [
           [
             miniAppBtn(`Open Checkout #${linkIdStr}`, `/pay/${linkIdStr}`, baseUrl),
-            { text: "Review & Test Pay $2", callback_data: `pay ${linkIdStr} $2` },
+            { text: "Review & Test Pay $5", callback_data: `pay ${linkIdStr} $5` },
           ],
           [
-            { text: "Verify on Ledger", url: stellarExpertTxUrl(reg.hash) },
             { text: "My money", callback_data: "wallet" },
+            { text: "See proof of payment", url: stellarExpertTxUrl(reg.hash) },
           ],
         ],
       };
@@ -1163,7 +1324,7 @@ export async function handleTelegramInput(params: {
       };
       return {
         text: [
-          `*Step 1 of 2 — Set a Weekly Spending Limit*`,
+          `*Step 1 of 3 — Set a Weekly Spending Limit*`,
           testnetLine(),
           ``,
           `Pick a weekly spending limit for your family member or teammate (the vault deposits 2x the weekly limit upfront):`,
@@ -1183,7 +1344,20 @@ export async function handleTelegramInput(params: {
     }
 
     if (cmd === "wiz_budget_cap") {
-      const capUsd = Math.min(500, Math.max(5, Number(args[0] || 25)));
+      const capUsd = Number(args[0]);
+      if (!Number.isFinite(capUsd) || capUsd < 5 || capUsd > 500) {
+        return {
+          text: `Pick a weekly limit — I won't guess an amount.`,
+          buttons: [
+            [
+              { text: "$10 / week", callback_data: "wiz_budget_cap 10" },
+              { text: "$25 / week", callback_data: "wiz_budget_cap 25" },
+              { text: "$50 / week", callback_data: "wiz_budget_cap 50" },
+            ],
+            [{ text: "Cancel", callback_data: "cancel" }],
+          ],
+        };
+      }
       mem.wizard = {
         kind: "create_budget",
         step: "recipient",
@@ -1193,7 +1367,7 @@ export async function handleTelegramInput(params: {
       };
       return {
         text: [
-          `*Step 2 of 2 — Who Is This Budget For?*`,
+          `*Step 2 of 3 — Who Is This Budget For?*`,
           `Weekly limit: *${formatUsd(capUsd)} / week* (Deposit: *${formatUsd(capUsd * 2)}*)`,
           ``,
           `Reply with the recipient's Stellar wallet address (starts with \`G\`, 56 chars) — or tap below to test with a sample Testnet recipient:`,
@@ -1242,7 +1416,7 @@ export async function handleTelegramInput(params: {
 
       return {
         text: [
-          `*Confirm Weekly Budget — Review Before Sending*`,
+          `*Step 3 of 3 — Confirm Weekly Budget — Review Before Sending*`,
           testnetLine(),
           ``,
           `Recipient: \`${shortenStellar(ben, 6)}\` — correct?`,
@@ -1305,7 +1479,7 @@ export async function handleTelegramInput(params: {
         buttons: [
           [
             { text: "Check My Budget", callback_data: "budget" },
-            { text: "Verify on Ledger", url: stellarExpertTxUrl(res.hash) },
+            { text: "See proof of payment", url: stellarExpertTxUrl(res.hash) },
           ],
           [miniAppBtn("Manage in App", "/vault", baseUrl)],
         ],
@@ -1340,7 +1514,7 @@ export async function handleTelegramInput(params: {
           buttons: [
             [
               miniAppBtn(`Open Checkout #${l.id}`, `/pay/${l.id}`, baseUrl),
-              { text: "Review & Pay $2", callback_data: `pay ${l.id} $2` },
+              { text: "Review & Pay $5", callback_data: `pay ${l.id} $5` },
             ],
           ],
         };
@@ -1383,14 +1557,28 @@ export async function handleTelegramInput(params: {
 
     // 7. /split — Asks confirmation with fiat total before executing on Testnet!
     if (cmd === "split") {
-      const amount = Math.min(200, Math.max(1, Number(args[0] || 20)));
-      const wPct = Number(args[1] || 60);
-      const sPct = Number(args[2] || 25);
-      const pPct = Number(args[3] || 15);
-      if (wPct + sPct + pPct !== 100) {
+      const amount = Number(args[0]);
+      if (!Number.isFinite(amount) || amount < 1 || amount > 200) {
         return {
-          text: `Split percentages must total 100% (got ${wPct + sPct + pPct}%). Pick one of the presets below.`,
-          buttons: [[{ text: "Choose Split Preset", callback_data: "newlink" }]],
+          text: [
+            `How much should the sample split payment be? I won't guess an amount.`,
+            `Send \`/split <XLM amount> <wallet%> <savings%> <spend%>\`, for example \`/split 20 60 25 15\` — you'll review and confirm before anything moves.`,
+          ].join("\n"),
+          buttons: [[{ text: "Try /split 20 60 25 15", callback_data: "split 20 60 25 15" }]],
+        };
+      }
+      const wPct = Number(args[1]);
+      const sPct = Number(args[2]);
+      const pPct = Number(args[3]);
+      if (![wPct, sPct, pPct].every(Number.isFinite) || wPct + sPct + pPct !== 100) {
+        return {
+          text: `Add the split percentages (Wallet / Savings / Spend, totaling 100%), e.g. \`/split ${amount} 60 25 15\` — or pick one:`,
+          buttons: [
+            [
+              { text: "60 / 25 / 15", callback_data: `split ${amount} 60 25 15` },
+              { text: "50 / 30 / 20", callback_data: `split ${amount} 50 30 20` },
+            ],
+          ],
         };
       }
       const { ngnPerUsd, xlmUsd } = await getRates();
@@ -1437,10 +1625,22 @@ export async function handleTelegramInput(params: {
     }
 
     if (cmd === "confirm_split") {
-      const amount = Math.min(200, Math.max(1, Number(args[0] || 20)));
-      const wPct = Number(args[1] || 60);
-      const sPct = Number(args[2] || 25);
-      const pPct = Number(args[3] || 15);
+      const amount = Number(args[0]);
+      if (!Number.isFinite(amount) || amount < 1 || amount > 200) {
+        return {
+          text: `That confirmation was incomplete, so nothing was sent. Start again, e.g. \`/split 20 60 25 15\`, and review before confirming.`,
+          buttons: [[{ text: "Create a link instead", callback_data: "newlink" }]],
+        };
+      }
+      const wPct = Number(args[1]);
+      const sPct = Number(args[2]);
+      const pPct = Number(args[3]);
+      if (![wPct, sPct, pPct].every(Number.isFinite) || wPct + sPct + pPct !== 100) {
+        return {
+          text: `That confirmation was incomplete, so nothing was sent. Start again, e.g. \`/split 20 60 25 15\`, and review before confirming.`,
+          buttons: [[{ text: "Create a link instead", callback_data: "newlink" }]],
+        };
+      }
       const routerId = STELLAR_CONFIG.contracts.router;
       const [{ ngnPerUsd, xlmUsd }, userWallet] = await Promise.all([
         getRates(),
@@ -1545,7 +1745,7 @@ export async function handleTelegramInput(params: {
         buttons: [
           [
             miniAppBtn(`Open Checkout #${linkIdStr}`, `/pay/${linkIdStr}`, baseUrl),
-            { text: "Verify on Ledger", url: explorerUrl },
+            { text: "See proof of payment", url: explorerUrl },
           ],
           [{ text: "My money", callback_data: "wallet" }],
         ],
@@ -1582,7 +1782,7 @@ export async function handleTelegramInput(params: {
           ].join("\n"),
           buttons: [
             [miniAppBtn("Set Up a Budget", "/vault", baseUrl)],
-            [{ text: "Home menu", callback_data: "start" }],
+            [{ text: "Home", callback_data: "start" }],
           ],
         };
       }
@@ -1618,7 +1818,7 @@ export async function handleTelegramInput(params: {
             miniAppBtn("Manage in App", "/vault", baseUrl),
           ],
           [
-            { text: "Home menu", callback_data: "start" },
+            { text: "Home", callback_data: "start" },
             { text: "Advanced", callback_data: "advanced" },
           ],
         ],
@@ -1628,8 +1828,23 @@ export async function handleTelegramInput(params: {
     // 9. /rates, /oracles, or /quote <NGN> — Protected exchange rates with % spread (no raw BPS)
     if (cmd === "rates" || cmd === "oracles" || cmd === "quote") {
       const { oracle: o, ngnPerUsd, xlmUsd } = await getRates();
-      const ngnAmt = Number((args[0] || "50000").replace(/[^0-9.]/g, ""));
-      const validNgn = Number.isFinite(ngnAmt) && ngnAmt > 0 ? ngnAmt : 50000;
+      const ngnAmt = args[0] ? Number(args[0].replace(/[^0-9.]/g, "")) : NaN;
+      if (cmd === "quote" && (!Number.isFinite(ngnAmt) || ngnAmt <= 0)) {
+        return {
+          text: [
+            `How much Naira do you want to convert? I won't guess an amount.`,
+            `Send \`/quote 50000\` for ₦50,000, or pick one:`,
+          ].join("\n"),
+          buttons: [
+            [
+              { text: "Convert ₦50,000", callback_data: "quote 50000" },
+              { text: "Convert ₦100,000", callback_data: "quote 100000" },
+            ],
+          ],
+        };
+      }
+      const hasEstimate = Number.isFinite(ngnAmt) && ngnAmt > 0;
+      const validNgn = hasEstimate ? ngnAmt : 0;
       const usdEq = validNgn / ngnPerUsd;
       const xlmEq = xlmUsd > 0 ? usdEq / xlmUsd : 0;
 
@@ -1645,9 +1860,13 @@ export async function handleTelegramInput(params: {
           `- EUR / USD: *${formatUsd(o.fx.eurUsd, 4)}* (${eurSpread})`,
           `- GBP / USD: *${formatUsd(o.fx.gbpUsd, 4)}*`,
           `- XLM / USD: *${formatUsd(o.crypto.xlmUsd, 4)}* (${xlmSpread})`,
-          ``,
-          `*Estimate:*`,
-          `${formatNgn(validNgn)} ≈ *${formatUsd(usdEq)} USD* (${xlmEq.toFixed(1)} XLM)`,
+          ...(hasEstimate
+            ? [
+                ``,
+                `*Estimate:*`,
+                `${formatNgn(validNgn)} ≈ *${formatUsd(usdEq)} USD* (${xlmEq.toFixed(1)} XLM)`,
+              ]
+            : [``, `Send \`/quote 50000\` to estimate a conversion.`]),
         ].join("\n"),
         buttons: [
           [
@@ -1656,7 +1875,7 @@ export async function handleTelegramInput(params: {
           ],
           [
             miniAppBtn("Open Rates & Cash-Out", "/rails", baseUrl),
-            { text: "Home menu", callback_data: "start" },
+            { text: "Home", callback_data: "start" },
           ],
         ],
       };
@@ -1691,17 +1910,27 @@ export async function handleTelegramInput(params: {
             miniAppBtn("Open Full NGN Ramp", "/rails", baseUrl),
             { text: "Testnet SEP-24 Partner", callback_data: "cashout" },
           ],
-          [{ text: "Home menu", callback_data: "start" }],
+          [{ text: "Home", callback_data: "start" }],
         ],
       };
     }
 
     if (cmd === "onramp") {
-      const ngnAmt = Math.round(Number((args[0] || "20000").replace(/[^0-9.]/g, "")));
+      const ngnAmt = args[0] ? Math.round(Number(args[0].replace(/[^0-9.]/g, ""))) : NaN;
       if (!Number.isFinite(ngnAmt) || ngnAmt < 1000) {
         return {
-          text: `Minimum Naira on-ramp amount is ₦1,000.\nExample: \`/onramp 20000\``,
-          buttons: [[{ text: "Buy USDC (₦20,000)", callback_data: "onramp 20000" }]],
+          text: [
+            args[0]
+              ? `Minimum Naira on-ramp amount is ₦1,000.`
+              : `How much Naira do you want to spend? I won't guess an amount.`,
+            `Send \`/onramp 20000\` for ₦20,000, or pick one — you'll review the rate and confirm before any order opens:`,
+          ].join("\n"),
+          buttons: [
+            [
+              { text: "Buy USDC (₦20,000)", callback_data: "onramp 20000" },
+              { text: "Buy USDC (₦50,000)", callback_data: "onramp 50000" },
+            ],
+          ],
         };
       }
       const [paj, userWallet] = await Promise.all([
@@ -1735,7 +1964,13 @@ export async function handleTelegramInput(params: {
     }
 
     if (cmd === "confirm_onramp") {
-      const ngnAmt = Math.round(Number(args[0] || 20000));
+      const ngnAmt = Math.round(Number(args[0]));
+      if (!Number.isFinite(ngnAmt) || ngnAmt < 1000) {
+        return {
+          text: `That confirmation was incomplete, so no order was opened. Start again with an amount, e.g. \`/onramp 20000\`, and review before confirming.`,
+          buttons: [[{ text: "NGN ramp", callback_data: "ngn" }]],
+        };
+      }
       const userWallet = await getOrProvisionTelegramWallet(effectiveUserId);
       const order = await createPajStellarOnrampOrder({
         fiatAmountNgn: ngnAmt,
@@ -1760,13 +1995,13 @@ export async function handleTelegramInput(params: {
         ].join("\n"),
         buttons: [
           [miniAppBtn("Open NGN Ramp in App", "/rails", baseUrl)],
-          [{ text: "Home menu", callback_data: "start" }],
+          [{ text: "Home", callback_data: "start" }],
         ],
       };
     }
 
     if (cmd === "offramp") {
-      const usdAmt = Number((args[0] || "25").replace(/[^0-9.]/g, ""));
+      const usdAmt = args[0] ? Number(args[0].replace(/[^0-9.]/g, "")) : NaN;
       const bankCode = (args[1] || "").trim();
       const acctNum = (args[2] || "").replace(/\s+/g, "");
       if (!Number.isFinite(usdAmt) || usdAmt < 1 || !bankCode || !/^\d{10}$/.test(acctNum)) {
@@ -1811,9 +2046,15 @@ export async function handleTelegramInput(params: {
     }
 
     if (cmd === "confirm_offramp") {
-      const usdAmt = Number(args[0] || 25);
-      const bankCode = (args[1] || "000013").trim();
+      const usdAmt = Number(args[0]);
+      const bankCode = (args[1] || "").trim();
       const acctNum = (args[2] || "").replace(/\s+/g, "");
+      if (!Number.isFinite(usdAmt) || usdAmt < 1 || !bankCode || !/^\d{10}$/.test(acctNum)) {
+        return {
+          text: `That confirmation was incomplete, so no cash-out was opened. Start again, e.g. \`/offramp 25 000013 0123456789\`, and review the bank details before confirming.`,
+          buttons: [[{ text: "NGN ramp", callback_data: "ngn" }]],
+        };
+      }
       const order = await createPajStellarOfframpOrder({
         amountUsdc: usdAmt,
         bankCode,
@@ -1838,7 +2079,7 @@ export async function handleTelegramInput(params: {
           .join("\n"),
         buttons: [
           [miniAppBtn("Open NGN Ramp in App", "/rails", baseUrl)],
-          [{ text: "Home menu", callback_data: "start" }],
+          [{ text: "Home", callback_data: "start" }],
         ],
       };
     }
@@ -1919,32 +2160,34 @@ export async function handleTelegramInput(params: {
 
       return {
         text: [
-          `*Advanced · Verify on Stellar Ledger*`,
+          `*Advanced — proof & developer tools*`,
+          `For checking the record behind a payment, or testing how ngPAY Orbit works under the hood. Everyday payments don't need this page.`,
+          ``,
           `Network: *${ledgerStr}*`,
           `Active payment links: *${router.stats.total_links}* · Settled splits: *${router.stats.total_deposits}*`,
-          `Dual-oracle FX Guard: *${spread}*`,
+          `Exchange-rate safety check: *${spread}*`,
           ``,
-          `*Protocol tools (Stellar Testnet):*`,
-          `- \`/oracles\` — Inspect Reflector + FX Guard feeds`,
-          `- \`/muxed 1001\` — Encode or decode CAP-84 \`W...\` smart address`,
-          `- \`/bridge 25\` — Preview cross-chain quote (mainnet adapter)`,
-          `- \`/pqfreeze\` — Run 4-step Orbit Vault + ML-DSA-65 backup lock demo`,
+          `*What each tool is for:*`,
+          `- *Exchange-rate feeds* (\`/oracles\`) — see the two price feeds we compare before quoting you a rate; if they disagree, quotes stop.`,
+          `- *Payment-link address* (\`/muxed 1001\`) — look up the special \`W...\` address behind a payment link, or decode one back to its link number.`,
+          `- *Money from other chains* (\`/bridge 25\`) — preview bringing $25 in from another blockchain. Preview only; mainnet swaps are not live yet.`,
+          `- *Emergency lock test* (\`/pqfreeze\`) — run a demo of freezing a budget with the backup lock, so you can see it work before you ever need it.`,
+          `- *See contract proof* — open the public record of the payment contract itself.`,
         ].join("\n"),
         buttons: [
           [
-            { text: "FX Guard Feeds", callback_data: "oracles" },
-            { text: "Inspect W... #1001", callback_data: "muxed 1001" },
+            { text: "Exchange-rate feeds", callback_data: "oracles" },
+            { text: "Payment-link address #1001", callback_data: "muxed 1001" },
           ],
           [
-            { text: "Cross-Chain Quote", callback_data: "bridge 25" },
-            { text: "Backup Lock Demo", callback_data: "pqfreeze" },
+            { text: "Preview money from other chains", callback_data: "bridge 25" },
+            { text: "Test emergency lock", callback_data: "pqfreeze" },
           ],
           [
             {
-              text: "Verify Contracts",
+              text: "See contract proof",
               url: stellarExpertContractUrl(STELLAR_CONFIG.contracts.router),
             },
-            { text: "Back to Home", callback_data: "start" },
           ],
         ],
       };
@@ -1957,7 +2200,8 @@ export async function handleTelegramInput(params: {
         const dec = encodeOrDecodeMuxed("decode", { wAddress: target });
         return {
           text: [
-            `*Decoded Smart Payment Address (CAP-84 W...)*`,
+            `*Payment-link address, decoded*`,
+            `This \`W...\` address belongs to the payment link below — anyone paying it is paying that link.`,
             `Contract: \`${dec.contractId}\``,
             `Payment Link ID: *#${dec.muxedId}*`,
           ].join("\n"),
@@ -1975,7 +2219,8 @@ export async function handleTelegramInput(params: {
       const enc = encodeOrDecodeMuxed("encode", { muxedId: target });
       return {
         text: [
-          `*Encoded Smart Payment Address (CAP-84 W...)*`,
+          `*Payment-link address for link #${enc.muxedId}*`,
+          `Share this \`W...\` address and payments to it route into that link's split automatically.`,
           `Payment Link ID: *#${enc.muxedId}*`,
           `W... Address: \`${enc.wAddress}\``,
         ].join("\n"),
@@ -2004,7 +2249,8 @@ export async function handleTelegramInput(params: {
       );
       return {
         text: [
-          `*Orbit Vault + Backup Emergency Lock Demo Settled*`,
+          `*Emergency lock test — done*`,
+          `This demo froze a test budget with the backup lock, to prove the lock works before you ever need it for real.`,
           testnetLine(),
           ``,
           `1. Funded ${fundFmt.primaryFiat} (${fundFmt.xlmText}) budget: \`${shortenStellar(res.txs.createAllowance.hash, 6)}\``,
@@ -2015,7 +2261,7 @@ export async function handleTelegramInput(params: {
         buttons: [
           [
             {
-              text: "Verify Lock on Ledger",
+              text: "See proof of the lock",
               url: res.txs.pqEmergencyFreeze.explorerUrl,
             },
             miniAppBtn("Open Budgets", "/vault", baseUrl),
@@ -2030,7 +2276,8 @@ export async function handleTelegramInput(params: {
         const res = await lookupCctpAttestation(dom, args[1]);
         return {
           text: [
-            `*Circle CCTP v2 Sandbox Status (Domain ${dom})*`,
+            `*Cross-chain transfer status (sandbox)*`,
+            `Checking whether a transfer from another chain has been approved to arrive on Stellar.`,
             `Status code: ${res.status}`,
             `Result: ${res.ok ? "Attestation found" : "Not found on Testnet sandbox yet — verify the 0x hash and domain."}`,
           ].join("\n"),
@@ -2043,8 +2290,22 @@ export async function handleTelegramInput(params: {
         getOrProvisionTelegramWallet(effectiveUserId),
         getRates(),
       ]);
-      const usd = Number(args[0] || 25);
-      const validUsd = Number.isFinite(usd) && usd > 0 ? usd : 25;
+      const usd = Number(args[0]);
+      if (!Number.isFinite(usd) || usd <= 0) {
+        return {
+          text: [
+            `How much do you want to preview bringing in from another chain? I won't guess an amount.`,
+            `Send \`/bridge 25\` for a $25 preview, or pick one. This is a preview only — no money moves.`,
+          ].join("\n"),
+          buttons: [
+            [
+              { text: "Preview $25", callback_data: "bridge 25" },
+              { text: "Preview $50", callback_data: "bridge 50" },
+            ],
+          ],
+        };
+      }
+      const validUsd = usd;
       let quoteLine = `Live quote preview routes: *${snap.nearIntents.origins.length}* tokens into Stellar.`;
 
       const origin = snap.nearIntents.origins[0];
@@ -2084,8 +2345,9 @@ export async function handleTelegramInput(params: {
 
       return {
         text: [
-          `*Cross-Chain Quote Preview (Mainnet Adapter — Not Live Yet)*`,
-          `Recipient: \`${shortenStellar(userWallet.publicKey, 5)}\``,
+          `*Money from other chains — preview only, not live yet*`,
+          `This shows what bringing money in from another blockchain would cost. No money moves.`,
+          `It would arrive in your demo wallet: \`${shortenStellar(userWallet.publicKey, 5)}\``,
           ``,
           quoteLine,
           ``,
@@ -2101,7 +2363,8 @@ export async function handleTelegramInput(params: {
       };
     }
 
-    // Unknown command: suggest closest real command with friendly recovery!
+    // Unknown slash command: suggest the closest real command. (Plain free
+    // text is handled by the intent fallback above and never reaches here.)
     const suggested = suggestClosestCommand(cmd);
     return {
       text: [
@@ -2113,7 +2376,7 @@ export async function handleTelegramInput(params: {
           { text: `Try /${suggested}`, callback_data: suggested },
           { text: "Help & examples", callback_data: "help" },
         ],
-        [{ text: "Open Home Menu", callback_data: "start" }],
+        [{ text: "Home", callback_data: "start" }],
       ],
     };
   } catch (err) {
@@ -2121,7 +2384,7 @@ export async function handleTelegramInput(params: {
       text: formatHumanErrorForBot(err, { surface: "bot" }),
       buttons: [
         [
-          { text: "Home menu", callback_data: "start" },
+          { text: "Home", callback_data: "start" },
           { text: "Help", callback_data: "help" },
         ],
       ],

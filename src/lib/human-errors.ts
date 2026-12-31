@@ -149,6 +149,20 @@ export function humanizeError(
     };
   }
 
+  // 4b. USDC trustline missing on a destination wallet
+  if (
+    lower.includes("trustline") ||
+    lower.includes("op_no_trust") ||
+    lower.includes("no trust")
+  ) {
+    return {
+      code: "TRUSTLINE_REQUIRED",
+      message: "A destination wallet hasn't accepted USDC yet, so USDC can't be sent to it.",
+      nextStep:
+        "Each destination (Wallet, Savings, Spend) must first accept USDC — that's called a trustline. The free Testnet demo wallet does this for you; for your own wallet, add a USDC trustline in your wallet app, then try again. No funds moved.",
+    };
+  }
+
   // 5. Account funding / Friendbot / balance issues
   if (lower.includes("friendbot") || lower.includes("temporarily busy")) {
     return {
@@ -213,8 +227,8 @@ export function humanizeError(
     if (lower.includes("401")) {
       return {
         code: "PAJ_AUTH_FAILED",
-        message: "Paj Cash rejected the server API key.",
-        nextStep: "Verify PAJ_API_KEY in your server environment secrets and try again.",
+        message: "The Naira ramp partner couldn't accept this request right now.",
+        nextStep: "This is a setup issue on our side, not something you did. No funds moved — please try again later.",
       };
     }
     if (lower.includes("bank") || lower.includes("account")) {
@@ -228,7 +242,7 @@ export function humanizeError(
       return {
         code: "PAJ_CHAIN_UNAVAILABLE",
         message: "Stellar settlement is not enabled yet on this Paj Cash API key.",
-        nextStep: "Ask Paj Cash to enable Stellar on your business key, or preview live NGN quotes in adapter mode.",
+        nextStep: "You can still preview NGN quotes; live Stellar settlement through this partner isn't switched on yet. No funds moved.",
       };
     }
     return {

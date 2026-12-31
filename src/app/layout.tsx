@@ -22,9 +22,12 @@ const jetbrains = JetBrains_Mono({
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://ngpay-orbit.igbozeigboze.workers.dev"),
-  title: "ngPAY Orbit — Money That Routes Itself",
+  title: {
+    default: "ngPAY Orbit — Money That Routes Itself",
+    template: "%s · ngPAY Orbit",
+  },
   description:
-    "One link. Every destination. Africa-to-global programmable money on Stellar (Web App, Mobile PWA, and Telegram Bot + Mini App).",
+    "One link. Every destination. Africa-to-global programmable money on Stellar — installable web app plus Telegram Bot + Mini App, currently on Stellar Testnet.",
   manifest: "/manifest.webmanifest",
   icons: {
     icon: "/icon.svg",
@@ -59,7 +62,6 @@ export const viewport: Viewport = {
   themeColor: "#050908",
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
   viewportFit: "cover",
 };
 

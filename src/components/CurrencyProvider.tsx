@@ -21,6 +21,8 @@ interface CurrencyState {
   eurSpreadBps: number | null;
   rateSource: string;
   rateLoaded: boolean;
+  /** Plain-English fetch failure, or null when the last fetch succeeded. */
+  rateError: string | null;
   rateFetchedAt: number;
   rateTtlSeconds: number;
   refreshRates: () => Promise<void>;
@@ -52,6 +54,7 @@ const CurrencyContext = createContext<CurrencyState>({
   eurSpreadBps: null,
   rateSource: "loading",
   rateLoaded: false,
+  rateError: null,
   rateFetchedAt: 0,
   rateTtlSeconds: 30,
   refreshRates: async () => {},
@@ -76,7 +79,8 @@ export function CurrencyProvider({ children }: { children: React.ReactNode }) {
   const [eurSpreadBps, setEurSpreadBps] = useState<number | null>(null);
   const [rateSource, setRateSource] = useState("loading");
   const [rateLoaded, setRateLoaded] = useState(false);
-  const [rateFetchedAt, setRateFetchedAt] = useState(() => Date.now());
+  const [rateError, setRateError] = useState<string | null>(null);
+  const [rateFetchedAt, setRateFetchedAt] = useState(0);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
   useEffect(() => {
@@ -97,8 +101,15 @@ export function CurrencyProvider({ children }: { children: React.ReactNode }) {
   const refreshRates = useCallback(async () => {
     try {
       const res = await fetch("/api/oracles");
-      if (!res.ok) return;
+      if (!res.ok) {
+        setRateError("Live rates couldn't be loaded just now.");
+        return;
+      }
       const o = await res.json();
+      if (!o?.fx?.ngnPerUsd || !o?.crypto?.xlmUsd) {
+        setRateError("Live rates couldn't be loaded just now.");
+        return;
+      }
       if (o?.fx?.ngnPerUsd && Number(o.fx.ngnPerUsd) > 0) {
         setNgnPerUsd(Number(o.fx.ngnPerUsd));
       }
@@ -117,9 +128,10 @@ export function CurrencyProvider({ children }: { children: React.ReactNode }) {
       );
       if (o?.fx?.source) setRateSource(String(o.fx.source));
       setRateLoaded(true);
+      setRateError(null);
       setRateFetchedAt(Date.now());
     } catch {
-      // keep previous rate cleanly
+      setRateError("Live rates couldn't be loaded just now.");
     }
   }, []);
 
@@ -199,6 +211,7 @@ export function CurrencyProvider({ children }: { children: React.ReactNode }) {
       eurSpreadBps,
       rateSource,
       rateLoaded,
+      rateError,
       rateFetchedAt,
       rateTtlSeconds,
       refreshRates,
@@ -219,6 +232,7 @@ export function CurrencyProvider({ children }: { children: React.ReactNode }) {
       eurSpreadBps,
       rateSource,
       rateLoaded,
+      rateError,
       rateFetchedAt,
       rateTtlSeconds,
       refreshRates,

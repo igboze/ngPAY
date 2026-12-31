@@ -1,4 +1,7 @@
+import type { Metadata } from "next";
 import Link from "next/link";
+
+export const metadata: Metadata = { title: "Terms of Use" };
 import { FileText, AlertTriangle } from "lucide-react";
 
 export default function TermsPage() {
@@ -10,30 +13,21 @@ export default function TermsPage() {
           ngPAY Orbit Testnet Terms
         </h1>
         <p className="text-sm text-[#9FB3AA]">
-          Draft Testnet terms — owner legal sign-off required before mainnet
-          operation.
+          Testnet demo terms. The operating entity and governing law are not
+          yet published — this is a Stellar Testnet demo and no real funds
+          move.
         </p>
       </div>
 
       <div className="rounded-xl bg-[#0B1210] border border-[#F59E0B]/35 p-4 text-xs text-[#9FB3AA] flex items-start gap-2.5">
         <AlertTriangle className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
         <div className="space-y-1">
-          <strong className="text-[#F59E0B]">
-            OWNER DECISION PLACEHOLDERS
-          </strong>
+          <strong className="text-[#F59E0B]">Not yet published</strong>
           <p>
-            Operator entity:{" "}
-            <span className="font-mono text-[#F3F7F5]">
-              [OWNER DECISION: Legal Entity Name]
-            </span>{" "}
-            · Governing law:{" "}
-            <span className="font-mono text-[#F3F7F5]">
-              [OWNER DECISION: Jurisdiction]
-            </span>{" "}
-            · Licensing statement:{" "}
-            <span className="font-mono text-[#F3F7F5]">
-              [OWNER DECISION: Licensing Wording]
-            </span>
+            The operator legal entity, governing law, and licensing statement
+            are not yet published. Until they are, do not treat this demo as a
+            licensed financial service: it runs on Stellar Testnet only and no
+            real funds are accepted, transmitted, or custodied.
           </p>
         </div>
       </div>

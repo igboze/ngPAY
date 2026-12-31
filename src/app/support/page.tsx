@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-import { LifeBuoy, Send, ShieldAlert, AlertTriangle, ExternalLink } from "lucide-react";
+
+export const metadata: Metadata = { title: "Support & Safety" };
+import { LifeBuoy, Send, ShieldAlert, ExternalLink } from "lucide-react";
 import { STELLAR_CONFIG } from "@/lib/stellar-config";
 
 export default function SupportPage() {
@@ -12,7 +15,8 @@ export default function SupportPage() {
         </h1>
         <p className="text-sm sm:text-base text-[#9FB3AA] leading-relaxed">
           Need help paying a link, connecting a wallet, or reporting an issue?
-          Check our official channels below.
+          These are the routes that actually exist today — there is no
+          published support email yet, so be wary of anyone claiming one.
         </p>
       </div>
 
@@ -48,7 +52,7 @@ export default function SupportPage() {
             href={`https://t.me/${STELLAR_CONFIG.officialTelegramHandle}`}
             target="_blank"
             rel="noreferrer"
-            className="min-h-[42px] px-4 py-2 rounded-xl bg-[#10B981] hover:bg-[#34D399] text-[#050908] font-bold text-xs inline-flex items-center gap-1.5 transition"
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-[#10B981] hover:bg-[#34D399] text-[#050908] font-bold text-xs inline-flex items-center gap-1.5 transition"
           >
             Open @{STELLAR_CONFIG.officialTelegramHandle}
             <ExternalLink className="w-3.5 h-3.5" />
@@ -58,26 +62,41 @@ export default function SupportPage() {
         <div className="glass-panel rounded-2xl p-5 space-y-3">
           <div className="flex items-center gap-2 font-bold text-base text-[#F3F7F5]">
             <LifeBuoy className="w-4 h-4 text-[#F59E0B]" />
-            Direct Support Contact
+            Report an Issue or Ask a Question
           </div>
-          <div className="rounded-xl bg-[#050908] border border-[#F59E0B]/30 p-3 text-xs text-[#9FB3AA] space-y-1.5">
-            <div className="flex items-center gap-1.5 font-mono font-bold text-[#F59E0B]">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              OWNER DECISION PLACEHOLDER
-            </div>
-            <div>
-              Support email:{" "}
-              <span className="font-mono text-[#F3F7F5]">
-                [OWNER DECISION: support@domain]
-              </span>
-            </div>
-            <div>
-              Support channel:{" "}
-              <span className="font-mono text-[#F3F7F5]">
-                [OWNER DECISION: Support Telegram/Discord/Helpdesk URL]
-              </span>
-            </div>
+          <p className="text-xs text-[#9FB3AA] leading-relaxed">
+            The code is public: open an issue on GitHub for bugs, questions,
+            and pilot-signup deletion requests. No support email is published
+            yet — this is a Stellar Testnet demo and no real funds move — so
+            anyone emailing you as &ldquo;ngPAY support&rdquo; is not us.
+          </p>
+          <a
+            href="https://github.com/igboze/ngPAY/issues"
+            target="_blank"
+            rel="noreferrer"
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.16] text-[#F3F7F5] font-bold text-xs inline-flex items-center gap-1.5 transition"
+          >
+            GitHub issues
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        </div>
+
+        <div className="glass-panel rounded-2xl p-5 space-y-3">
+          <div className="flex items-center gap-2 font-bold text-base text-[#F3F7F5]">
+            <LifeBuoy className="w-4 h-4 text-[#34D399]" />
+            Freelancer Pilot
           </div>
+          <p className="text-xs text-[#9FB3AA] leading-relaxed">
+            Getting paid by clients abroad? Join the pilot list and we will
+            email you before your cohort opens. Cohorts start on Stellar
+            Testnet; real-money cash-out is not live yet.
+          </p>
+          <Link
+            href="/pilot"
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0B1210] hover:bg-white/[0.06] border border-white/[0.16] text-[#F3F7F5] font-bold text-xs inline-flex items-center gap-1.5 transition"
+          >
+            Join the pilot list
+          </Link>
         </div>
       </div>
 

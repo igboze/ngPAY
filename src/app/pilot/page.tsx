@@ -25,7 +25,7 @@ interface SubmitState {
 }
 
 const inputClass =
-  "w-full min-h-[46px] rounded-xl bg-[#050908]/80 border border-white/[0.12] px-3.5 py-2.5 text-sm text-[#F3F7F5] placeholder:text-[#9FB3AA]/60 focus:outline-none focus:border-[#10B981]/60";
+  "w-full min-h-[46px] rounded-xl bg-[#050908]/80 border border-white/[0.12] px-3.5 py-2.5 text-sm text-[#F3F7F5] placeholder:text-[#B9CCC2] focus:outline-none focus:border-[#10B981]/60";
 const labelClass = "block text-sm font-semibold text-[#F3F7F5] mb-1.5";
 
 export default function PilotPage() {
@@ -91,8 +91,12 @@ export default function PilotPage() {
 
   const fieldError = (key: string) =>
     submit.fieldErrors?.[key] ? (
-      <p className="text-xs text-[#F87171] mt-1">{submit.fieldErrors[key]}</p>
+      <p id={`pilot-${key}-error`} className="text-xs text-[#F87171] mt-1">
+        {submit.fieldErrors[key]}
+      </p>
     ) : null;
+  const describedBy = (key: string) =>
+    submit.fieldErrors?.[key] ? `pilot-${key}-error` : undefined;
 
   return (
     <div className="space-y-8">
@@ -132,8 +136,10 @@ export default function PilotPage() {
             </div>
             <ul className="space-y-2.5 text-sm text-[#9FB3AA]">
               {[
+                "Cohorts open in waves, not all at once. We email you before your cohort opens — we are not promising a start date today, because we would rather email you a real one than a guessed one.",
                 "Pilot cohorts start on Stellar Testnet with free test funds — no real money moves until a mainnet corridor is live and we tell you plainly.",
-                "Same account and rules on the Web App and Telegram (Bot + Mini App).",
+                "Cash-out in plain terms: you cannot cash out real money through ngPAY Orbit yet. The mainnet corridor that would let you do that is not live; joining the pilot is how you hear when it opens.",
+                "Same account and rules on the installable web app and Telegram (Bot + Mini App).",
                 "We'll ask what actually hurts about getting paid today, and build the corridor around real answers — not assumptions.",
               ].map((line) => (
                 <li key={line} className="flex items-start gap-2">
@@ -142,11 +148,20 @@ export default function PilotPage() {
                 </li>
               ))}
             </ul>
+            <div className="rounded-2xl bg-[#050908]/70 border border-white/[0.08] p-4 space-y-2">
+              <div className="font-bold text-[#F3F7F5] text-sm">What happens next</div>
+              <ol className="list-decimal pl-5 space-y-1.5 text-sm text-[#9FB3AA] leading-relaxed">
+                <li>You join the list — nothing is charged and no wallet is needed.</li>
+                <li>We email you before your cohort opens. Cohorts open in waves; there is no fixed date we can honestly promise today.</li>
+                <li>Your cohort starts on Stellar Testnet with free test funds, so you can try real splits with no real money at risk.</li>
+                <li>Real-money payments and cash-out only begin when a mainnet corridor is live — we will say so plainly by email before that happens.</li>
+              </ol>
+            </div>
             <Link
               href="/judge"
-              className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#34D399] hover:underline"
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#34D399] hover:underline min-h-[44px]"
             >
-              <Split className="w-4 h-4" /> See a real split execute first
+              <Split className="w-4 h-4" /> See a real split (demo) first
               <ArrowRight className="w-4 h-4" />
             </Link>
           </div>
@@ -158,13 +173,14 @@ export default function PilotPage() {
                   Join the pilot list
                 </h2>
                 <p className="text-sm text-[#9FB3AA] mt-1">
-                  Tell us how you get paid today. We&apos;ll email you when
-                  your cohort opens.
+                  Tell us how you get paid today. Cohorts open in waves and
+                  we&apos;ll email you before yours opens — no start date is
+                  promised today.
                 </p>
               </div>
 
               {status.configured === false && (
-                <div className="rounded-2xl bg-[#F59E0B]/10 border border-[#F59E0B]/40 p-4 flex items-start gap-2.5">
+                <div role="status" className="rounded-2xl bg-[#F59E0B]/10 border border-[#F59E0B]/40 p-4 flex items-start gap-2.5">
                   <TriangleAlert className="w-5 h-5 text-[#F59E0B] shrink-0 mt-0.5" />
                   <p className="text-sm text-[#F3F7F5]">
                     Signup storage isn&apos;t configured on this deployment
@@ -176,15 +192,41 @@ export default function PilotPage() {
               )}
 
               {submit.kind === "done" ? (
-                <div className="rounded-2xl bg-[#10B981]/10 border border-[#10B981]/40 p-5 space-y-2">
+                <div
+                  aria-live="polite"
+                  className="rounded-2xl bg-[#10B981]/10 border border-[#10B981]/40 p-5 space-y-3"
+                >
                   <CheckCircle2 className="w-6 h-6 text-[#10B981]" />
                   <p className="text-sm text-[#F3F7F5]">{submit.message}</p>
-                  <Link
-                    href="/judge"
-                    className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#34D399] hover:underline"
-                  >
-                    Run the one-click split demo <ArrowRight className="w-4 h-4" />
-                  </Link>
+                  <p className="text-sm text-[#9FB3AA] leading-relaxed">
+                    <strong className="text-[#F3F7F5]">Next step:</strong>{" "}
+                    watch{" "}
+                    <span className="font-mono text-[#F3F7F5]">{form.email}</span>{" "}
+                    — we email that address before your cohort opens. Cohorts
+                    open in waves, so there is no date to count down to yet.
+                  </p>
+                  <p className="text-sm text-[#9FB3AA] leading-relaxed">
+                    Wrong email? Submit the form again with the correct
+                    address so we email the right inbox.
+                  </p>
+                  <div className="flex flex-wrap gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSubmit({ kind: "idle" });
+                        set("email", "");
+                      }}
+                      className="min-h-[44px] inline-flex items-center px-4 py-2.5 rounded-xl border border-white/[0.16] text-sm font-semibold text-[#F3F7F5] cursor-pointer"
+                    >
+                      Use a different email
+                    </button>
+                    <Link
+                      href="/judge"
+                      className="min-h-[44px] inline-flex items-center gap-1.5 text-sm font-semibold text-[#34D399] hover:underline"
+                    >
+                      See a real split (demo) <ArrowRight className="w-4 h-4" />
+                    </Link>
+                  </div>
                 </div>
               ) : (
                 <form onSubmit={onSubmit} className="space-y-4" noValidate>
@@ -198,6 +240,8 @@ export default function PilotPage() {
                       value={form.name}
                       onChange={(e) => set("name", e.target.value)}
                       autoComplete="name"
+                      aria-invalid={Boolean(submit.fieldErrors?.name)}
+                      aria-describedby={describedBy("name")}
                       required
                     />
                     {fieldError("name")}
@@ -213,6 +257,8 @@ export default function PilotPage() {
                       value={form.email}
                       onChange={(e) => set("email", e.target.value)}
                       autoComplete="email"
+                      aria-invalid={Boolean(submit.fieldErrors?.email)}
+                      aria-describedby={describedBy("email")}
                       required
                     />
                     {fieldError("email")}
@@ -229,6 +275,8 @@ export default function PilotPage() {
                         onChange={(e) => set("country", e.target.value)}
                         autoComplete="country-name"
                         placeholder="Nigeria"
+                        aria-invalid={Boolean(submit.fieldErrors?.country)}
+                        aria-describedby={describedBy("country")}
                         required
                       />
                       {fieldError("country")}
@@ -302,6 +350,8 @@ export default function PilotPage() {
                       value={form.note}
                       onChange={(e) => set("note", e.target.value)}
                       maxLength={500}
+                      aria-invalid={Boolean(submit.fieldErrors?.note)}
+                      aria-describedby={describedBy("note")}
                     />
                     {fieldError("note")}
                   </div>
@@ -321,7 +371,9 @@ export default function PilotPage() {
                   <label className="flex items-start gap-2.5 text-sm text-[#9FB3AA] cursor-pointer">
                     <input
                       type="checkbox"
-                      className="mt-0.5 w-4 h-4 accent-[#10B981]"
+                      aria-invalid={Boolean(submit.fieldErrors?.consent)}
+                      aria-describedby={describedBy("consent")}
+                      className="mt-0.5 w-5 h-5 shrink-0 accent-[#10B981]"
                       checked={form.consent}
                       onChange={(e) => set("consent", e.target.checked)}
                     />
@@ -334,7 +386,7 @@ export default function PilotPage() {
                   {fieldError("consent")}
 
                   {submit.kind === "error" && (
-                    <div className="rounded-2xl bg-[#F87171]/10 border border-[#F87171]/40 p-4 flex items-start gap-2.5">
+                    <div aria-live="polite" className="rounded-2xl bg-[#F87171]/10 border border-[#F87171]/40 p-4 flex items-start gap-2.5">
                       <TriangleAlert className="w-5 h-5 text-[#F87171] shrink-0 mt-0.5" />
                       <div className="text-sm text-[#F3F7F5] space-y-1">
                         <p>{submit.message}</p>

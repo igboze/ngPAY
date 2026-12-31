@@ -96,11 +96,13 @@ export default function RailsPage() {
   const [sep24, setSep24] = useState<Sep24Data | null>(null);
   const [loadingRates, setLoadingRates] = useState(true);
 
-  const [converterAmount, setConverterAmount] = useState<string>("50000");
+  // Start empty so a USD user never sees a ₦50,000-sized number flash
+  // (or vice versa); the effect below fills a currency-consistent default.
+  const [converterAmount, setConverterAmount] = useState<string>("");
   const [converterInit, setConverterInit] = useState(false);
 
   // Live Testnet SEP-24 interactive launcher
-  const [sep24Kind, setSep24Kind] = useState<"deposit" | "withdraw">("deposit");
+  const [sep24Kind, setSep24Kind] = useState<"deposit" | "withdraw">("withdraw");
   const [sep24Asset, setSep24Asset] = useState("SRT");
   const [sep24Busy, setSep24Busy] = useState(false);
   const [sep24Session, setSep24Session] = useState<{
@@ -278,8 +280,13 @@ export default function RailsPage() {
     }
   };
 
+  const ratesLive = Boolean(oracles?.fx?.ngnPerUsd && oracles?.crypto?.xlmUsd);
   const ngnPerUsd = oracles?.fx?.ngnPerUsd ?? 1400;
   const xlmUsd = oracles?.crypto?.xlmUsd ?? 0.11;
+  const xlmSpreadBps = oracles?.guardedOnChain?.xlmGuard?.spread_bps;
+  const eurSpreadBps = oracles?.guardedOnChain?.eurGuard?.spread_bps;
+  const spreadKnown =
+    typeof xlmSpreadBps === "number" && !Number.isNaN(xlmSpreadBps);
   const rawAmt = Number(converterAmount);
   const validAmt = Number.isFinite(rawAmt) && rawAmt > 0 ? rawAmt : 0;
   const usdEq = currency === "NGN" ? validAmt / ngnPerUsd : validAmt;
@@ -302,6 +309,18 @@ export default function RailsPage() {
         </p>
       </div>
 
+      {/* Which box is real: one summary before any numbers */}
+      <div className="rounded-2xl bg-[#0B1210] border border-white/[0.1] px-4 py-3.5 text-xs leading-relaxed text-[#9FB3AA]">
+        <strong className="text-[#F3F7F5]">Which box is real?</strong>{" "}
+        <span className="text-[#34D399] font-semibold">Live on Stellar Testnet:</span>{" "}
+        the rate guard, the test cash-in/out partner, and test-token flows —
+        real transactions, free test tokens, no real money.{" "}
+        <span className="text-[#F59E0B] font-semibold">Preview / mainnet adapter:</span>{" "}
+        Naira bank ramps, cross-chain quotes, and planned Africa corridors —
+        real or reference quotes for planning, but they cannot move real
+        money from this build yet.
+      </div>
+
       {/* 0. Paj Cash v2 Nigeria NGN On/Off-Ramp */}
       <PajNgnRampPanel />
 
@@ -315,11 +334,13 @@ export default function RailsPage() {
               </div>
               <h2 className="font-bold text-lg text-[#F3F7F5] flex items-center gap-2 mt-0.5">
                 <ShieldCheck className="w-5 h-5 text-[#10B981]" />
-                Protected Rate Converter
+                {spreadKnown ? "Protected Rate Converter" : "Rate Converter"}
               </h2>
             </div>
             <span className="px-2.5 py-1 rounded-lg bg-[#050908]/80 border border-[#10B981]/30 font-mono text-xs text-[#34D399]">
-              {formatSpreadPercent(oracles?.guardedOnChain?.xlmGuard?.spread_bps)}
+              {spreadKnown
+                ? `Feed difference ${formatSpreadPercent(xlmSpreadBps)}`
+                : "Feed difference unavailable"}
             </span>
           </div>
 
@@ -351,6 +372,21 @@ export default function RailsPage() {
                 </div>
               ))}
             </div>
+          )}
+
+          {!loadingRates && !ratesLive && (
+            <p className="text-xs text-[#F59E0B] leading-relaxed">
+              Live rates couldn&apos;t be loaded, so the numbers below use
+              reference fallback rates — a preview for planning, not a live
+              or protected quote.
+            </p>
+          )}
+          {ratesLive && !spreadKnown && (
+            <p className="text-xs text-[#F59E0B] leading-relaxed">
+              Rates are live, but the on-chain feed-difference check
+              isn&apos;t available right now, so treat this converter as a
+              preview rather than a protected quote.
+            </p>
           )}
 
           <div className="rounded-xl bg-[#050908]/85 border border-white/[0.08] p-4 space-y-3">
@@ -403,6 +439,17 @@ export default function RailsPage() {
                 <div className="text-[#F59E0B]">{xlmEq.toFixed(2)} XLM</div>
               </div>
             </div>
+            {spreadKnown && validAmt > 0 && (
+              <p className="text-xs text-[#9FB3AA] leading-relaxed">
+                Cost of the feed difference on this amount: about{" "}
+                <span className="font-mono text-[#F3F7F5]">
+                  {formatNgn((ngnEq * (xlmSpreadBps as number)) / 10000)} (
+                  {formatSpreadPercent(xlmSpreadBps)})
+                </span>{" "}
+                — that&apos;s the gap between the two price feeds the guard
+                checks, not an ngPAY fee.
+              </p>
+            )}
 
             <details className="pt-2 border-t border-white/[0.06] group">
               <summary className="list-none cursor-pointer flex items-center justify-between text-xs text-[#9FB3AA] hover:text-[#F3F7F5]">
@@ -416,17 +463,18 @@ export default function RailsPage() {
                   FX Guard compares Stellar Reflector feeds against a secondary
                   attestation. Current feed differences: XLM{" "}
                   <span className="font-mono text-[#F3F7F5]">
-                    {formatSpreadPercent(
-                      oracles?.guardedOnChain?.xlmGuard?.spread_bps
-                    )}
+                    {spreadKnown
+                      ? formatSpreadPercent(xlmSpreadBps)
+                      : "unavailable"}
                   </span>{" "}
                   · EUR{" "}
                   <span className="font-mono text-[#F3F7F5]">
-                    {formatSpreadPercent(
-                      oracles?.guardedOnChain?.eurGuard?.spread_bps
-                    )}
+                    {typeof eurSpreadBps === "number"
+                      ? formatSpreadPercent(eurSpreadBps)
+                      : "unavailable"}
                   </span>
-                  .
+                  . If the feeds disagree beyond the guard&apos;s limit,
+                  quotes pause instead of guessing.
                 </p>
                 {oracles?.guardedOnChain?.contractId && (
                   <a
@@ -479,8 +527,8 @@ export default function RailsPage() {
               }
               className="min-h-[42px] px-3 py-2 rounded-xl bg-[#050908] border border-white/[0.12] text-xs text-[#F3F7F5]"
             >
+              <option value="withdraw">Cash Out to bank (Withdraw)</option>
               <option value="deposit">Cash In (Deposit)</option>
-              <option value="withdraw">Cash Out (Withdraw)</option>
             </select>
             <select
               value={sep24Asset}
@@ -492,7 +540,13 @@ export default function RailsPage() {
                 : ["SRT", "USDC", "native"]
               ).map((code) => (
                 <option key={code} value={code}>
-                  {code}
+                  {code === "SRT"
+                    ? "SRT — test dollars (demo partner)"
+                    : code === "USDC"
+                    ? "USDC — digital dollars"
+                    : code === "native"
+                    ? "XLM — Stellar test tokens"
+                    : code}
                 </option>
               ))}
             </select>
@@ -583,9 +637,13 @@ export default function RailsPage() {
               Bring Funds From Other Blockchains Into Stellar
             </h2>
           </div>
-          {publicKey && (
+          {publicKey ? (
             <span className="font-mono text-xs text-[#9FB3AA]">
-              TO {shortenStellar(publicKey, 4)}
+              QUOTED FOR {shortenStellar(publicKey, 4)}
+            </span>
+          ) : (
+            <span className="font-mono text-[11px] text-[#F59E0B]">
+              NOT QUOTED FOR YOU YET
             </span>
           )}
         </div>
@@ -595,6 +653,8 @@ export default function RailsPage() {
           <span>
             Preview live cross-chain routing quotes into Stellar. Actual swap
             execution is in adapter stage and disabled until mainnet launch.
+            {!publicKey &&
+              " Connect your Stellar wallet to quote for your own address — until then this preview uses a sample recipient, so treat the numbers as illustrative."}
           </span>
         </p>
 

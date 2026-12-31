@@ -64,3 +64,16 @@ body {
 
 html,body{overflow-x:hidden}
 img,svg{max-width:100%}
+
+/* Visible keyboard focus everywhere */
+:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Placeholder text must stay readable on the dark console surfaces */
+::placeholder {
+  color: #b9ccc2;
+  opacity: 1;
+}
